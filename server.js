@@ -22,14 +22,14 @@ function sessionScope(req) {
   return req.headers[PANEL_HEADER] === 'admin' ? 'admin' : 'public';
 }
 const MAX_JSON_BYTES = 48 * 1024;
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const REVIEW_CATEGORY_KEYS = ['staff_interaction', 'facilities_services', 'cleanliness', 'location', 'photo_accuracy', 'owner_response_time'];
 const AD_PLACEMENTS = new Set(['search_top', 'search_inline', 'offers']);
 const LEGAL_DOCUMENT_KEYS = new Set(['privacy-policy', 'terms', 'owner-terms', 'disclaimer']);
 const PAYMENT_GATEWAY_PROVIDERS = new Set(['thawani', 'custom']);
-const PROVIDER_CATEGORIES = new Set(['photography', 'hospitality', 'wedding_cars']);
+let PROVIDER_CATEGORIES = new Set(['photography', 'hospitality', 'wedding_cars']);
 
 const OMAN_GOVERNORATES = {
   'محافظة مسقط': ['مسقط', 'مطرح', 'العامرات', 'بوشر', 'السيب', 'قريات'],
@@ -450,6 +450,12 @@ function createSchema(db) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS platform_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -682,20 +688,29 @@ function createSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS verification_codes_lookup ON verification_codes(channel,identifier_hash,expires_at);
 
+    CREATE TABLE IF NOT EXISTS provider_category_types (
+      key TEXT PRIMARY KEY COLLATE NOCASE,
+      name TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      position INTEGER NOT NULL UNIQUE,
+      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
+      created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS provider_categories (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      category TEXT NOT NULL CHECK (category IN ('photography', 'hospitality', 'wedding_cars')),
+      category TEXT NOT NULL,
       PRIMARY KEY (user_id, category)
     );
     CREATE TABLE IF NOT EXISTS provider_services (
       id TEXT PRIMARY KEY,
       provider_id TEXT NOT NULL REFERENCES users(id),
-      category TEXT NOT NULL CHECK (category IN ('photography', 'hospitality', 'wedding_cars')),
+      category TEXT NOT NULL,
       name TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
       vehicle_type TEXT NOT NULL DEFAULT '',
       decoration_package TEXT NOT NULL DEFAULT '',
       price REAL NOT NULL CHECK (price > 0),
+      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
       start TEXT NOT NULL,
       end TEXT NOT NULL,
       cancellation_policy TEXT NOT NULL CHECK (cancellation_policy IN ('non_refundable', 'deadline')),
@@ -714,6 +729,20 @@ function createSchema(db) {
       provider_id TEXT PRIMARY KEY REFERENCES users(id),
       rate REAL NOT NULL CHECK (rate >= 0 AND rate <= 100)
     );
+    CREATE TABLE IF NOT EXISTS provider_portfolio_media (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      service_id TEXT REFERENCES provider_services(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size INTEGER NOT NULL CHECK (size > 0),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS provider_portfolio_provider ON provider_portfolio_media(provider_id,status);
     CREATE TABLE IF NOT EXISTS service_bookings (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES provider_services(id),
@@ -745,6 +774,8 @@ function createSchema(db) {
       booking_id TEXT PRIMARY KEY REFERENCES service_bookings(id),
       rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
       message TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+      rejection_reason TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS service_payouts (
@@ -764,10 +795,23 @@ function createSchema(db) {
     for (const column of ['vehicle_type', 'decoration_package']) {
       if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
     }
+    if (table === 'provider_services' && !columns.has('commission_rate')) {
+      db.exec('ALTER TABLE provider_services ADD COLUMN commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100)');
+      db.exec(`UPDATE provider_services SET commission_rate=COALESCE(
+        (SELECT rate FROM provider_commissions WHERE provider_commissions.provider_id=provider_services.provider_id),10
+      )`);
+    }
     const serviceBookingColumns = new Set(db.prepare('PRAGMA table_info(service_bookings)').all().map((column) => column.name));
     if (!serviceBookingColumns.has('service_description')) {
       db.exec("ALTER TABLE service_bookings ADD COLUMN service_description TEXT NOT NULL DEFAULT ''");
     }
+  }
+  const serviceReviewColumns = new Set(db.prepare('PRAGMA table_info(service_reviews)').all().map((column) => column.name));
+  if (!serviceReviewColumns.has('status')) {
+    db.exec("ALTER TABLE service_reviews ADD COLUMN status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected'))");
+  }
+  if (!serviceReviewColumns.has('rejection_reason')) {
+    db.exec("ALTER TABLE service_reviews ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''");
   }
   db.exec('DROP TABLE IF EXISTS booking_messages');
   db.prepare(`DELETE FROM notifications WHERE title='رسالة جديدة عن حجزك'`).run();
@@ -1024,6 +1068,42 @@ function requireRole(user, roles) {
 function loadLegalDocuments(db) {
   return Object.fromEntries(db.prepare('SELECT document_key,sections,updated_at FROM legal_documents').all()
     .map((row) => [row.document_key, { sections: masculinizeArabic(safeJson(row.sections)), updated_at: row.updated_at }]));
+}
+
+const DEFAULT_PLATFORM_SETTINGS = {
+  platform_name: 'أنس',
+  support_email: 'support@riwaq.local',
+  default_language: 'ar',
+  timezone: 'Asia/Muscat',
+  allow_registration: true,
+  require_email_verification: false,
+  require_phone_verification: false,
+  maintenance_mode: false,
+  auto_approve_venues: false,
+  auto_approve_bookings: false,
+  allow_guest_checkout: false,
+  allow_cancellations: true,
+  cancellation_window_days: 7,
+  service_booking_enabled: true,
+  session_days: 7,
+  login_attempt_limit: 8,
+  password_min_length: 12,
+  notify_admin_new_booking: true,
+  notify_admin_new_venue: true,
+  notify_admin_support: true,
+  notify_owner_booking: true,
+  notify_customer_status: true,
+  max_provider_portfolio_images: 12,
+  max_provider_upload_mb: 10,
+};
+
+function loadPlatformSettings(db) {
+  const row = db.prepare("SELECT value FROM platform_settings WHERE key='platform'").get();
+  let saved = {};
+  if (row) {
+    try { saved = JSON.parse(row.value); } catch { saved = {}; }
+  }
+  return { ...DEFAULT_PLATFORM_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) };
 }
 
 function loadVenueTypes(db) {
@@ -1319,6 +1399,8 @@ function loadBootstrap(db, user, currentTime = new Date()) {
          LEFT JOIN reviews r ON r.booking_id=b.id WHERE v.owner_id=? ORDER BY b.created_at DESC LIMIT 300`
       : `SELECT b.*,u.name AS customer,u.email AS customer_email,v.name AS venue,v.city,
            CASE WHEN b.status='confirmed' AND b.payment_status='paid' THEN v.area ELSE '' END AS area,v.owner_id,
+           CASE WHEN b.status='confirmed' AND b.payment_status='paid' THEN v.latitude ELSE NULL END AS venue_latitude,
+           CASE WHEN b.status='confirmed' AND b.payment_status='paid' THEN v.longitude ELSE NULL END AS venue_longitude,
            NULL AS commission_rate,
            r.rating,r.criteria AS review_criteria,r.message AS review,r.created_at AS reviewed_at
          FROM bookings b JOIN users u ON u.id=b.customer_id JOIN venues v ON v.id=b.venue_id
@@ -1361,9 +1443,12 @@ function loadBootstrap(db, user, currentTime = new Date()) {
           FROM contact_messages WHERE customer_id=? ORDER BY created_at DESC`).all(user.name, user.id)
       : [];
   const users = user.role === 'admin'
-    ? db.prepare(`SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC LIMIT 500`).all().map((row) => ({
+    ? db.prepare(`SELECT id,name,email,phone,role,active,email_verified,phone_verified,created_at FROM users ORDER BY created_at DESC LIMIT 500`).all().map((row) => ({
         ...row,
         active: Boolean(row.active),
+        email_verified: Boolean(row.email_verified),
+        phone_verified: Boolean(row.phone_verified),
+        session_count: Number(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id=?').get(row.id).n),
       }))
     : [];
   const audit = user.role === 'admin'
@@ -1402,23 +1487,52 @@ function loadBootstrap(db, user, currentTime = new Date()) {
     users, audit, counts, paymentAttempts, payoutBalances, ownerPayouts, serviceBalances, servicePayouts,
     providerCategories: user.role === 'provider'
       ? db.prepare('SELECT category FROM provider_categories WHERE user_id=? ORDER BY category').all(user.id).map((row) => row.category)
+      : user.role === 'admin'
+        ? db.prepare('SELECT user_id,category FROM provider_categories ORDER BY category').all()
       : [],
     providerServices: user.role === 'provider'
       ? db.prepare('SELECT * FROM provider_services WHERE provider_id=? ORDER BY created_at DESC').all(user.id)
+      : user.role === 'admin'
+        ? db.prepare(`SELECT s.*,u.name AS provider_name,u.email AS provider_email,u.active AS provider_active
+            FROM provider_services s JOIN users u ON u.id=s.provider_id
+            ORDER BY s.created_at DESC LIMIT 500`).all()
       : user.role === 'customer'
         ? db.prepare(`SELECT s.id,s.provider_id,s.category,s.name,s.description,s.vehicle_type,s.decoration_package,s.price,s.start,s.end,
             s.cancellation_policy,s.cancellation_days,u.name AS provider_name,
-            (SELECT AVG(r.rating) FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id WHERE b.provider_id=s.provider_id) AS rating
+            (SELECT AVG(r.rating) FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id
+              WHERE b.provider_id=s.provider_id AND r.status='approved') AS rating
           FROM provider_services s JOIN users u ON u.id=s.provider_id
           JOIN provider_commissions c ON c.provider_id=s.provider_id
           JOIN provider_categories pc ON pc.user_id=s.provider_id AND pc.category=s.category
           WHERE s.active=1 AND u.active=1 ORDER BY s.created_at DESC`).all()
         : [],
+    providerPortfolio: user.role === 'provider'
+      ? db.prepare('SELECT id,service_id,name,path,mime_type,size,status,rejection_reason,created_at,reviewed_at FROM provider_portfolio_media WHERE provider_id=? ORDER BY created_at DESC').all(user.id)
+      : user.role === 'admin'
+        ? db.prepare(`SELECT m.*,u.name AS provider_name,s.name AS service_name
+            FROM provider_portfolio_media m JOIN users u ON u.id=m.provider_id
+            LEFT JOIN provider_services s ON s.id=m.service_id
+            ORDER BY m.created_at DESC LIMIT 500`).all()
+      : user.role === 'customer'
+        ? db.prepare(`SELECT m.id,m.provider_id,m.service_id,m.name,m.path,m.mime_type,m.size,m.created_at
+            FROM provider_portfolio_media m JOIN users u ON u.id=m.provider_id
+            WHERE m.status='approved' AND u.active=1 ORDER BY m.created_at DESC`).all()
+        : [],
+    serviceReviewModeration: user.role === 'admin'
+      ? db.prepare(`SELECT r.*,b.service_id,b.service_name,b.provider_id,u.name AS customer_name,p.name AS provider_name
+          FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id
+          JOIN users u ON u.id=b.customer_id JOIN users p ON p.id=b.provider_id
+          ORDER BY r.created_at DESC LIMIT 500`).all()
+      : [],
     providerUnavailableDates: user.role === 'provider'
       ? db.prepare('SELECT date FROM provider_unavailable_dates WHERE provider_id=? ORDER BY date').all(user.id).map((row) => row.date)
       : [],
     providerCommissions: user.role === 'admin'
-      ? db.prepare("SELECT u.id,u.name,c.rate FROM users u LEFT JOIN provider_commissions c ON c.provider_id=u.id WHERE u.role='provider' ORDER BY u.name").all()
+      ? db.prepare(`SELECT u.id,u.name,u.email,u.phone,u.active,c.rate,
+          (SELECT COUNT(*) FROM provider_services s WHERE s.provider_id=u.id) AS services_count,
+          (SELECT COUNT(*) FROM provider_services s WHERE s.provider_id=u.id AND s.active=1) AS active_services_count
+          FROM users u LEFT JOIN provider_commissions c ON c.provider_id=u.id
+          WHERE u.role='provider' ORDER BY u.name`).all().map((row) => ({ ...row, active: Boolean(row.active), rate: row.rate === null ? null : Number(row.rate) }))
       : [],
     serviceBookings: ['admin', 'customer', 'provider'].includes(user.role)
       ? db.prepare(`SELECT b.*,p.name AS provider_name,u.name AS customer_name,r.rating,r.message AS review
@@ -1433,6 +1547,8 @@ function loadBootstrap(db, user, currentTime = new Date()) {
         })
       : [],
     legalDocuments: loadLegalDocuments(db),
+    platformSettings: user.role === 'admin' ? loadPlatformSettings(db) : undefined,
+    providerCategoryTypes: loadProviderCategoryTypes(db),
   };
 }
 
@@ -1481,6 +1597,72 @@ function renderStaticFile(res, pathname, host = '') {
   return true;
 }
 
+function migrateProviderCategoryConstraints(db) {
+  const schemas = db.prepare(`SELECT name,sql FROM sqlite_master WHERE type='table' AND name IN ('provider_categories','provider_services')`).all();
+  const needsMigration = schemas.some((row) => /category.*CHECK|CHECK.*category/i.test(row.sql || ''));
+  if (!needsMigration) return;
+  db.exec('PRAGMA foreign_keys=OFF');
+  db.exec('BEGIN');
+  try {
+    db.exec(`CREATE TABLE provider_categories_dynamic (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      PRIMARY KEY (user_id, category)
+    )`);
+    db.exec('INSERT INTO provider_categories_dynamic(user_id,category) SELECT user_id,category FROM provider_categories');
+    db.exec('DROP TABLE provider_categories');
+    db.exec('ALTER TABLE provider_categories_dynamic RENAME TO provider_categories');
+
+    db.exec(`CREATE TABLE provider_services_dynamic (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL REFERENCES users(id),
+      category TEXT NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      vehicle_type TEXT NOT NULL DEFAULT '',
+      decoration_package TEXT NOT NULL DEFAULT '',
+      price REAL NOT NULL CHECK (price > 0),
+      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
+      start TEXT NOT NULL,
+      end TEXT NOT NULL,
+      cancellation_policy TEXT NOT NULL CHECK (cancellation_policy IN ('non_refundable', 'deadline')),
+      cancellation_days INTEGER NOT NULL CHECK (cancellation_days BETWEEN 1 AND 365),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.exec(`INSERT INTO provider_services_dynamic(id,provider_id,category,name,description,vehicle_type,decoration_package,price,commission_rate,start,end,cancellation_policy,cancellation_days,active,created_at,updated_at)
+      SELECT id,provider_id,category,name,description,COALESCE(vehicle_type,''),COALESCE(decoration_package,''),price,
+        COALESCE((SELECT rate FROM provider_commissions WHERE provider_commissions.provider_id=provider_services.provider_id),10),
+        start,end,cancellation_policy,cancellation_days,active,created_at,updated_at
+      FROM provider_services`);
+    db.exec('DROP TABLE provider_services');
+    db.exec('ALTER TABLE provider_services_dynamic RENAME TO provider_services');
+    db.exec('CREATE INDEX IF NOT EXISTS provider_services_owner ON provider_services(provider_id)');
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys=ON');
+  }
+}
+
+function seedProviderCategoryTypes(db) {
+  const insert = db.prepare(`INSERT OR IGNORE INTO provider_category_types(key,name,active,position,commission_rate,created_at) VALUES(?,?,?,?,?,?)`);
+  const timestamp = new Date().toISOString();
+  [['photography','التصوير'],['hospitality','الضيافة'],['wedding_cars','تأجير وتزيين السيارات']].forEach(([key,name], position) => {
+    insert.run(key, name, 1, position, 10, timestamp);
+  });
+  const keys = db.prepare('SELECT key FROM provider_category_types WHERE active=1').all().map((row) => row.key);
+  PROVIDER_CATEGORIES = new Set(keys);
+}
+
+function loadProviderCategoryTypes(db) {
+  return db.prepare('SELECT key,name,active,position,commission_rate FROM provider_category_types ORDER BY position,key')
+    .all().map((row) => ({ ...row, active: Boolean(row.active) }));
+}
+
 function makeDefaultAdminError() {
   return new HttpError(500, 'تعذر إنشاء حساب المسؤول الأول. راجع إعداد RIWAQ_ADMIN_EMAIL.', 'bootstrap_error');
 }
@@ -1511,11 +1693,17 @@ export async function createRiwaqApp({
   const db = new DatabaseSync(dbPath);
   try {
     createSchema(db);
+    migrateProviderCategoryConstraints(db);
+    const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
+    if (!categoryColumns.some((column) => column.name === 'commission_rate')) {
+      db.exec('ALTER TABLE provider_category_types ADD COLUMN commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100)');
+    }
   } catch (error) {
     db.close();
     throw error;
   }
   seedInitialData(db);
+  seedProviderCategoryTypes(db);
   const adminCredentials = await seedAdmin(db, { adminEmail, adminPassword, log }).catch((error) => {
     db.close();
     throw makeDefaultAdminError();
@@ -1833,6 +2021,179 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, loadBootstrap(db, user, getNow()));
     }
 
+    if (method === 'PUT' && pathname === '/api/admin/settings') {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const current = loadPlatformSettings(db);
+      const next = { ...current };
+      const textFields = {
+        platform_name: { min: 2, max: 80 },
+        support_email: { min: 3, max: 254 },
+        timezone: { min: 2, max: 80 },
+      };
+      for (const [key, limits] of Object.entries(textFields)) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+          next[key] = validateText(body[key], key === 'support_email' ? 'البريد الداعم' : key === 'timezone' ? 'المنطقة الزمنية' : 'اسم المنصة', limits);
+        }
+      }
+      httpErrorIf(next.support_email && !EMAIL_PATTERN.test(normalizeEmail(next.support_email)), 400, 'أدخل بريدًا داعمًا صالحًا.', 'invalid_support_email');
+      next.support_email = normalizeEmail(next.support_email);
+      if (Object.prototype.hasOwnProperty.call(body, 'default_language')) {
+        httpErrorIf(!['ar', 'en'].includes(body.default_language), 400, 'اختر لغة افتراضية صالحة.', 'invalid_language');
+        next.default_language = body.default_language;
+      }
+      const booleanFields = [
+        'allow_registration', 'require_email_verification', 'require_phone_verification', 'maintenance_mode',
+        'auto_approve_venues', 'auto_approve_bookings', 'allow_guest_checkout', 'allow_cancellations',
+        'service_booking_enabled', 'notify_admin_new_booking', 'notify_admin_new_venue', 'notify_admin_support',
+        'notify_owner_booking', 'notify_customer_status',
+      ];
+      for (const key of booleanFields) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+          httpErrorIf(typeof body[key] !== 'boolean', 400, `قيمة إعداد ${key} غير صالحة.`, 'invalid_setting');
+          next[key] = body[key];
+        }
+      }
+      for (const [key, min, max, integer] of [
+        ['cancellation_window_days', 0, 365, true],
+        ['session_days', 1, 90, true],
+        ['login_attempt_limit', 3, 30, true],
+        ['password_min_length', 12, 32, true],
+        ['max_provider_portfolio_images', 1, 100, true],
+        ['max_provider_upload_mb', 1, 100, true],
+      ]) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+          const value = body[key];
+          httpErrorIf(typeof value !== 'number' || !Number.isFinite(value)
+            || (integer && !Number.isInteger(value)) || value < min || value > max,
+          400, 'أدخل قيمة إعداد صالحة.', 'invalid_setting');
+          next[key] = value;
+        }
+      }
+      db.prepare(`INSERT INTO platform_settings(key,value,updated_at) VALUES('platform',?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`)
+        .run(JSON.stringify(next), getNow().toISOString());
+      saveAudit(db, user.id, 'تحديث إعدادات المنصة');
+      return jsonResponse(res, 200, { settings: next });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/provider-categories') {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const name = validateText(body.name, 'اسم التخصص', { min: 2, max: 80 });
+      const key = String(body.key || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+      const finalKey = key || randomId(8).toLowerCase();
+      httpErrorIf(db.prepare('SELECT 1 FROM provider_category_types WHERE key=?').get(finalKey), 409, 'هذا التخصص موجود بالفعل.', 'category_exists');
+      const position = db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS next_position FROM provider_category_types').get().next_position;
+      db.prepare(`INSERT INTO provider_category_types(key,name,active,position,commission_rate,created_at) VALUES(?,?,?,?,?,?)`)
+        .run(finalKey, name, body.active === false ? 0 : 1, position, 10, getNow().toISOString());
+      seedProviderCategoryTypes(db);
+      saveAudit(db, user.id, `إضافة تخصص مقدم خدمات ${name}`);
+      return jsonResponse(res, 201, { key: finalKey });
+    }
+
+    const providerCategoryMatch = pathname.match(/^\/api\/admin\/provider-categories\/([A-Za-z0-9_-]+)$/);
+    if (providerCategoryMatch && ['PATCH', 'DELETE'].includes(method)) {
+      requireRole(user, ['admin']);
+      const key = providerCategoryMatch[1];
+      const existing = db.prepare('SELECT * FROM provider_category_types WHERE key=?').get(key);
+      httpErrorIf(!existing, 404, 'التخصص غير موجود.', 'not_found');
+      if (method === 'DELETE') {
+        httpErrorIf(db.prepare('SELECT 1 FROM provider_categories WHERE category=? LIMIT 1').get(key)
+          || db.prepare('SELECT 1 FROM provider_services WHERE category=? LIMIT 1').get(key),
+        409, 'لا يمكن حذف تخصص مرتبط بمقدم أو خدمة.', 'category_in_use');
+        db.prepare('DELETE FROM provider_category_types WHERE key=?').run(key);
+        seedProviderCategoryTypes(db);
+        saveAudit(db, user.id, `حذف تخصص مقدم خدمات ${existing.name}`);
+        return jsonResponse(res, 200, { ok: true });
+      }
+      const body = await readJson(req);
+      const name = Object.prototype.hasOwnProperty.call(body, 'name')
+        ? validateText(body.name, 'اسم التخصص', { min: 2, max: 80 }) : existing.name;
+      let active = Boolean(existing.active);
+      if (Object.prototype.hasOwnProperty.call(body, 'active')) {
+        httpErrorIf(typeof body.active !== 'boolean', 400, 'حالة التخصص غير صالحة.', 'invalid_status');
+        active = body.active;
+      }
+      let commissionRate = Number(existing.commission_rate ?? 10);
+      if (Object.prototype.hasOwnProperty.call(body, 'commission_rate')) {
+        commissionRate = Number(body.commission_rate);
+        httpErrorIf(!Number.isFinite(commissionRate) || commissionRate < 0 || commissionRate > 100,
+          400, 'نسبة العمولة يجب أن تكون بين 0 و100.', 'invalid_commission');
+      }
+      db.prepare('UPDATE provider_category_types SET name=?,active=?,commission_rate=? WHERE key=?')
+        .run(name, active ? 1 : 0, commissionRate, key);
+      seedProviderCategoryTypes(db);
+      saveAudit(db, user.id, `تحديث تخصص مقدم خدمات ${name}`);
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/users') {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const name = validateText(body.name, 'اسم المستخدم', { min: 2, max: 100 });
+      const email = normalizeEmail(body.email);
+      httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254, 400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
+      httpErrorIf(!['customer', 'owner', 'provider', 'admin'].includes(body.role), 400, 'اختر دورًا صالحًا للحساب.', 'invalid_role');
+      validatePassword(body.password);
+      httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
+      const id = randomId();
+      const passwordHashValue = await passwordHash(body.password);
+      db.prepare(`INSERT INTO users(id,name,email,password_hash,role,active,created_at)
+        VALUES(?,?,?,?,?,?,?)`).run(id, name, email, passwordHashValue, body.role, body.active === false ? 0 : 1, getNow().toISOString());
+      saveAudit(db, user.id, `إنشاء حساب ${body.role} ${email}`);
+      return jsonResponse(res, 201, { id });
+    }
+
+    const adminUserMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]+)$/);
+    if (method === 'PATCH' && adminUserMatch) {
+      requireRole(user, ['admin']);
+      const target = db.prepare('SELECT * FROM users WHERE id=?').get(adminUserMatch[1]);
+      httpErrorIf(!target, 404, 'الحساب غير موجود.', 'user_not_found');
+      const body = await readJson(req);
+      const name = Object.prototype.hasOwnProperty.call(body, 'name')
+        ? validateText(body.name, 'اسم المستخدم', { min: 2, max: 100 }) : target.name;
+      const email = Object.prototype.hasOwnProperty.call(body, 'email') ? normalizeEmail(body.email) : target.email;
+      httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254, 400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
+      const role = Object.prototype.hasOwnProperty.call(body, 'role') ? body.role : target.role;
+      httpErrorIf(!['customer', 'owner', 'provider', 'admin'].includes(role), 400, 'اختر دورًا صالحًا للحساب.', 'invalid_role');
+      httpErrorIf(target.id === user.id && role !== 'admin', 400, 'لا يمكن تغيير دور حسابك الإداري.', 'cannot_change_self_role');
+      let active = Boolean(target.active);
+      if (Object.prototype.hasOwnProperty.call(body, 'active')) {
+        httpErrorIf(typeof body.active !== 'boolean', 400, 'حالة الحساب غير صالحة.', 'invalid_active');
+        httpErrorIf(target.id === user.id && !body.active, 400, 'لا يمكن تعطيل حسابك الإداري.', 'cannot_deactivate_self');
+        active = body.active;
+      }
+      const emailVerified = Object.prototype.hasOwnProperty.call(body, 'email_verified')
+        ? Boolean(body.email_verified) : Boolean(target.email_verified);
+      const phoneVerified = Object.prototype.hasOwnProperty.call(body, 'phone_verified')
+        ? Boolean(body.phone_verified) : Boolean(target.phone_verified);
+      const phone = Object.prototype.hasOwnProperty.call(body, 'phone')
+        ? validateText(body.phone, 'رقم الهاتف', { min: 0, max: 30 })
+        : target.phone;
+      httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND id<>?').get(email, target.id), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
+      dbTransaction(db, () => {
+        db.prepare(`UPDATE users SET name=?,email=?,phone=?,role=?,active=?,email_verified=?,phone_verified=? WHERE id=?`)
+          .run(name, email, phone, role, active ? 1 : 0, emailVerified ? 1 : 0, phoneVerified ? 1 : 0, target.id);
+        if (!active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+        saveAudit(db, user.id, `تحديث حساب ${email}`);
+      });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    const adminUserSessionsMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]+)\/sessions$/);
+    if (method === 'DELETE' && adminUserSessionsMatch) {
+      requireRole(user, ['admin']);
+      const target = db.prepare('SELECT id,email FROM users WHERE id=?').get(adminUserSessionsMatch[1]);
+      httpErrorIf(!target, 404, 'الحساب غير موجود.', 'user_not_found');
+      httpErrorIf(target.id === user.id, 400, 'لا يمكن إنهاء جلستك من صفحة الحسابات.', 'cannot_revoke_self');
+      dbTransaction(db, () => {
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+        saveAudit(db, user.id, `إنهاء جلسات الحساب ${target.email}`);
+      });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
     if (method === 'PUT' && pathname === '/api/provider/categories') {
       requireRole(user, ['provider']);
       const body = await readJson(req);
@@ -1870,9 +2231,13 @@ export async function createRiwaqApp({
       httpErrorIf(!Number.isFinite(price) || price <= 0 || price > 1000000
         || Math.abs(price * 100 - Math.round(price * 100)) > 1e-6,
       400, 'أدخل سعرًا موجبًا بمنزلتين عشريتين كحد أقصى.', 'invalid_service_price');
-      const times = validateVenueTimes(body.start, body.end);
-      const cancellation = validateCancellationPolicy(body.cancellation_policy, body.cancellation_days);
-      httpErrorIf(typeof body.active !== 'boolean', 400, 'حالة الخدمة غير صالحة.', 'invalid_service_status');
+      const times = validateVenueTimes(body.start ?? existing?.start, body.end ?? existing?.end);
+      const cancellation = validateCancellationPolicy(
+        body.cancellation_policy ?? existing?.cancellation_policy,
+        body.cancellation_days ?? existing?.cancellation_days,
+      );
+      const active = typeof body.active === 'boolean' ? body.active : existing ? Boolean(existing.active) : null;
+      httpErrorIf(typeof active !== 'boolean', 400, 'حالة الخدمة غير صالحة.', 'invalid_service_status');
       const id = existing?.id || randomId();
       const updated = getNow().toISOString();
       if (existing) {
@@ -1881,9 +2246,10 @@ export async function createRiwaqApp({
           .run(body.category, name, description, vehicleType, decorationPackage, price, times.start, times.end, cancellation.policy, cancellation.days,
             body.active ? 1 : 0, updated, id, user.id);
       } else {
-        db.prepare(`INSERT INTO provider_services(id,provider_id,category,name,description,vehicle_type,decoration_package,price,start,end,
-          cancellation_policy,cancellation_days,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(id, user.id, body.category, name, description, vehicleType, decorationPackage, price, times.start, times.end,
+        const legacyRate = db.prepare('SELECT rate FROM provider_commissions WHERE provider_id=?').get(user.id)?.rate ?? 10;
+        db.prepare(`INSERT INTO provider_services(id,provider_id,category,name,description,vehicle_type,decoration_package,price,commission_rate,start,end,
+          cancellation_policy,cancellation_days,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .run(id, user.id, body.category, name, description, vehicleType, decorationPackage, price, legacyRate, times.start, times.end,
             cancellation.policy, cancellation.days, body.active ? 1 : 0, updated, updated);
       }
       saveAudit(db, user.id, `حفظ خدمة مقدم المناسبات ${id}`);
@@ -1904,6 +2270,92 @@ export async function createRiwaqApp({
         if (body.blocked) db.prepare('INSERT OR IGNORE INTO provider_unavailable_dates(provider_id,date) VALUES(?,?)').run(user.id, body.date);
         else db.prepare('DELETE FROM provider_unavailable_dates WHERE provider_id=? AND date=?').run(user.id, body.date);
       });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    if (method === 'POST' && pathname === '/api/provider/portfolio') {
+      requireRole(user, ['provider']);
+      const settings = loadPlatformSettings(db);
+      const maxImages = Number(settings.max_provider_portfolio_images || 12);
+      const maxBytes = Number(settings.max_provider_upload_mb || 10) * 1024 * 1024;
+      const body = await readJson(req, Math.ceil(maxBytes * 1.5) + 32 * 1024);
+      const parsed = typeof body.data_url === 'string'
+        ? body.data_url.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
+        : null;
+      httpErrorIf(!parsed, 400, 'اختر صورة JPEG أو PNG أو WebP صالحة.', 'invalid_image');
+      const content = Buffer.from(parsed[2], 'base64');
+      httpErrorIf(!content.length || content.length > maxBytes, 413, `يجب ألا يتجاوز حجم الصورة ${settings.max_provider_upload_mb} ميغابايت.`, 'image_too_large');
+      const mimeExtension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]];
+      const signatures = {
+        jpg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
+        png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+        webp: content.toString('ascii', 0, 4) === 'RIFF' && content.toString('ascii', 8, 12) === 'WEBP',
+      };
+      httpErrorIf(!signatures[mimeExtension], 400, 'محتوى الصورة لا يطابق نوع الملف.', 'invalid_image');
+      const count = db.prepare("SELECT COUNT(*) AS n FROM provider_portfolio_media WHERE provider_id=? AND status!='rejected'").get(user.id).n;
+      httpErrorIf(count >= maxImages, 400, `الحد الأقصى هو ${maxImages} صور أعمال.`, 'portfolio_limit');
+      const serviceId = typeof body.service_id === 'string' && body.service_id
+        ? body.service_id : null;
+      if (serviceId) {
+        httpErrorIf(!db.prepare('SELECT 1 FROM provider_services WHERE id=? AND provider_id=?').get(serviceId, user.id),
+          400, 'الخدمة غير موجودة ضمن حسابك.', 'invalid_service');
+      }
+      await mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
+      const filename = `${randomBytes(20).toString('hex')}.${mimeExtension}`;
+      await writeFile(path.join(uploadsDirectory, filename), content, { flag: 'wx', mode: 0o600 });
+      const id = randomId();
+      const safeName = validateText(path.basename(String(body.name || '').replaceAll('\\', '/')), 'اسم الصورة', { max: 120 });
+      db.prepare(`INSERT INTO provider_portfolio_media(id,provider_id,service_id,name,path,mime_type,size,status,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`)
+        .run(id, user.id, serviceId, safeName, `/media/${filename}`, `image/${parsed[1]}`, content.length, 'pending', getNow().toISOString());
+      saveAudit(db, user.id, 'رفع صورة أعمال بانتظار موافقة الإدارة');
+      return jsonResponse(res, 201, { id, status: 'pending' });
+    }
+
+    const providerPortfolioDeleteMatch = pathname.match(/^\/api\/provider\/portfolio\/([A-Za-z0-9_-]+)$/);
+    if (method === 'DELETE' && providerPortfolioDeleteMatch) {
+      requireRole(user, ['provider']);
+      const item = db.prepare('SELECT * FROM provider_portfolio_media WHERE id=? AND provider_id=?').get(providerPortfolioDeleteMatch[1], user.id);
+      httpErrorIf(!item, 404, 'الصورة غير موجودة.', 'not_found');
+      db.prepare('DELETE FROM provider_portfolio_media WHERE id=?').run(item.id);
+      saveAudit(db, user.id, 'حذف صورة أعمال');
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    const adminPortfolioReviewMatch = pathname.match(/^\/api\/admin\/provider-portfolio\/([A-Za-z0-9_-]+)\/(approve|reject)$/);
+    if (method === 'POST' && adminPortfolioReviewMatch) {
+      requireRole(user, ['admin']);
+      const [, id, action] = adminPortfolioReviewMatch;
+      const body = await readJson(req);
+      const item = db.prepare('SELECT * FROM provider_portfolio_media WHERE id=?').get(id);
+      httpErrorIf(!item, 404, 'الصورة غير موجودة.', 'not_found');
+      if (action === 'reject') {
+        const reason = validateText(body.reason ?? '', 'سبب الرفض', { min: 3, max: 500 });
+        db.prepare("UPDATE provider_portfolio_media SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?")
+          .run(reason, getNow().toISOString(), id);
+      } else {
+        db.prepare("UPDATE provider_portfolio_media SET status='approved',rejection_reason='',reviewed_at=? WHERE id=?")
+          .run(getNow().toISOString(), id);
+      }
+      createNotification(db, item.provider_id, action === 'approve' ? 'اعتمدت الإدارة صورة من أعمالك' : 'رفضت الإدارة صورة من أعمالك', action === 'approve' ? item.name : body.reason);
+      saveAudit(db, user.id, `${action === 'approve' ? 'اعتماد' : 'رفض'} صورة أعمال مقدم خدمة`);
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    const adminReviewMatch = pathname.match(/^\/api\/admin\/service-reviews\/([A-Za-z0-9_-]+)\/(approve|reject)$/);
+    if (method === 'POST' && adminReviewMatch) {
+      requireRole(user, ['admin']);
+      const [, bookingId, action] = adminReviewMatch;
+      const body = await readJson(req);
+      const review = db.prepare('SELECT * FROM service_reviews WHERE booking_id=?').get(bookingId);
+      httpErrorIf(!review, 404, 'التقييم غير موجود.', 'not_found');
+      if (action === 'reject') {
+        const reason = validateText(body.reason ?? '', 'سبب الرفض', { min: 3, max: 500 });
+        db.prepare("UPDATE service_reviews SET status='rejected',rejection_reason=? WHERE booking_id=?").run(reason, bookingId);
+      } else {
+        db.prepare("UPDATE service_reviews SET status='approved',rejection_reason='' WHERE booking_id=?").run(bookingId);
+      }
+      saveAudit(db, user.id, `${action === 'approve' ? 'اعتماد' : 'رفض'} تقييم خدمة`);
       return jsonResponse(res, 200, { ok: true });
     }
 
@@ -1933,9 +2385,9 @@ export async function createRiwaqApp({
         400, 'اختر خدمة وتاريخًا صالحين.', 'invalid_input');
       const id = randomId();
       dbTransaction(db, () => {
-        const service = db.prepare(`SELECT s.*,c.rate FROM provider_services s JOIN users u ON u.id=s.provider_id
-          JOIN provider_commissions c ON c.provider_id=s.provider_id
+        const service = db.prepare(`SELECT s.*,ct.commission_rate AS category_commission_rate FROM provider_services s JOIN users u ON u.id=s.provider_id
           JOIN provider_categories pc ON pc.user_id=s.provider_id AND pc.category=s.category
+          JOIN provider_category_types ct ON ct.key=s.category
           WHERE s.id=? AND s.active=1 AND u.active=1`).get(body.service_id);
         httpErrorIf(!service, 404, 'الخدمة غير متاحة.', 'not_found');
         httpErrorIf(body.service_name !== service.name || body.description !== service.description || body.vehicle_type !== service.vehicle_type
@@ -1956,7 +2408,7 @@ export async function createRiwaqApp({
           price,commission_rate,cancellation_policy,cancellation_days,status,payment_status,created_at,updated_at)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending','unpaid',?,?)`).run(id, service.id, service.provider_id, user.id,
           body.venue_booking_id || null, service.name, service.description, service.category, service.vehicle_type, service.decoration_package, body.date, service.start, service.end, service.price,
-          service.rate, service.cancellation_policy, service.cancellation_days, created, created);
+          service.category_commission_rate, service.cancellation_policy, service.cancellation_days, created, created);
         createNotification(db, service.provider_id, 'طلب حجز خدمة جديد', `${service.name} · ${body.date}`);
       });
       return jsonResponse(res, 201, { id });
@@ -2011,13 +2463,117 @@ export async function createRiwaqApp({
           httpErrorIf(!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5, 400, 'اختر تقييمًا من نجمة إلى خمس نجوم.', 'invalid_rating');
           const message = validateText(body.message ?? '', 'التعليق', { min: 0, max: 500 });
           httpErrorIf(db.prepare('SELECT 1 FROM service_reviews WHERE booking_id=?').get(id), 409, 'سبق تقييم هذا الحجز.', 'duplicate_review');
-          db.prepare('INSERT INTO service_reviews(booking_id,rating,message,created_at) VALUES(?,?,?,?)')
-            .run(id, body.rating, message, getNow().toISOString());
-          createNotification(db, booking.provider_id, 'تقييم جديد لخدمتك', booking.service_name);
+          db.prepare('INSERT INTO service_reviews(booking_id,rating,message,status,rejection_reason,created_at) VALUES(?,?,?,?,?,?)')
+            .run(id, body.rating, message, 'pending', '', getNow().toISOString());
+          createNotification(db, booking.provider_id, 'أُرسل تقييم لخدمتك بانتظار الاعتماد', booking.service_name);
         }
         saveAudit(db, user.id, `حجز خدمة ${id}: ${action}`);
       });
       return jsonResponse(res, 200, { ok: true });
+    }
+
+    const adminProviderMatch = pathname.match(/^\/api\/admin\/providers\/([A-Za-z0-9_-]+)$/);
+    if (method === 'PATCH' && adminProviderMatch) {
+      requireRole(user, ['admin']);
+      const target = db.prepare("SELECT * FROM users WHERE id=? AND role='provider'").get(adminProviderMatch[1]);
+      httpErrorIf(!target, 404, 'مقدم الخدمات غير موجود.', 'not_found');
+      const body = await readJson(req);
+      dbTransaction(db, () => {
+        if (Object.prototype.hasOwnProperty.call(body, 'categories')) {
+          httpErrorIf(!Array.isArray(body.categories) || body.categories.length > PROVIDER_CATEGORIES.size
+            || body.categories.some((category) => !PROVIDER_CATEGORIES.has(category))
+            || new Set(body.categories).size !== body.categories.length,
+            400, 'اختر أنواع خدمات صالحة دون تكرار.', 'invalid_provider_categories');
+          db.prepare('DELETE FROM provider_categories WHERE user_id=?').run(target.id);
+          const insert = db.prepare('INSERT INTO provider_categories(user_id,category) VALUES(?,?)');
+          for (const category of body.categories) insert.run(target.id, category);
+        }
+        if (Object.prototype.hasOwnProperty.call(body, 'rate')) {
+          httpErrorIf(typeof body.rate !== 'number' || !Number.isFinite(body.rate) || body.rate < 0 || body.rate > 100,
+            400, 'أدخل نسبة عمولة بين صفر و100.', 'invalid_commission');
+          db.prepare(`INSERT INTO provider_commissions(provider_id,rate) VALUES(?,?)
+            ON CONFLICT(provider_id) DO UPDATE SET rate=excluded.rate`).run(target.id, body.rate);
+          db.prepare(`UPDATE provider_category_types SET commission_rate=?
+            WHERE key IN (SELECT category FROM provider_categories WHERE user_id=?)`)
+            .run(body.rate, target.id);
+        }
+        if (Object.prototype.hasOwnProperty.call(body, 'active')) {
+          httpErrorIf(typeof body.active !== 'boolean', 400, 'حالة مقدم الخدمة غير صالحة.', 'invalid_status');
+          db.prepare('UPDATE users SET active=? WHERE id=?').run(body.active ? 1 : 0, target.id);
+          if (!body.active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+        }
+        saveAudit(db, user.id, `تحديث مقدم الخدمات ${target.email}`);
+      });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    const adminProviderServicesMatch = pathname.match(/^\/api\/admin\/providers\/([A-Za-z0-9_-]+)\/services(?:\/([A-Za-z0-9_-]+))?$/);
+    if (adminProviderServicesMatch && ['POST', 'PATCH', 'DELETE'].includes(method)) {
+      requireRole(user, ['admin']);
+      const providerId = adminProviderServicesMatch[1];
+      const serviceId = adminProviderServicesMatch[2];
+      const provider = db.prepare("SELECT id,name,email FROM users WHERE id=? AND role='provider'").get(providerId);
+      httpErrorIf(!provider, 404, 'مقدم الخدمات غير موجود.', 'not_found');
+
+      if (method === 'DELETE') {
+        httpErrorIf(!serviceId, 400, 'معرّف الخدمة مطلوب.', 'invalid_service');
+        const existing = db.prepare('SELECT id,name FROM provider_services WHERE id=? AND provider_id=?').get(serviceId, providerId);
+        httpErrorIf(!existing, 404, 'الخدمة غير موجودة.', 'not_found');
+        dbTransaction(db, () => {
+          db.prepare('DELETE FROM provider_services WHERE id=?').run(serviceId);
+          saveAudit(db, user.id, `حذف خدمة مقدم المناسبات ${existing.name}`);
+        });
+        return jsonResponse(res, 200, { ok: true });
+      }
+
+      const body = await readJson(req);
+      const existing = serviceId
+        ? db.prepare('SELECT * FROM provider_services WHERE id=? AND provider_id=?').get(serviceId, providerId)
+        : null;
+      httpErrorIf(serviceId && !existing, 404, 'الخدمة غير موجودة.', 'not_found');
+      httpErrorIf(method === 'POST' && serviceId, 400, 'معرّف الخدمة غير صالح للإنشاء.', 'invalid_service');
+
+      const category = body.category ?? existing?.category;
+      httpErrorIf(!PROVIDER_CATEGORIES.has(category)
+        || !db.prepare('SELECT 1 FROM provider_categories WHERE user_id=? AND category=?').get(providerId, category),
+      400, 'اختر نوعًا من تخصصات مقدم الخدمة المحددة.', 'invalid_provider_category');
+      const name = validateText(body.name ?? existing?.name, 'اسم الخدمة', { min: 2, max: 100 });
+      const description = validateText(body.description ?? existing?.description ?? '', 'وصف الخدمة', { min: 0, max: 500 });
+      const vehicleType = category === 'wedding_cars'
+        ? validateText(body.vehicle_type ?? existing?.vehicle_type ?? '', 'نوع السيارة', { min: 1, max: 100 }) : '';
+      const decorationPackage = category === 'wedding_cars'
+        ? validateText(body.decoration_package ?? existing?.decoration_package ?? '', 'باقة الزينة', { min: 1, max: 100 }) : '';
+      const price = typeof body.price === 'number' ? body.price : existing?.price;
+      httpErrorIf(!Number.isFinite(price) || price <= 0 || price > 1000000
+        || Math.abs(price * 100 - Math.round(price * 100)) > 1e-6,
+      400, 'أدخل سعرًا موجبًا بمنزلتين عشريتين كحد أقصى.', 'invalid_service_price');
+      const times = validateVenueTimes(body.start ?? existing?.start, body.end ?? existing?.end);
+      const cancellation = validateCancellationPolicy(
+        body.cancellation_policy ?? existing?.cancellation_policy,
+        body.cancellation_days ?? existing?.cancellation_days,
+      );
+      const active = typeof body.active === 'boolean' ? body.active : existing ? Boolean(existing.active) : true;
+      const id = existing?.id || randomId();
+      const now = getNow().toISOString();
+
+      dbTransaction(db, () => {
+        if (existing) {
+          db.prepare(`UPDATE provider_services SET category=?,name=?,description=?,vehicle_type=?,decoration_package=?,price=?,start=?,end=?,
+            cancellation_policy=?,cancellation_days=?,active=?,updated_at=? WHERE id=? AND provider_id=?`)
+            .run(category, name, description, vehicleType, decorationPackage, price, times.start, times.end,
+              cancellation.policy, cancellation.days, active ? 1 : 0, now, id, providerId);
+        } else {
+          db.prepare(`INSERT INTO provider_services(id,provider_id,category,name,description,vehicle_type,decoration_package,price,start,end,
+            cancellation_policy,cancellation_days,active,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .run(id, providerId, category, name, description, vehicleType, decorationPackage, price, times.start, times.end,
+              cancellation.policy, cancellation.days, active ? 1 : 0, now, now);
+        }
+        saveAudit(db, user.id, `${existing ? 'تحديث' : 'إضافة'} خدمة مقدم المناسبات ${name}`);
+      });
+      return jsonResponse(res, existing ? 200 : 201, {
+        service: db.prepare('SELECT * FROM provider_services WHERE id=?').get(id),
+      });
     }
 
     const providerCommissionMatch = pathname.match(/^\/api\/admin\/provider-commissions\/([A-Za-z0-9_-]+)$/);
@@ -2031,6 +2587,9 @@ export async function createRiwaqApp({
       400, 'أدخل نسبة عمولة بين صفر و100.', 'invalid_commission');
       db.prepare(`INSERT INTO provider_commissions(provider_id,rate) VALUES(?,?)
         ON CONFLICT(provider_id) DO UPDATE SET rate=excluded.rate`).run(target.id, body.rate);
+      db.prepare(`UPDATE provider_category_types SET commission_rate=?
+        WHERE key IN (SELECT category FROM provider_categories WHERE user_id=?)`)
+        .run(body.rate, target.id);
       saveAudit(db, user.id, `تحديث عمولة مقدم المناسبات ${target.id}`);
       return jsonResponse(res, 200, { ok: true });
     }
@@ -2596,7 +3155,7 @@ export async function createRiwaqApp({
       httpErrorIf(!parsed, 400, 'اختر صورة JPEG أو PNG أو WebP صالحة.', 'invalid_image');
       const mimeExtension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]];
       const content = Buffer.from(parsed[2], 'base64');
-      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'يجب ألا يتجاوز حجم الصورة ١٠ ميغابايت.', 'image_too_large');
+      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'يجب ألا يتجاوز حجم الصورة ٢٥ ميغابايت.', 'image_too_large');
       const signatures = {
         jpg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
         png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -2627,7 +3186,7 @@ export async function createRiwaqApp({
       const mimeType = parsed[1];
       const kind = body.kind;
       const mimeExtension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' }[mimeType];
-      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'يجب ألا يتجاوز حجم كل ملف ١٠ ميغابايت.', 'media_too_large');
+      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'يجب ألا يتجاوز حجم كل ملف ٢٥ ميغابايت.', 'media_too_large');
       httpErrorIf(
         (kind === 'image' && !mimeType.startsWith('image/'))
           || (kind === 'attachment' && mimeType !== 'application/pdf')
@@ -2636,6 +3195,9 @@ export async function createRiwaqApp({
         'نوع المرفق لا يتوافق مع الملف المحدد.',
         'invalid_media_kind',
       );
+      const mediaCount = db.prepare('SELECT COUNT(*) AS n FROM venue_media WHERE venue_id=? AND kind=?').get(venue.id, kind).n;
+      httpErrorIf(kind === 'image' && mediaCount >= 20, 400, 'الحد الأقصى هو 20 صورة إضافية للقاعة.', 'media_limit');
+      httpErrorIf(kind === 'attachment' && mediaCount >= 10, 400, 'الحد الأقصى هو 10 مرفقات PDF للقاعة.', 'media_limit');
       const signatures = {
         'image/jpeg': content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
         'image/png': content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),

@@ -26,7 +26,7 @@ const REVIEW_CATEGORIES = [
   ['owner_response_time', 'سرعة استجابة صاحب القاعه'],
 ];
 
-const PROVIDER_CATEGORIES = [
+let PROVIDER_CATEGORIES = [
   ['photography', 'التصوير'],
   ['hospitality', 'الضيافة'],
   ['wedding_cars', 'تأجير سيارات الأفراح وتزيينها'],
@@ -332,6 +332,11 @@ function saveComparisons() {
 
 async function loadData({ keepPage = true } = {}) {
   state.data = await api('/api/bootstrap');
+  if (Array.isArray(state.data.providerCategoryTypes)) {
+    PROVIDER_CATEGORIES = state.data.providerCategoryTypes
+      .filter((category) => category.active)
+      .map((category) => [category.key, category.name]);
+  }
   if (state.comparisonUserId !== state.user.id) {
     state.compareVenueIds = state.user.role === 'customer'
       ? (sessionStorage.getItem(comparisonStorageKey(state.user.id)) || '').split('|').filter(Boolean).slice(0, 3)
@@ -454,6 +459,9 @@ function renderBottomNavigation() {
   nav.innerHTML = roles.customer.links.map(([id, title, iconName]) =>
     `<button class="customer-bottom-link${state.page === id ? ' active' : ''}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}><span class="customer-bottom-icon">${icon(iconName)}</span><span>${title}</span></button>`
   ).join('');
+  window.requestAnimationFrame(() => {
+    nav.querySelector('.customer-bottom-link.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  });
 }
 
 function render() {
@@ -543,6 +551,8 @@ function renderProviderHome() {
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الخدمات والأسعار</h2><p>أضف خيارًا مستقلًا لكل مدة تصوير أو باقة ضيافة أو سيارة وباقة زينة، وحدد سعره ووقته.</p></div>
     <button class="button button-primary" type="button" data-action="edit-provider-service">إضافة خدمة</button></div>
     <div class="activity-list">${(state.data.providerServices || []).map((service) => `<div class="activity-item"><span class="activity-text"><strong>${h(service.name)}</strong><small>${h(PROVIDER_CATEGORIES.find(([id]) => id === service.category)?.[1] || '')} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)} · ${service.active ? 'نشطة' : 'متوقفة'}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}</span><button class="button button-soft button-small" data-action="edit-provider-service" data-id="${h(service.id)}">تعديل</button></div>`).join('') || '<p class="help-text">لم تضف خدمة بعد.</p>'}</div></article>
+    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>صور أعمالي</h2><p>ارفع صور أعمالك؛ لن تظهر للعملاء حتى يوافق عليها المدير.</p></div><button class="button button-primary" type="button" data-action="upload-provider-portfolio">رفع صورة</button></div>
+    <div class="activity-list">${(state.data.providerPortfolio || []).map((item) => `<div class="activity-item"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:72px;height:72px;object-fit:cover;border-radius:8px" /><span class="activity-text"><strong>${h(item.name)}</strong><small>${item.status === 'approved' ? 'معتمدة' : item.status === 'rejected' ? `مرفوضة: ${h(item.rejection_reason)}` : 'بانتظار اعتماد الإدارة'}</small></span><button class="button button-danger button-small" type="button" data-action="delete-provider-portfolio" data-id="${h(item.id)}">حذف</button></div>`).join('') || '<p class="help-text">لم ترفع صور أعمال بعد.</p>'}</div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الأيام المغلقة</h2><p>${(state.data.providerUnavailableDates || []).map((date) => h(date)).join('، ') || 'لا توجد أيام مغلقة.'}</p></div><button class="button button-soft" data-action="provider-date">إدارة يوم</button></div></article>`;
 }
 
@@ -552,7 +562,11 @@ function renderServices() {
     <article class="panel">${PROVIDER_CATEGORIES.map(([category, label]) => {
     const services = state.data.providerServices.filter((service) => service.category === category);
     return `<section aria-label="${h(label)}"><div class="panel-header"><div class="panel-heading"><h2>${h(label)}</h2>${services.length ? '' : '<p>لا توجد عروض متاحة حاليًا لهذا النوع.</p>'}</div></div>
-      <div class="activity-list">${services.map((service) => `<div class="activity-item"><span class="activity-text"><strong>${h(service.name)} · ${h(service.provider_name)}</strong><small>${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)}${service.rating ? ` · ★ ${number(service.rating)}` : ''}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}<small>${h(service.description)}</small></span><button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button></div>`).join('')}</div></section>`;
+    <div class="activity-list">${services.map((service) => {
+      const portfolio = (state.data.providerPortfolio || []).filter((item) => item.provider_id === service.provider_id && (!item.service_id || item.service_id === service.id));
+      const gallery = portfolio.length ? `<div class="service-portfolio">${portfolio.slice(0, 6).map((item) => `<img src="${h(item.path)}" alt="${h(item.name)}" />`).join('')}</div>` : '';
+      return `<div class="activity-item"><span class="activity-text"><strong>${h(service.name)} · ${h(service.provider_name)}</strong><small>${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)}${service.rating ? ` · ★ ${number(service.rating)}` : ''}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}<small>${h(service.description)}</small>${gallery}</span><button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button></div>`;
+    }).join('')}</div></section>`;
   }).join('')}</article>`;
 }
 
@@ -678,6 +692,34 @@ function renderProviderCommissions() {
     <article class="panel"><div class="activity-list">${(state.data.providerCommissions || []).map((provider) => `<div class="activity-item"><span class="activity-text"><strong>${h(provider.name)}</strong><small>${provider.rate === null ? 'لم تحدد العمولة' : `${number(provider.rate)}%`}</small></span><button class="button button-soft button-small" data-action="provider-commission" data-id="${h(provider.id)}">تحديد العمولة</button></div>`).join('') || '<p class="help-text">لا يوجد مقدمو خدمات بعد.</p>'}</div></article>`;
 }
 
+function openProviderPortfolioUpload() {
+  const options = (state.data.providerServices || []).map((service) => [service.id, service.name]);
+  openDialog({
+    title: 'رفع صورة أعمال',
+    body: `<label class="form-field"><span>الصورة (JPEG أو PNG أو WebP)</span><input type="file" name="portfolio_image" accept="image/jpeg,image/png,image/webp" required /></label>
+      ${options.length ? `<label class="form-field"><span>ربطها بخدمة (اختياري)</span><select name="service_id"><option value="">صورة عامة</option>${options.map(([id,name]) => `<option value="${h(id)}">${h(name)}</option>`).join('')}</select></label>` : ''}
+      <p class="help-text">تخضع الصورة لموافقة الإدارة قبل ظهورها للعملاء.</p>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'رفع الصورة', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const file = form.get('portfolio_image');
+      if (!file?.size) return toast('اختر صورة صالحة.', true);
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('تعذر قراءة الصورة.'));
+        reader.readAsDataURL(file);
+      });
+      await api('/api/provider/portfolio', { method: 'POST', body: {
+        name: file.name,
+        data_url: dataUrl,
+        service_id: String(form.get('service_id') || ''),
+      } });
+      closeDialog();
+      await refresh({ keepPage: true, message: 'رُفعـت الصورة بانتظار موافقة الإدارة.' });
+    },
+  });
+}
+
 function openProviderService(service = null) {
   if (state.data.servicePricingVersion !== 1) return toast('حدّث خادم التطبيق ثم أعد تحميل الصفحة لإدارة أسعار الخدمات.', true);
   const categories = PROVIDER_CATEGORIES.filter(([id]) => state.data.providerCategories.includes(id));
@@ -789,8 +831,18 @@ function rowActions(booking) {
   const ownerCanDecide = (isOwner || isAdmin) && booking.status === 'pending';
   const ownerCanReviewPayment = (isOwner || isAdmin) && booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review';
   const customerCanPay = isCustomer && booking.status === 'awaiting_payment';
+  let directionsAction = '';
+  if (isCustomer && booking.status === 'confirmed' && booking.payment_status === 'paid') {
+    const venue = state.data.venues.find((item) => item.id === booking.venue_id);
+    const latitudeValue = booking.venue_latitude ?? venue?.latitude;
+    const longitudeValue = booking.venue_longitude ?? venue?.longitude;
+    if (latitudeValue != null && longitudeValue != null) {
+      directionsAction = `<a class="action-button" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(latitudeValue)},${encodeURIComponent(longitudeValue)}" target="_blank" rel="noopener noreferrer" aria-label="فتح اتجاهات القاعة">${icon('pin')}</a>`;
+    }
+  }
   return `<div class="row-actions">
     <button class="action-button" data-action="booking-details" data-id="${h(booking.id)}" aria-label="تفاصيل ${h(booking.id)}">${icon('info')}</button>
+    ${directionsAction}
     ${ownerCanDecide ? `<button class="action-button" data-action="approve" data-id="${h(booking.id)}" aria-label="قبول الطلب">${icon('check')}</button><button class="action-button" data-action="reject" data-id="${h(booking.id)}" aria-label="رفض الطلب">${icon('close')}</button>` : ''}
     ${ownerCanReviewPayment ? `<button class="action-button" data-action="verify-payment" data-id="${h(booking.id)}" aria-label="قبول إيصال التحويل">${icon('check')}</button><button class="action-button" data-action="reject-payment" data-id="${h(booking.id)}" aria-label="رفض إيصال التحويل">${icon('close')}</button>` : ''}
     ${customerCanPay ? `<button class="action-button" data-action="pay" data-id="${h(booking.id)}" aria-label="الدفع التجريبي">${icon('wallet')}</button>` : ''}
@@ -1478,6 +1530,30 @@ function displayBooking(booking) {
       <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي التجريبي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}${booking.refund_due ? ` · الإرجاع التجريبي: ${money(booking.refund_due, booking.currency)}` : ''}</p>`
     : '';
   const reviewCriteria = reviewCriteriaMarkup(booking.review_criteria);
+  let venueLocationDetails = '';
+  if (state.user.role === 'customer' && booking.status === 'confirmed' && booking.payment_status === 'paid') {
+    const venue = state.data.venues.find((item) => item.id === booking.venue_id);
+    const latitudeValue = booking.venue_latitude ?? venue?.latitude;
+    const longitudeValue = booking.venue_longitude ?? venue?.longitude;
+    if (latitudeValue !== null && latitudeValue !== undefined
+      && longitudeValue !== null && longitudeValue !== undefined) {
+      const latitude = encodeURIComponent(latitudeValue);
+      const longitude = encodeURIComponent(longitudeValue);
+      const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`;
+      const osmUrl = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=17/${latitude}/${longitude}`;
+      venueLocationDetails = `<div class="confirmed-venue-location">
+        <div><strong>الموقع الفعلي للقاعة</strong><small>${h(venue.area ? `${venue.area}، ${venue.city}` : venue.city)}</small></div>
+        <div class="confirmed-location-actions">
+          <a class="button button-primary button-small" href="${directionsUrl}" target="_blank" rel="noopener noreferrer">فتح الاتجاهات</a>
+          <a class="button button-soft button-small" href="${osmUrl}" target="_blank" rel="noopener noreferrer">عرض الموقع على الخريطة</a>
+        </div>
+      </div>`;
+    } else {
+      venueLocationDetails = `<div class="confirmed-venue-location">
+        <div><strong>الموقع الفعلي للقاعة</strong><small>لم يضبط مالك القاعة الإحداثيات الدقيقة بعد.</small></div>
+      </div>`;
+    }
+  }
   const commissionRate = ['admin', 'owner'].includes(state.user.role)
     ? commissionRateForBooking(booking)
     : 0;
@@ -1498,7 +1574,7 @@ function displayBooking(booking) {
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div><div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع التجريبي: ${h(booking.provider_reference)}</p>` : ''}<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع التجريبي: ${h(booking.provider_reference)}</p>` : ''}<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>`,
     buttons,
   });
 }
@@ -2561,6 +2637,15 @@ async function handleVenueAction(button) {
     case 'provider-date':
       if (state.user.role !== 'provider') return toast('هذا الإجراء لمقدمي الخدمات فقط.', true);
       openProviderDate();
+      break;
+    case 'upload-provider-portfolio':
+      if (state.user.role !== 'provider') return toast('هذا الإجراء لمقدمي الخدمات فقط.', true);
+      openProviderPortfolioUpload();
+      break;
+    case 'delete-provider-portfolio':
+      if (state.user.role !== 'provider') return toast('هذا الإجراء لمقدمي الخدمات فقط.', true);
+      await api(`/api/provider/portfolio/${encodeURIComponent(button.dataset.id)}`, { method: 'DELETE' });
+      await refresh({ keepPage: true, message: 'حُذفت الصورة.' });
       break;
     case 'provider-commission': {
       if (state.user.role !== 'admin') return toast('هذا الإجراء للإدارة فقط.', true);

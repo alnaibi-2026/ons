@@ -192,7 +192,7 @@ const PAGES = [
   ['overview', 'نظرة عامة'],
   ['venues', 'القاعات'],
   ['bookings', 'الحجوزات'],
-  ['users', 'المستخدمون'],
+  ['users', 'الحسابات والصلاحيات'],
   ['support', 'الدعم والرسائل'],
   ['ads', 'الإعلانات'],
   ['payouts', 'التحويلات المالية'],
@@ -201,6 +201,8 @@ const PAGES = [
   ['commissions', 'عمولات مقدمي الخدمات'],
   ['payments', 'بوابات وعمليات الدفع'],
   ['legal', 'المستندات القانونية'],
+  ['settings', 'إعدادات النظام'],
+  ['providers', 'مقدمو الخدمات'],
   ['audit', 'سجل النشاط'],
 ];
 
@@ -279,6 +281,11 @@ function toast(message, error = false) {
 async function refresh() {
   const [data, reports] = await Promise.all([api('/api/bootstrap'), api('/api/reports')]);
   state.data = data;
+  if (Array.isArray(data.providerCategoryTypes)) {
+    PROVIDER_CATEGORY_LABELS = Object.fromEntries(data.providerCategoryTypes
+      .filter((category) => category.active)
+      .map((category) => [category.key, category.name]));
+  }
   state.user = data.user;
   state.summary = reports.summary;
   render();
@@ -410,7 +417,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, types, markets, commissions, payments, legal, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, types, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -425,11 +432,21 @@ function overview() {
   const reviewing = d.venues.filter((v) => v.status === 'review');
   const pendingBookings = d.bookings.filter((b) => b.status === 'pending');
   const receipts = d.bookings.filter((b) => b.payment_review_status === 'pending_review');
+  const bookingStatusCounts = Object.fromEntries(Object.keys(BOOKING_STATUS).map((key) => [key, d.bookings.filter((b) => b.status === key).length]));
+  const venueStatusCounts = Object.fromEntries(Object.keys(VENUE_STATUS).map((key) => [key, d.venues.filter((v) => v.status === key).length]));
+  const maxBookingCount = Math.max(1, ...Object.values(bookingStatusCounts));
+  const maxVenueCount = Math.max(1, ...Object.values(venueStatusCounts));
+  const chart = (title, items) => `<section class="panel chart-panel"><h2>${h(title)}</h2><div class="bar-chart">${items.map(([label, value, max, tone]) =>
+    `<div class="bar-row"><span>${h(label)}</span><div class="bar-track"><i class="${tone}" style="width:${Math.round((value / max) * 100)}%"></i></div><strong>${value}</strong></div>`).join('')}</div></section>`;
   return `${head('نظرة عامة')}<div class="grid">
     ${stat('المستخدمون', d.counts?.users || 0)}${stat('طلبات الدعم المفتوحة', d.counts?.open_support || 0)}
     ${stat('إجمالي الحجوزات', s.bookings || 0)}${stat('بانتظار الموافقة', s.pending || 0)}
     ${stat('بانتظار الدفع', s.awaiting_payment || 0)}${stat('حجوزات مؤكدة', s.confirmed || 0)}
     ${stat('إجمالي المدفوعات', money(s.paid_total, currency))}${stat('القاعات', d.venues.length)}</div>
+    <div class="charts-grid">
+      ${chart('حالة الحجوزات', Object.entries(BOOKING_STATUS).map(([key,[label]]) => [label, bookingStatusCounts[key] || 0, maxBookingCount, key]))}
+      ${chart('حالة القاعات', Object.entries(VENUE_STATUS).map(([key,[label]]) => [label, venueStatusCounts[key] || 0, maxVenueCount, key]))}
+    </div>
     ${panel(`قاعات بانتظار المراجعة (${reviewing.length})`, table(['القاعة', 'المدينة', 'الإجراء'], reviewing.map((v) =>
       `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td class="actions">${btn('اعتماد', 'publish-venue', { id: v.id }, 'primary')}${btn('تعديل', 'edit-venue', { id: v.id })}</td></tr>`), 'لا توجد قاعات بانتظار المراجعة.'))}
     ${panel(`إيصالات تحويل للمراجعة (${receipts.length})`, table(['الحجز', 'القاعة', 'العميل', ''], receipts.map((b) =>
@@ -469,9 +486,37 @@ function bookings() {
 
 function users() {
   const d = state.data;
-  return `${head('المستخدمون')}${panel('', table(['الاسم', 'البريد', 'الدور', 'الحالة', 'التسجيل', ''], d.users.map((u) =>
-    `<tr><td>${h(u.name)}</td><td>${h(u.email)}</td><td>${h(ROLES[u.role] || u.role)}</td><td>${u.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
-     <td>${h(String(u.created_at).slice(0, 10))}</td><td>${u.id === state.user.id ? '' : btn('إعادة تعيين كلمة المرور', 'reset-password', { id: u.id, name: u.name })}</td></tr>`)))}`;
+  const q = String(state.filters.accounts || '').trim().toLowerCase();
+  const roleFilter = state.filters.accountRole || '';
+  const statusFilter = state.filters.accountStatus || '';
+  const filtered = d.users.filter((u) =>
+    (!q || `${u.name} ${u.email} ${u.role}`.toLowerCase().includes(q))
+    && (!roleFilter || u.role === roleFilter)
+    && (!statusFilter || (statusFilter === 'active' ? u.active : !u.active)));
+  const counts = {
+    customer: d.users.filter((u) => u.role === 'customer').length,
+    owner: d.users.filter((u) => u.role === 'owner').length,
+    provider: d.users.filter((u) => u.role === 'provider').length,
+    admin: d.users.filter((u) => u.role === 'admin').length,
+  };
+  return `${head('الحسابات والصلاحيات', '<button class="btn primary" type="button" data-action="new-user">إضافة حساب</button>')}
+    <div class="grid account-summary">
+      ${['customer','owner','provider','admin'].map((role) => `<div class="stat"><span>${h(ROLES[role])}</span><strong>${counts[role]}</strong></div>`).join('')}
+    </div>
+    <div class="panel account-toolbar">
+      <label class="field"><span>البحث في الحسابات</span><input type="search" data-account-search value="${h(state.filters.accounts || '')}" placeholder="الاسم أو البريد أو الدور" /></label>
+      <label class="field"><span>الدور</span><select data-account-role><option value="">كل الأدوار</option>${Object.entries(ROLES).map(([v,l]) => `<option value="${v}" ${roleFilter === v ? 'selected' : ''}>${h(l)}</option>`).join('')}</select></label>
+      <label class="field"><span>الحالة</span><select data-account-status><option value="">جميع الحالات</option><option value="active" ${statusFilter === 'active' ? 'selected' : ''}>نشط</option><option value="inactive" ${statusFilter === 'inactive' ? 'selected' : ''}>غير نشط</option></select></label>
+    </div>
+    ${panel('', table(['الحساب', 'الدور والصلاحية', 'التحقق', 'الجلسات', 'الحالة', ''], filtered.map((u) =>
+      `<tr><td><strong>${h(u.name)}</strong><small>${h(u.email)}${u.phone ? ` · ${h(u.phone)}` : ''}</small><small>تسجيل: ${h(String(u.created_at).slice(0, 10))}</small></td>
+       <td>${h(ROLES[u.role] || u.role)}<small>${u.role === 'admin' ? 'صلاحيات إدارة كاملة' : u.role === 'owner' ? 'إدارة القاعات والحجوزات' : u.role === 'provider' ? 'إدارة الخدمات والتحويلات' : 'البحث والحجز والتقييمات'}</small></td>
+       <td>${u.email_verified ? pill('البريد موثق', 'ok') : pill('البريد غير موثق', 'warn')} ${u.phone_verified ? pill('الهاتف موثق', 'ok') : ''}</td>
+       <td>${h(u.session_count || 0)} جلسة</td>
+       <td>${u.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
+       <td class="actions">${u.id === state.user.id ? '' : btn('تعديل', 'edit-user', { id: u.id })}${u.id === state.user.id ? '' : btn(u.active ? 'تعطيل' : 'تفعيل', 'toggle-user', { id: u.id, active: u.active ? '0' : '1' }, u.active ? 'danger' : 'primary')}
+       ${u.id === state.user.id ? '' : btn('إعادة تعيين كلمة المرور', 'reset-password', { id: u.id, name: u.name })}
+       ${u.id === state.user.id || !u.session_count ? '' : btn('إنهاء الجلسات', 'revoke-user-sessions', { id: u.id }, 'danger')}</td></tr>`), 'لا توجد حسابات مطابقة للفلاتر.'))}`;
 }
 
 function support() {
@@ -521,8 +566,45 @@ function markets() {
 
 function commissions() {
   const d = state.data;
-  return `${head('عمولات مقدمي الخدمات')}${panel('', table(['المزوّد', 'العمولة', ''], d.providerCommissions.map((p) =>
-    `<tr><td>${h(p.name)}</td><td>${p.rate === null || p.rate === undefined ? pill('غير محددة (خدماته لا تظهر للعملاء)', 'warn') : `${h(p.rate)}%`}</td><td>${btn('تعديل', 'edit-commission', { id: p.id })}</td></tr>`), 'لا يوجد مقدمو خدمات.'))}`;
+  const rows = (d.providerCategoryTypes || []).map((category) =>
+    `<tr><td><strong>${h(category.name)}</strong><small>${h(category.key)}</small></td>
+     <td>${h(category.commission_rate ?? 10)}%</td>
+     <td>${category.active ? pill('ظاهر', 'ok') : pill('مخفى', 'warn')}</td>
+     <td>${btn('تعديل العمولة', 'edit-provider-category', { key: category.key })}</td></tr>`);
+  return `${head('عمولات تخصصات مقدمي الخدمات')}${panel('', table(['التخصص', 'العمولة', 'الحالة', ''], rows, 'لا توجد تخصصات مسجلة.'))}`;
+}
+
+let PROVIDER_CATEGORY_LABELS = {
+  photography: 'التصوير',
+  hospitality: 'الضيافة',
+  wedding_cars: 'تأجير وتزيين السيارات',
+};
+
+function providers() {
+  const d = state.data;
+  const q = String(state.filters.providerSearch || '').trim().toLowerCase();
+  const providersList = d.providerCommissions.filter((p) =>
+    !q || `${p.name} ${p.email || ''} ${p.phone || ''}`.toLowerCase().includes(q));
+  const pendingPortfolio = (d.providerPortfolio || []).filter((item) => item.status === 'pending');
+  const pendingReviews = (d.serviceReviewModeration || []).filter((item) => item.status === 'pending');
+  return `${head('مقدمو الخدمات', '<button class="btn" type="button" data-action="manage-provider-categories">إدارة التخصصات</button><button class="btn primary" type="button" data-action="new-provider">إضافة مقدم خدمة</button>')}
+    <div class="provider-toolbar"><label class="field"><span>البحث عن مقدم خدمة</span><input type="search" data-provider-search value="${h(state.filters.providerSearch || '')}" placeholder="الاسم أو البريد أو الهاتف" /></label></div>
+    ${panel('', table(['المقدم', 'التخصصات', 'الخدمات', 'الحالة', ''], providersList.map((p) => {
+      const categories = d.providerCategories.filter((item) => item.user_id === p.id).map((item) => PROVIDER_CATEGORY_LABELS[item.category] || item.category);
+      const services = d.providerServices.filter((item) => item.provider_id === p.id);
+      return `<tr><td><strong>${h(p.name)}</strong><small>${h(p.email || '')}${p.phone ? ` · ${h(p.phone)}` : ''}</small></td>
+        <td>${categories.length ? categories.map((category) => pill(category)).join(' ') : pill('غير محدد', 'warn')}</td>
+        <td>${h(p.services_count || 0)} إجمالي${p.active_services_count ? ` · ${h(p.active_services_count)} نشطة` : ''}</td>
+        <td>${p.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
+        <td class="actions">${btn('تعديل', 'edit-provider', { id: p.id })}${btn(p.active ? 'تعطيل' : 'تفعيل', 'toggle-provider', { id: p.id, active: p.active ? '0' : '1' }, p.active ? 'danger' : 'primary')}
+        ${services.length ? btn('الخدمات', 'provider-services', { id: p.id }) : ''}</td></tr>`;
+    }), 'لا يوجد مقدمو خدمات مطابقون.'))}
+    ${panel(`صور أعمال بانتظار الاعتماد (${pendingPortfolio.length})`, table(['المقدم', 'الصورة', 'الخدمة', ''], pendingPortfolio.map((item) =>
+      `<tr><td>${h(item.provider_name)}</td><td><a href="${h(item.path)}" target="_blank" rel="noopener"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:90px;height:58px;object-fit:cover;border-radius:6px" /></a><small>${h(item.name)}</small></td>
+       <td>${h(item.service_name || 'عام')}</td><td class="actions">${btn('اعتماد', 'approve-provider-portfolio', { id: item.id }, 'primary')}${btn('رفض', 'reject-provider-portfolio', { id: item.id }, 'danger')}</td></tr>`), 'لا توجد صور بانتظار الاعتماد.'))}
+    ${panel(`تقييمات الخدمات بانتظار الاعتماد (${pendingReviews.length})`, table(['العميل والمقدم', 'الخدمة', 'التقييم', ''], pendingReviews.map((item) =>
+      `<tr><td>${h(item.customer_name)}<small>${h(item.provider_name)}</small></td><td>${h(item.service_name)}</td><td>${h(item.rating)} نجوم<small>${h(item.message)}</small></td>
+       <td class="actions">${btn('اعتماد', 'approve-service-review', { id: item.booking_id }, 'primary')}${btn('رفض', 'reject-service-review', { id: item.booking_id }, 'danger')}</td></tr>`), 'لا توجد تقييمات بانتظار الاعتماد.'))}`;
 }
 
 function payments() {
@@ -539,6 +621,48 @@ function legal() {
   const docs = state.data.legalDocuments || {};
   return `${head('المستندات القانونية')}${panel('', table(['المستند', 'آخر تحديث', ''], Object.entries(LEGAL_DOCS).map(([key, title]) =>
     `<tr><td>${h(title)}</td><td>${docs[key] ? h(String(docs[key].updated_at).slice(0, 10)) : 'لم يُنشر بعد'}</td><td>${btn('تحرير', 'edit-legal', { key })}</td></tr>`)))}`;
+}
+
+function settings() {
+  const s = state.data.platformSettings || {};
+  const settingField = (label, name, value, type = 'text') => field({ name, label, type, value: String(value ?? ''), required: true });
+  const toggle = (label, name, checked) => `<label class="settings-toggle"><input type="checkbox" name="${h(name)}" ${checked ? 'checked' : ''}/><span><strong>${h(label)}</strong></span></label>`;
+  return `${head('إعدادات النظام')}
+    <form class="settings-form" data-settings-form novalidate>
+      <section class="panel"><h2>إعدادات عامة</h2><div class="row">
+        ${settingField('اسم المنصة', 'platform_name', s.platform_name)}
+        ${settingField('البريد الداعم', 'support_email', s.support_email, 'email')}
+        ${field({ name: 'default_language', label: 'اللغة الافتراضية', options: [['ar','العربية'],['en','English']], value: s.default_language })}
+        ${settingField('المنطقة الزمنية', 'timezone', s.timezone)}
+      </div></section>
+      <section class="panel"><h2>الحسابات والأمان</h2><div class="settings-toggle-grid">
+        ${toggle('السماح بإنشاء حسابات جديدة', 'allow_registration', s.allow_registration)}
+        ${toggle('إلزام توثيق البريد الإلكتروني', 'require_email_verification', s.require_email_verification)}
+        ${toggle('إلزام توثيق رقم الهاتف', 'require_phone_verification', s.require_phone_verification)}
+        ${toggle('تفعيل وضع الصيانة', 'maintenance_mode', s.maintenance_mode)}
+      </div><div class="row">
+        ${settingField('مدة الجلسة بالأيام', 'session_days', s.session_days, 'number')}
+        ${settingField('حد محاولات تسجيل الدخول', 'login_attempt_limit', s.login_attempt_limit, 'number')}
+        ${settingField('أقل طول لكلمة المرور', 'password_min_length', s.password_min_length, 'number')}
+      </div></section>
+      <section class="panel"><h2>الحجوزات والخدمات</h2><div class="settings-toggle-grid">
+        ${toggle('اعتماد القاعات المنشأة تلقائيًا', 'auto_approve_venues', s.auto_approve_venues)}
+        ${toggle('اعتماد الحجوزات تلقائيًا', 'auto_approve_bookings', s.auto_approve_bookings)}
+        ${toggle('السماح بالحجز كضيف', 'allow_guest_checkout', s.allow_guest_checkout)}
+        ${toggle('السماح بإلغاء الحجوزات', 'allow_cancellations', s.allow_cancellations)}
+        ${toggle('تفعيل حجوزات خدمات المناسبات', 'service_booking_enabled', s.service_booking_enabled)}
+      </div><div class="row">${settingField('مهلة الإلغاء بالأيام', 'cancellation_window_days', s.cancellation_window_days, 'number')}
+        ${settingField('عدد صور أعمال مقدم الخدمة', 'max_provider_portfolio_images', s.max_provider_portfolio_images, 'number')}
+        ${settingField('حجم ملف صورة العمل (ميغابايت)', 'max_provider_upload_mb', s.max_provider_upload_mb, 'number')}</div></section>
+      <section class="panel"><h2>الإشعارات والتواصل</h2><div class="settings-toggle-grid">
+        ${toggle('إشعار الإدارة عند حجز جديد', 'notify_admin_new_booking', s.notify_admin_new_booking)}
+        ${toggle('إشعار الإدارة عند إضافة قاعة', 'notify_admin_new_venue', s.notify_admin_new_venue)}
+        ${toggle('إشعار الإدارة عند رسالة دعم', 'notify_admin_support', s.notify_admin_support)}
+        ${toggle('إشعار صاحب القاعة بتغير الحجز', 'notify_owner_booking', s.notify_owner_booking)}
+        ${toggle('إشعار العميل بتغير حالة الحجز', 'notify_customer_status', s.notify_customer_status)}
+      </div></section>
+      <div class="settings-actions"><button class="btn primary" type="submit">حفظ إعدادات النظام</button></div>
+    </form>`;
 }
 
 function audit() {
@@ -623,8 +747,8 @@ function venueDialog(id) {
       ${v ? field({ name: 'commission_rate', label: 'نسبة العمولة %', type: 'number', step: '0.01', min: 0, max: 100, value: v.commission_rate }) : ''}</div>
       <label class="check"><input type="checkbox" name="is_featured" ${v?.is_featured ? 'checked' : ''} /> قاعة مميزة</label>
       <label class="field"><span>صورة الغلاف</span><input type="file" name="cover" accept="image/jpeg,image/png,image/webp" /></label>
-      <label class="field"><span>صور إضافية (حتى 8)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label>
-      <label class="field"><span>مرفقات PDF (حتى 5)</span><input type="file" name="attachments" accept="application/pdf" multiple /></label>`,
+      <label class="field"><span>صور إضافية (حتى 20)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label>
+      <label class="field"><span>مرفقات PDF (حتى 10)</span><input type="file" name="attachments" accept="application/pdf" multiple /></label>`,
     onOpen: (form) => bindLocation(form, v),
     onSubmit: async (form) => {
       // The market select is disabled when editing, so it is absent from the form data.
@@ -661,10 +785,10 @@ function venueDialog(id) {
       }
       const cover = form.get('cover');
       if (cover?.size) await api(`/api/venues/${venueId}/image`, { method: 'POST', body: { data_url: await readFile(cover) } });
-      for (const file of form.getAll('gallery').filter((f) => f.size).slice(0, 8)) {
+      for (const file of form.getAll('gallery').filter((f) => f.size).slice(0, 20)) {
         await api(`/api/venues/${venueId}/media`, { method: 'POST', body: { kind: 'image', name: file.name, data_url: await readFile(file) } });
       }
-      for (const file of form.getAll('attachments').filter((f) => f.size).slice(0, 5)) {
+      for (const file of form.getAll('attachments').filter((f) => f.size).slice(0, 10)) {
         await api(`/api/venues/${venueId}/media`, { method: 'POST', body: { kind: 'attachment', name: file.name, data_url: await readFile(file) } });
       }
       toast('تم حفظ القاعة.');
@@ -770,6 +894,258 @@ const handlers = {
   'demo-login': async () => {
     try { await post('/api/admin/demo-login'); await refresh(); } catch (error) { toast(error.message, true); }
   },
+  'manage-provider-categories': () => {
+    const types = state.data.providerCategoryTypes || [];
+    openDialog({
+      title: 'إدارة تخصصات مقدمي الخدمات',
+      body: `${types.map((category) => `<div class="provider-category-row">
+        <strong>${h(category.name)}</strong><small>${h(category.key)}</small>
+        <strong>${h(category.commission_rate ?? 10)}%</strong>
+        <div class="actions">${btn('تعديل', 'edit-provider-category', { key: category.key })}${btn(category.active ? 'تعطيل' : 'تفعيل', 'toggle-provider-category', { key: category.key, active: category.active ? '0' : '1' }, category.active ? 'danger' : 'primary')}${btn('حذف', 'delete-provider-category', { key: category.key }, 'danger')}</div>
+      </div>`).join('')}
+      <button class="btn primary" type="button" data-action="new-provider-category">إضافة تخصص جديد</button>`,
+    });
+  },
+  'new-provider-category': () => openDialog({
+    title: 'إضافة تخصص جديد',
+    submit: 'إضافة',
+    body: `<div class="row">
+      ${field({ name: 'name', label: 'اسم التخصص', required: true })}
+      ${field({ name: 'key', label: 'المعرّف التقني (اختياري)', placeholder: 'مثال: decoration' })}
+      </div><label class="check"><input type="checkbox" name="active" checked/> التخصص ظاهر ومتاح للاستخدام</label>`,
+    onSubmit: async (form) => {
+      await post('/api/admin/provider-categories', {
+        name: String(form.get('name')).trim(),
+        key: String(form.get('key')).trim(),
+        active: form.has('active'),
+      });
+      toast('تمت إضافة التخصص.');
+    },
+  }),
+  'edit-provider-category': ({ key }) => {
+    const category = (state.data.providerCategoryTypes || []).find((item) => item.key === key);
+    if (!category) return;
+    openDialog({
+      title: 'تعديل التخصص',
+      submit: 'حفظ',
+      body: `${field({ name: 'name', label: 'اسم التخصص', value: category.name, required: true })}
+        ${field({ name: 'commission_rate', label: 'نسبة عمولة التخصص %', type: 'number', step: '0.01', min: 0, max: 100, value: category.commission_rate ?? 10, required: true })}
+        <label class="check"><input type="checkbox" name="active" ${category.active ? 'checked' : ''}/> التخصص ظاهر ومتاح للاستخدام</label>`,
+      onSubmit: async (form) => {
+        await api(`/api/admin/provider-categories/${encodeURIComponent(key)}`, { method: 'PATCH', body: {
+          name: String(form.get('name')).trim(),
+          active: form.has('active'),
+        } });
+        toast('تم تحديث التخصص.');
+      },
+    });
+  },
+  'toggle-provider-category': ({ key, active }) => act(
+    () => api(`/api/admin/provider-categories/${encodeURIComponent(key)}`, { method: 'PATCH', body: { active: active === '1' } }),
+    active === '1' ? 'تم تفعيل التخصص.' : 'تم تعطيل التخصص.'
+  ),
+  'delete-provider-category': ({ key }) => confirmDialog('حذف هذا التخصص؟', () =>
+    api(`/api/admin/provider-categories/${encodeURIComponent(key)}`, { method: 'DELETE' }), 'حذف'),
+  'new-provider': () => openDialog({
+    title: 'إضافة مقدم خدمة',
+    submit: 'إنشاء الحساب',
+    body: `<div class="row">
+      ${field({ name: 'name', label: 'اسم مقدم الخدمة', required: true })}
+      ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', required: true })}
+      ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}
+      ${field({ name: 'phone', label: 'رقم الهاتف', placeholder: '+968XXXXXXXX' })}
+      </div><div class="field"><span>التخصصات</span><div class="settings-toggle-grid">
+      ${Object.entries(PROVIDER_CATEGORY_LABELS).map(([key,label]) => `<label class="settings-toggle"><input type="checkbox" name="categories" value="${key}"/><span><strong>${h(label)}</strong></span></label>`).join('')}
+      </div></div><label class="check"><input type="checkbox" name="active" checked/> الحساب نشط</label>`,
+    onSubmit: async (form) => {
+      const categories = form.getAll('categories');
+      const created = await post('/api/admin/users', {
+        name: String(form.get('name')).trim(),
+        email: String(form.get('email')).trim(),
+        password: String(form.get('password')),
+        role: 'provider',
+        active: form.has('active'),
+      });
+      await api(`/api/admin/providers/${created.id}`, { method: 'PATCH', body: {
+        categories,
+        active: form.has('active'),
+      } });
+      if (String(form.get('phone')).trim()) {
+        await api(`/api/admin/users/${created.id}`, { method: 'PATCH', body: { phone: String(form.get('phone')).trim() } });
+      }
+      toast('تمت إضافة مقدم الخدمة.');
+    },
+  }),
+  'edit-provider': ({ id }) => {
+    const p = state.data.providerCommissions.find((item) => item.id === id);
+    if (!p) return;
+    const selected = new Set(state.data.providerCategories.filter((item) => item.user_id === id).map((item) => item.category));
+    openDialog({
+      title: `تعديل مقدم الخدمة ${p.name}`,
+      submit: 'حفظ التغييرات',
+      body: `<div class="field"><span>التخصصات</span><div class="settings-toggle-grid">
+        ${Object.entries(PROVIDER_CATEGORY_LABELS).map(([key,label]) => `<label class="settings-toggle"><input type="checkbox" name="categories" value="${key}" ${selected.has(key) ? 'checked' : ''}/><span><strong>${h(label)}</strong></span></label>`).join('')}
+        </div></div>
+        <label class="check"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}/> الحساب نشط</label>`,
+      onSubmit: async (form) => {
+        await api(`/api/admin/providers/${id}`, { method: 'PATCH', body: {
+          categories: form.getAll('categories'),
+          active: form.has('active'),
+        } });
+        toast('تم تحديث مقدم الخدمة.');
+      },
+    });
+  },
+  'toggle-provider': ({ id, active }) => act(
+    () => api(`/api/admin/providers/${id}`, { method: 'PATCH', body: { active: active === '1' } }),
+    active === '1' ? 'تم تفعيل مقدم الخدمة.' : 'تم تعطيل مقدم الخدمة.'
+  ),
+  'new-provider-service': ({ id }) => {
+    const p = state.data.providerCommissions.find((item) => item.id === id);
+    const categories = state.data.providerCategories.filter((item) => item.user_id === id).map((item) => item.category);
+    if (!categories.length) {
+      toast('أضف تخصصًا لمقدم الخدمة قبل إنشاء خدمة.', true);
+      return;
+    }
+    openDialog({
+      title: `إضافة خدمة لـ ${p?.name || 'مقدم الخدمة'}`,
+      submit: 'حفظ الخدمة',
+      body: `<div class="row">
+        ${field({ name: 'category', label: 'التخصص', required: true, options: categories.map((category) => [category, PROVIDER_CATEGORY_LABELS[category] || category]) })}
+        ${field({ name: 'name', label: 'اسم الخدمة', required: true })}
+        ${field({ name: 'price', label: 'السعر (OMR)', type: 'number', step: '0.01', min: 0.01, required: true })}
+        </div>${field({ name: 'description', label: 'الوصف', type: 'textarea', rows: 3 })}
+        <div class="row">${field({ name: 'start', label: 'وقت البدء', type: 'time', value: '17:00', required: true })}
+        ${field({ name: 'end', label: 'وقت الانتهاء', type: 'time', value: '20:00', required: true })}
+        ${field({ name: 'cancellation_policy', label: 'سياسة الإلغاء', options: [['non_refundable','غير قابلة للاسترداد'],['deadline','استرداد قبل مهلة']], value: 'non_refundable' })}
+        ${field({ name: 'cancellation_days', label: 'مهلة الإلغاء بالأيام', type: 'number', min: 1, max: 365, value: 1, required: true })}</div>
+        <label class="check"><input type="checkbox" name="active" checked/> الخدمة نشطة</label>`,
+      onSubmit: async (form) => {
+        await api(`/api/admin/providers/${id}/services`, { method: 'POST', body: {
+          category: String(form.get('category')),
+          name: String(form.get('name')).trim(),
+          description: String(form.get('description')).trim(),
+          price: Number(form.get('price')),
+          start: String(form.get('start')),
+          end: String(form.get('end')),
+          cancellation_policy: String(form.get('cancellation_policy')),
+          cancellation_days: Number(form.get('cancellation_days')),
+          active: form.has('active'),
+        } });
+        toast('تمت إضافة الخدمة.');
+      },
+    });
+  },
+  'edit-provider-service': ({ provider, service }) => {
+    const s = state.data.providerServices.find((item) => item.id === service);
+    if (!s) return;
+    const categories = state.data.providerCategories.filter((item) => item.user_id === provider).map((item) => item.category);
+    openDialog({
+      title: `تعديل خدمة ${s.name}`,
+      submit: 'حفظ التغييرات',
+      body: `<div class="row">
+        ${field({ name: 'category', label: 'التخصص', required: true, options: categories.map((category) => [category, PROVIDER_CATEGORY_LABELS[category] || category]), value: s.category })}
+        ${field({ name: 'name', label: 'اسم الخدمة', value: s.name, required: true })}
+        ${field({ name: 'price', label: 'السعر (OMR)', type: 'number', step: '0.01', min: 0.01, value: s.price, required: true })}
+        </div>${field({ name: 'description', label: 'الوصف', type: 'textarea', value: s.description, rows: 3 })}
+        <div class="row">${field({ name: 'start', label: 'وقت البدء', type: 'time', value: s.start, required: true })}
+        ${field({ name: 'end', label: 'وقت الانتهاء', type: 'time', value: s.end, required: true })}
+        ${field({ name: 'cancellation_policy', label: 'سياسة الإلغاء', options: [['non_refundable','غير قابلة للاسترداد'],['deadline','استرداد قبل مهلة']], value: s.cancellation_policy })}
+        ${field({ name: 'cancellation_days', label: 'مهلة الإلغاء بالأيام', type: 'number', min: 1, max: 365, value: s.cancellation_days, required: true })}</div>
+        <label class="check"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}/> الخدمة نشطة</label>`,
+      onSubmit: async (form) => {
+        await api(`/api/admin/providers/${provider}/services/${service}`, { method: 'PATCH', body: {
+          category: String(form.get('category')),
+          name: String(form.get('name')).trim(),
+          description: String(form.get('description')).trim(),
+          price: Number(form.get('price')),
+          commission_rate: Number(form.get('commission_rate')),
+          start: String(form.get('start')),
+          end: String(form.get('end')),
+          cancellation_policy: String(form.get('cancellation_policy')),
+          cancellation_days: Number(form.get('cancellation_days')),
+          active: form.has('active'),
+        } });
+        toast('تم تحديث الخدمة.');
+      },
+    });
+  },
+  'approve-provider-portfolio': ({ id }) => act(() => post(`/api/admin/provider-portfolio/${id}/approve`), 'تم اعتماد صورة أعمال المقدم.'),
+  'reject-provider-portfolio': ({ id }) => askReason('رفض صورة أعمال', 'سبب الرفض', `/api/admin/provider-portfolio/${id}/reject`),
+  'approve-service-review': ({ id }) => act(() => post(`/api/admin/service-reviews/${id}/approve`), 'تم اعتماد التقييم.'),
+  'reject-service-review': ({ id }) => askReason('رفض تقييم الخدمة', 'سبب الرفض', `/api/admin/service-reviews/${id}/reject`),
+  'toggle-provider-service': ({ provider, service, active }) => act(
+    () => api(`/api/admin/providers/${provider}/services/${service}`, { method: 'PATCH', body: {
+      ...state.data.providerServices.find((item) => item.id === service),
+      active: active === '1',
+    } }),
+    active === '1' ? 'تم تفعيل الخدمة.' : 'تم تعطيل الخدمة.'
+  ),
+  'delete-provider-service': ({ provider, service }) => confirmDialog('حذف هذه الخدمة نهائيًا؟', () =>
+    api(`/api/admin/providers/${provider}/services/${service}`, { method: 'DELETE' }), 'حذف'),
+  'provider-services': ({ id }) => {
+    const p = state.data.providerCommissions.find((item) => item.id === id);
+    const services = state.data.providerServices.filter((item) => item.provider_id === id);
+    openDialog({
+      title: `خدمات ${p?.name || 'مقدم الخدمة'}`,
+      body: `<div class="settings-actions" style="position:static;margin-bottom:12px">${btn('إضافة خدمة', 'new-provider-service', { id }, 'primary')}</div>
+      ${table(['الخدمة', 'التصنيف', 'السعر', 'الحالة', 'الإجراء'], services.map((s) =>
+        `<tr><td><strong>${h(s.name)}</strong><small>${h(s.description || '')}</small></td>
+         <td>${h(PROVIDER_CATEGORY_LABELS[s.category] || s.category)}</td><td>${money(s.price, 'OMR')}</td>
+         <td>${s.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
+         <td class="actions">${btn('تعديل', 'edit-provider-service', { provider: id, service: s.id })}${btn(s.active ? 'تعطيل' : 'تفعيل', 'toggle-provider-service', { provider: id, service: s.id, active: s.active ? '0' : '1' }, s.active ? 'danger' : 'primary')}${btn('حذف', 'delete-provider-service', { provider: id, service: s.id }, 'danger')}</td></tr>`),
+      'لا توجد خدمات مسجلة لهذا المقدم.')}`,
+    });
+  },
+  'new-user': () => openDialog({
+    title: 'إضافة حساب جديد',
+    submit: 'إنشاء الحساب',
+    body: `<div class="row">
+      ${field({ name: 'name', label: 'اسم المستخدم', required: true })}
+      ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', required: true })}
+      ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}
+      ${field({ name: 'role', label: 'الدور والصلاحية', required: true, options: Object.entries(ROLES) })}
+      </div><label class="check"><input type="checkbox" name="active" checked /><span>الحساب نشط</span></label>`,
+    onSubmit: async (form) => {
+      const data = Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v).trim()]));
+      await post('/api/admin/users', { name: data.name, email: data.email, password: data.password, role: data.role, active: form.get('active') !== null });
+      toast('تم إنشاء الحساب.');
+    },
+  }),
+  'edit-user': ({ id }) => {
+    const u = state.data.users.find((item) => item.id === id);
+    if (!u) return;
+    openDialog({
+      title: `تعديل حساب ${u.name}`,
+      submit: 'حفظ التغييرات',
+      body: `<div class="row">
+        ${field({ name: 'name', label: 'اسم المستخدم', value: u.name, required: true })}
+        ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', value: u.email, required: true })}
+        ${field({ name: 'role', label: 'الدور والصلاحية', required: true, options: Object.entries(ROLES), value: u.role })}
+        </div><div class="settings-toggle-grid">
+        <label class="settings-toggle"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}/><span><strong>الحساب نشط</strong></span></label>
+        <label class="settings-toggle"><input type="checkbox" name="email_verified" ${u.email_verified ? 'checked' : ''}/><span><strong>البريد الإلكتروني موثق</strong></span></label>
+        <label class="settings-toggle"><input type="checkbox" name="phone_verified" ${u.phone_verified ? 'checked' : ''}/><span><strong>رقم الهاتف موثق</strong></span></label>
+        </div>`,
+      onSubmit: async (form) => {
+        await api(`/api/admin/users/${id}`, { method: 'PATCH', body: {
+          name: String(form.get('name')).trim(),
+          email: String(form.get('email')).trim(),
+          role: String(form.get('role')),
+          active: form.has('active'),
+          email_verified: form.has('email_verified'),
+          phone_verified: form.has('phone_verified'),
+        } });
+        toast('تم تحديث الحساب.');
+      },
+    });
+  },
+  'toggle-user': ({ id, active }) => act(
+    () => api(`/api/admin/users/${id}`, { method: 'PATCH', body: { active: active === '1' } }),
+    active === '1' ? 'تم تفعيل الحساب.' : 'تم تعطيل الحساب وإنهاء جلساته.'
+  ),
+  'revoke-user-sessions': ({ id }) => confirmDialog('إنهاء جميع جلسات هذا الحساب؟', () =>
+    api(`/api/admin/users/${id}/sessions`, { method: 'DELETE' }), 'إنهاء الجلسات'),
   'new-venue': () => venueDialog(null),
   'edit-venue': ({ id }) => venueDialog(id),
   'publish-venue': ({ id }) => act(() => api(`/api/venues/${id}`, { method: 'PATCH', body: { status: 'active' } }), 'تم اعتماد القاعة.'),
@@ -830,9 +1206,59 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.matches('[data-language-select]')) setLanguage(event.target.value);
+  if (event.target.matches('[data-account-role]')) {
+    state.filters.accountRole = event.target.value;
+    render();
+  }
+  if (event.target.matches('[data-account-status]')) {
+    state.filters.accountStatus = event.target.value;
+    render();
+  }
+});
+
+document.addEventListener('input', (event) => {
+  if (event.target.matches('[data-account-search]')) {
+    state.filters.accounts = event.target.value;
+    const cursor = event.target.selectionStart;
+    render();
+    const replacement = $('[data-account-search]');
+    replacement?.focus();
+    replacement?.setSelectionRange(cursor, cursor);
+  }
+  if (event.target.matches('[data-provider-search]')) {
+    state.filters.providerSearch = event.target.value;
+    const cursor = event.target.selectionStart;
+    render();
+    const replacement = $('[data-provider-search]');
+    replacement?.focus();
+    replacement?.setSelectionRange(cursor, cursor);
+  }
 });
 
 document.addEventListener('submit', async (event) => {
+  if (event.target.matches('[data-settings-form]')) {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    const body = { ...Object.fromEntries([...form.entries()].filter(([key]) => !['__proto__'].includes(key))) };
+    const booleanKeys = [
+      'allow_registration','require_email_verification','require_phone_verification','maintenance_mode',
+      'auto_approve_venues','auto_approve_bookings','allow_guest_checkout','allow_cancellations',
+      'service_booking_enabled','notify_admin_new_booking','notify_admin_new_venue','notify_admin_support',
+      'notify_owner_booking','notify_customer_status',
+    ];
+    for (const key of booleanKeys) body[key] = form.has(key);
+    for (const key of ['cancellation_window_days','session_days','login_attempt_limit','password_min_length','max_provider_portfolio_images','max_provider_upload_mb']) {
+      body[key] = Number(form.get(key));
+    }
+    try {
+      await api('/api/admin/settings', { method: 'PUT', body });
+      await refresh();
+      toast('تم حفظ إعدادات النظام.');
+    } catch (error) {
+      toast(error.message, true);
+    }
+    return;
+  }
   if (event.target.id !== 'login-form') return;
   event.preventDefault();
   const form = new FormData(event.target);
