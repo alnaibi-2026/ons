@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" fill="none">
+  <defs>
+    <linearGradient id="wall" x1="600" y1="0" x2="600" y2="540" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8e9ca"/>
+      <stop offset="1" stop-color="#c5a77c"/>
+    </linearGradient>
+    <linearGradient id="drape" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7a3148"/>
+      <stop offset="1" stop-color="#3b0d1d"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="600" y1="390" x2="600" y2="700" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a88e6c"/>
+      <stop offset="1" stop-color="#493f35"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 410 -570 0 600 125)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff5dc" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#fff5dc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="linen" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fffdf6"/>
+      <stop offset="1" stop-color="#d8cbb6"/>
+    </linearGradient>
+    <filter id="soft-shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="9"/>
+      <feOffset dy="9"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".28"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <g id="chandelier">
+      <path d="M0 0v34m-48 5h96M-48 39l-23 31m23-31 16 34M48 39l23 31M48 39 32 73" stroke="#a98143" stroke-width="4" stroke-linecap="round"/>
+      <path d="M-78 71h18m12 4h16m48-4h18m12 4h16" stroke="#d7b878" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="-69" cy="78" r="8" fill="#fff5ce"/>
+      <circle cx="-32" cy="82" r="8" fill="#fff5ce"/>
+      <circle cx="69" cy="78" r="8" fill="#fff5ce"/>
+      <circle cx="32" cy="82" r="8" fill="#fff5ce"/>
+      <path d="M-12 0h24l10 12-10 12h-24L-22 12-12 0Z" fill="#f3d795" stroke="#a98143" stroke-width="3"/>
+      <path d="M-38 39c4-17 17-28 38-28s34 11 38 28" stroke="#d4b578" stroke-width="4"/>
+    </g>
+    <g id="table" filter="url(#soft-shadow)">
+      <ellipse cx="0" cy="0" rx="88" ry="27" fill="#796650"/>
+      <path d="M-83-8c8-20 158-20 166 0l-9 22c-14 19-134 19-148 0L-83-8Z" fill="url(#linen)"/>
+      <ellipse cy="-9" rx="82" ry="22" fill="#fffdf8"/>
+      <path d="M0-29c-4-19-2-29 0-38m0 12c-19-20-32-14-35-6 10 12 23 13 35 6Zm0-7c18-21 32-16 36-8-9 13-22 16-36 8Z" stroke="#53785b" stroke-width="4" stroke-linecap="round"/>
+      <circle cy="-36" r="9" fill="#d79e9a"/>
+      <circle cx="-19" cy="-48" r="7" fill="#f1d2b6"/>
+      <circle cx="18" cy="-49" r="7" fill="#f1d2b6"/>
+      <path d="M-50-12h14m-7-7v14m77-7h14m-7-7v14" stroke="#bc9b66" stroke-width="2"/>
+    </g>
+  </defs>
+  <path fill="url(#wall)" d="M0 0h1200v475H0z"/>
+  <path fill="url(#glow)" d="M0 0h1200v490H0z"/>
+  <path fill="#927a5c" d="M0 0h65v485H0zm1135 0h65v485h-65z"/>
+  <path fill="#e8d2a9" d="M64 0h18v490H64zm1054 0h18v490h-18z"/>
+  <g opacity=".95">
+    <path d="M119 318V124c0-96 74-173 165-173s165 77 165 173v194H119Z" fill="#f4e3c2" stroke="#98774c" stroke-width="11"/>
+    <path d="M147 318V135c0-80 61-145 137-145s137 65 137 145v183H147Z" fill="#d6e0d2"/>
+    <path d="M147 256c58-65 216-65 274 0v62H147v-62Z" fill="#fbf4df" opacity=".8"/>
+    <path d="M101 324V132c0-106 82-193 183-193s183 87 183 193v192" stroke="url(#drape)" stroke-width="24"/>
+    <path d="M101 128c22 81 25 139 4 196h50V40c-25 23-43 53-54 88Zm366 0c-22 81-25 139-4 196h-50V40c25 23 43 53 54 88Z" fill="url(#drape)"/>
+  </g>
+  <g opacity=".85">
+    <path d="M752 318V124c0-96 74-173 165-173s165 77 165 173v194H752Z" fill="#f4e3c2" stroke="#98774c" stroke-width="11"/>
+    <path d="M780 318V135c0-80 61-145 137-145s137 65 137 145v183H780Z" fill="#d6e0d2"/>
+    <path d="M780 256c58-65 216-65 274 0v62H780v-62Z" fill="#fbf4df" opacity=".8"/>
+    <path d="M734 128c22 81 25 139 4 196h50V40c-25 23-43 53-54 88Zm366 0c-22 81-25 139-4 196h-50V40c25 23 43 53 54 88Z" fill="url(#drape)"/>
+  </g>
+  <path d="M0 362c174-34 310-21 438 17 92 27 231 27 324 0 128-38 264-51 438-17v135H0V362Z" fill="#dfc89f"/>
+  <path d="M0 394c193-42 343-16 489 16 72 16 150 16 222 0 146-32 296-58 489-16v22c-185-35-329-13-475 20-81 19-169 19-250 0-146-33-290-55-475-20v-22Z" fill="#b3976c"/>
+  <g stroke="#c6a674" stroke-width="5" opacity=".78">
+    <path d="M45 340h1110M38 351h1124"/>
+    <path d="M180 321v41m840-41v41"/>
+  </g>
+  <path fill="url(#floor)" d="M0 435h1200v265H0z"/>
+  <path d="M0 492c235-28 421-38 600-38s365 10 600 38v208H0V492Z" fill="#9a8265" opacity=".35"/>
+  <path d="M600 435v265M364 435l-80 265m552-265 80 265M173 435 0 616m854-181 173 181" stroke="#d2b790" stroke-width="3" opacity=".4"/>
+  <path d="M0 572c219-31 402-43 600-43s381 12 600 43" stroke="#cfb690" stroke-width="3" opacity=".35"/>
+  <g opacity=".75"><use href="#chandelier" x="300" y="58"/><use href="#chandelier" x="900" y="58"/></g>
+  <g transform="translate(600 42) scale(1.34)" filter="url(#soft-shadow)"><use href="#chandelier"/></g>
+  <g opacity=".56" transform="translate(180 472) scale(.67)"><use href="#table"/></g>
+  <g opacity=".68" transform="translate(1020 472) scale(.67)"><use href="#table"/></g>
+  <g transform="translate(365 492) scale(.83)"><use href="#table"/></g>
+  <g transform="translate(835 492) scale(.83)"><use href="#table"/></g>
+  <g transform="translate(600 564) scale(1.08)"><use href="#table"/></g>
+  <path d="M20 690h1160" stroke="#e1c895" stroke-width="4" opacity=".42"/>
+</svg>

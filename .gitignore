@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+data/
+uploads/
+node_modules/
+npm-debug.log*
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

@@ -1,0 +1,16 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'site.alaq.ons'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'site.alaq.ons'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+}

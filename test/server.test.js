@@ -1,0 +1,2179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { request as httpRequest } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRiwaqApp } from '../server.js';
+
+const ADMIN_EMAIL = 'admin@example.test';
+const ADMIN_PASSWORD = 'correct-horse-battery-2026';
+
+function futureDate(days = 5) {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function muscatDate(offset = 0) {
+  const date = new Date(Date.now() + offset * 24 * 60 * 60 * 1000);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Muscat',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+async function createFixture(options = {}) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-test-'));
+  const application = await createRiwaqApp({
+    dbPath: path.join(directory, 'test.sqlite3'),
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+    ...options,
+  });
+  await new Promise((resolve, reject) => {
+    application.server.once('error', reject);
+    application.server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = application.server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  async function close() {
+    await new Promise((resolve) => application.server.close(resolve));
+    application.db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+
+  function client() {
+    let cookie = '';
+    let csrf = '';
+    let panel = false;
+    return {
+      get csrf() { return csrf; },
+      async request(route, { method = 'GET', body, origin = baseUrl, omitCsrf = false } = {}) {
+        if (route === '/api/admin/login' || route === '/api/admin/demo-login') panel = true;
+        const headers = { origin };
+        if (panel) headers['x-ons-panel'] = 'admin';
+        if (cookie) headers.cookie = cookie;
+        if (method !== 'GET' && method !== 'HEAD') headers['content-type'] = 'application/json';
+        if (method !== 'GET' && method !== 'HEAD' && !omitCsrf && csrf) headers['x-csrf-token'] = csrf;
+        const response = await fetch(`${baseUrl}${route}`, {
+          method,
+          headers,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        const setCookies = response.headers.getSetCookie();
+        if (setCookies.length) cookie = setCookies.map((value) => value.split(';', 1)[0]).join('; ');
+        const responseBody = await response.json();
+        if (responseBody.csrf) csrf = responseBody.csrf;
+        return { status: response.status, body: responseBody };
+      },
+    };
+  }
+
+  return { ...application, baseUrl, client, close };
+}
+
+test('provider role migration preserves legacy users, sessions, references and schema objects', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-provider-migration-'));
+  const dbPath = path.join(directory, 'test.sqlite3');
+  let db = new DatabaseSync(dbPath);
+  t.after(async () => {
+    if (db) db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  db.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin', 'owner', 'customer')),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), created_at TEXT NOT NULL,
+      legacy_data TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX users_legacy_data ON users(legacy_data);
+    CREATE TABLE legacy_events (user_id TEXT NOT NULL REFERENCES users(id));
+    CREATE TRIGGER users_legacy_update AFTER UPDATE OF legacy_data ON users
+      BEGIN INSERT INTO legacy_events VALUES (NEW.id); END;
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      csrf_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at TEXT NOT NULL);
+    INSERT INTO users VALUES ('legacy','Legacy','legacy@example.test','saved-hash','customer',1,'2020-01-01','keep');
+    INSERT INTO sessions VALUES ('saved-token','legacy','saved-csrf',9999999999,'2020-01-01');
+    INSERT INTO legacy_events VALUES ('legacy');`);
+  db.close();
+  db = null;
+  const app = await createRiwaqApp({
+    dbPath, uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL, adminPassword: ADMIN_PASSWORD,
+  });
+  db = app.db;
+  assert.equal(db.prepare("SELECT legacy_data FROM users WHERE id='legacy'").get().legacy_data, 'keep');
+  assert.equal(db.prepare("SELECT csrf_hash FROM sessions WHERE token_hash='saved-token'").get().csrf_hash, 'saved-csrf');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM legacy_events WHERE user_id='legacy'").get().n, 1);
+  assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='users_legacy_data'").get());
+  db.prepare("UPDATE users SET legacy_data='updated' WHERE id='legacy'").run();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM legacy_events WHERE user_id='legacy'").get().n, 2);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  db.prepare("INSERT INTO users(id,name,email,password_hash,role,created_at) VALUES('provider','Provider','provider@example.test','hash','provider','2020-01-01')").run();
+});
+
+test('providers register and privately manage multiple service categories', async (t) => {
+  let code = '';
+  const fixture = await createFixture({ verificationCodeSender: (message) => { code = message.code; } });
+  t.after(fixture.close);
+  const provider = fixture.client();
+  const registered = await provider.request('/api/auth/register', {
+    method: 'POST', body: { name: 'مقدم خدمات', email: 'provider@example.test', password: 'provider-password-2026', role: 'provider' },
+  });
+  assert.equal(registered.status, 201);
+  assert.equal(registered.body.user.role, 'provider');
+  assert.equal((await provider.request('/api/provider/categories', {
+    method: 'PUT', body: { categories: ['photography', 'hospitality'] },
+  })).status, 200);
+  assert.equal((await provider.request('/api/provider/categories', {
+    method: 'PUT', body: { categories: ['photography', 'photography'] },
+  })).status, 400);
+  const data = (await provider.request('/api/bootstrap')).body;
+  assert.deepEqual(data.providerCategories, ['hospitality', 'photography']);
+  assert.deepEqual(data.venues, []);
+  assert.deepEqual(data.bookings, []);
+  const other = fixture.client();
+  await other.request('/api/auth/otp/request', {
+    method: 'POST', body: { channel: 'phone', identifier: '+96891234444', purpose: 'register' },
+  });
+  const otp = await other.request('/api/auth/otp/register', {
+    method: 'POST', body: { channel: 'phone', identifier: '+96891234444', code, name: 'مقدم آخر', role: 'provider' },
+  });
+  assert.equal(otp.status, 201);
+  assert.deepEqual((await other.request('/api/bootstrap')).body.providerCategories, []);
+  const customer = fixture.client();
+  await customer.request('/api/auth/register', {
+    method: 'POST', body: { name: 'عميل', email: 'customer@example.test', password: 'customer-password-2026', role: 'customer' },
+  });
+  assert.equal((await customer.request('/api/provider/categories', {
+    method: 'PUT', body: { categories: ['wedding_cars'] },
+  })).status, 403);
+});
+
+test('service pricing options are validated, displayed and snapshotted for bookings', async (t) => {
+  const fixture = await createFixture({ clock: () => new Date('2030-01-01T04:00:00Z') });
+  t.after(fixture.close);
+  const provider = fixture.client(), customer = fixture.client(), admin = fixture.client();
+  for (const [client, email, role] of [[provider, 'options-provider@example.test', 'provider'], [customer, 'options-customer@example.test', 'customer']]) {
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+  }
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['photography', 'hospitality', 'wedding_cars'] } });
+  const base = { name: 'باقة', description: '', price: 100, start: '17:00', end: '18:00', cancellation_policy: 'deadline', cancellation_days: 2, active: true };
+  const options = [
+    { ...base, category: 'photography' },
+    { ...base, category: 'photography', price: 175, end: '19:00' },
+    { ...base, category: 'hospitality', name: 'باقة الضيافة' },
+    { ...base, category: 'wedding_cars', name: 'باقة السيارة', description: 'تشمل التوصيل', vehicle_type: 'سيارة كلاسيكية', decoration_package: 'زينة الورد', price: 250 },
+  ];
+  assert.equal((await provider.request('/api/provider/services', { method: 'POST', body: { ...options[3], decoration_package: '' } })).status, 400);
+  const saved = [];
+  for (const option of options) {
+    const response = await provider.request('/api/provider/services', { method: 'POST', body: option });
+    assert.equal(response.status, 201);
+    saved.push(response.body.service);
+  }
+  const providerId = (await provider.request('/api/auth/me')).body.user.id;
+  await admin.request(`/api/admin/provider-commissions/${providerId}`, { method: 'PUT', body: { rate: 10 } });
+  const listed = (await customer.request('/api/bootstrap')).body.providerServices;
+  assert.equal(listed.length, 4);
+  assert.equal(listed.find((item) => item.id === saved[1].id).price, 175);
+  const car = listed.find((item) => item.id === saved[3].id);
+  assert.equal(car.vehicle_type, 'سيارة كلاسيكية');
+  assert.equal(car.decoration_package, 'زينة الورد');
+  const booking = { service_id: car.id, service_name: car.name, description: car.description, vehicle_type: car.vehicle_type, decoration_package: car.decoration_package,
+    date: '2030-01-05', price: car.price, start: car.start, end: car.end, cancellation_policy: car.cancellation_policy, cancellation_days: car.cancellation_days };
+  assert.equal((await customer.request('/api/service-bookings', { method: 'POST', body: { ...booking, decoration_package: 'زينة أخرى' } })).status, 409);
+  const booked = await customer.request('/api/service-bookings', { method: 'POST', body: booking });
+  assert.equal(booked.status, 201);
+  const changed = { ...options[3], name: 'باقة معدلة', description: 'عرض جديد', vehicle_type: 'سيارة أخرى', decoration_package: 'زينة أخرى', price: 300 };
+  assert.equal((await provider.request(`/api/provider/services/${car.id}`, { method: 'PATCH', body: changed })).status, 200);
+  assert.equal((await customer.request('/api/service-bookings', { method: 'POST', body: { ...booking, date: '2030-01-06' } })).status, 409);
+  const snapshot = (await customer.request('/api/bootstrap')).body.serviceBookings.find((item) => item.id === booked.body.id);
+  assert.equal(snapshot.service_name, 'باقة السيارة');
+  assert.equal(snapshot.service_description, 'تشمل التوصيل');
+  assert.equal(snapshot.vehicle_type, 'سيارة كلاسيكية');
+  assert.equal(snapshot.decoration_package, 'زينة الورد');
+  assert.equal(snapshot.price, 250);
+});
+
+test('service pricing migration preserves existing offers and bookings', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-pricing-migration-'));
+  const dbPath = path.join(directory, 'test.sqlite3');
+  const options = { dbPath, uploadsDirectory: path.join(directory, 'uploads'), adminEmail: ADMIN_EMAIL, adminPassword: ADMIN_PASSWORD };
+  let app = await createRiwaqApp(options);
+  t.after(async () => { if (app) app.db.close(); await rm(directory, { recursive: true, force: true }); });
+  app.db.exec(`INSERT INTO users(id,name,email,password_hash,role,created_at) VALUES
+    ('provider','Provider','pricing-provider@example.test','hash','provider','2020-01-01'),
+    ('customer','Customer','pricing-customer@example.test','hash','customer','2020-01-01');
+    INSERT INTO provider_services(id,provider_id,category,name,price,start,end,cancellation_policy,cancellation_days,created_at,updated_at)
+    VALUES('service','provider','wedding_cars','Old offer',100,'17:00','18:00','deadline',2,'2020-01-01','2020-01-01');
+    INSERT INTO service_bookings(id,service_id,provider_id,customer_id,service_name,category,date,start,end,price,commission_rate,cancellation_policy,cancellation_days,status,payment_status,created_at,updated_at)
+    VALUES('booking','service','provider','customer','Old offer','wedding_cars','2030-01-01','17:00','18:00',100,10,'deadline',2,'pending','unpaid','2020-01-01','2020-01-01');
+    ALTER TABLE provider_services DROP COLUMN vehicle_type;
+    ALTER TABLE provider_services DROP COLUMN decoration_package;
+    ALTER TABLE service_bookings DROP COLUMN vehicle_type;
+    ALTER TABLE service_bookings DROP COLUMN decoration_package;
+    ALTER TABLE service_bookings DROP COLUMN service_description;`);
+  app.db.close();
+  app = null;
+  app = await createRiwaqApp(options);
+  const offer = app.db.prepare("SELECT name,price,vehicle_type,decoration_package FROM provider_services WHERE id='service'").get();
+  const booking = app.db.prepare("SELECT service_name,service_description,price,vehicle_type,decoration_package FROM service_bookings WHERE id='booking'").get();
+  assert.equal(offer.name, 'Old offer');
+  assert.equal(offer.price, 100);
+  assert.equal(offer.vehicle_type, '');
+  assert.equal(booking.service_name, 'Old offer');
+  assert.equal(booking.price, 100);
+  assert.equal(booking.decoration_package, '');
+  assert.equal(booking.service_description, '');
+  assert.deepEqual(app.db.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+test('service booking enforces provider availability, approval, simulated payment and timed review', async (t) => {
+  let clock = new Date('2030-01-01T04:00:00Z');
+  const fixture = await createFixture({ clock: () => clock });
+  t.after(fixture.close);
+  const provider = fixture.client();
+  const customer = fixture.client();
+  const rival = fixture.client();
+  const admin = fixture.client();
+  for (const [client, email, role] of [[provider, 'service-provider@example.test', 'provider'], [customer, 'service-customer@example.test', 'customer'], [rival, 'service-rival@example.test', 'customer']]) {
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+  }
+  assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['photography'] } });
+  const definition = { category: 'photography', name: 'تصوير', description: '', price: 100, start: '17:00', end: '20:00', cancellation_policy: 'deadline', cancellation_days: 2, active: true };
+  const service = await provider.request('/api/provider/services', { method: 'POST', body: definition });
+  assert.equal(service.status, 201);
+  const providerId = (await provider.request('/api/auth/me')).body.user.id;
+  assert.equal((await customer.request(`/api/admin/provider-commissions/${providerId}`, { method: 'PUT', body: { rate: 10 } })).status, 403);
+  assert.equal((await admin.request(`/api/admin/provider-commissions/${providerId}`, { method: 'PUT', body: { rate: 10 } })).status, 200);
+  const date = '2030-01-05';
+  const venue = (await customer.request('/api/bootstrap')).body.venues[0];
+  const venueBooking = await customer.request('/api/bookings', { method: 'POST', body: {
+    venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: venue.deposit,
+    cancellation_policy: venue.cancellation_policy, cancellation_days: venue.cancellation_days,
+  } });
+  assert.equal(venueBooking.status, 201);
+  await provider.request('/api/provider/unavailable-dates', { method: 'PUT', body: { date, blocked: true } });
+  const request = { service_id: service.body.service.id, service_name: 'تصوير', description: '', vehicle_type: '', decoration_package: '', date, price: 100, start: '17:00', end: '20:00', cancellation_policy: 'deadline', cancellation_days: 2, venue_booking_id: venueBooking.body.booking.id };
+  assert.equal((await rival.request('/api/service-bookings', { method: 'POST', body: request })).status, 400);
+  assert.equal((await customer.request('/api/service-bookings', { method: 'POST', body: request })).status, 409);
+  await provider.request('/api/provider/unavailable-dates', { method: 'PUT', body: { date, blocked: false } });
+  const booking = await customer.request('/api/service-bookings', { method: 'POST', body: request });
+  assert.equal(booking.status, 201);
+  const id = booking.body.id;
+  assert.equal((await customer.request('/api/bootstrap')).body.serviceBookings.find((item) => item.id === id).venue_booking_id, venueBooking.body.booking.id);
+  assert.equal((await provider.request('/api/provider/unavailable-dates', { method: 'PUT', body: { date, blocked: true } })).status, 409);
+  const second = await provider.request('/api/provider/services', { method: 'POST', body: { ...definition, name: 'خدمة أخرى' } });
+  assert.equal((await rival.request('/api/service-bookings', { method: 'POST', body: { ...request, service_id: second.body.service.id, service_name: 'خدمة أخرى', venue_booking_id: '' } })).status, 409);
+  assert.equal((await rival.request('/api/service-bookings', { method: 'POST', body: { ...request, date: '2030-01-06', venue_booking_id: 'not-owned' } })).status, 400);
+  assert.equal((await rival.request('/api/service-bookings', { method: 'POST', body: { ...request, venue_booking_id: '' } })).status, 409);
+  assert.equal((await customer.request(`/api/service-bookings/${id}/pay`, { method: 'POST', body: {} })).status, 409);
+  assert.equal((await rival.request(`/api/service-bookings/${id}/approve`, { method: 'POST', body: {} })).status, 403);
+  assert.equal((await provider.request(`/api/service-bookings/${id}/approve`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await customer.request(`/api/service-bookings/${id}/pay`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await customer.request(`/api/service-bookings/${id}/pay`, { method: 'POST', body: {} })).status, 409);
+  assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { rating: 5 } })).status, 409);
+  clock = new Date('2030-01-05T16:00:00Z');
+  assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { rating: 5 } })).status, 200);
+  assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { rating: 5 } })).status, 409);
+  assert.equal((await rival.request('/api/bootstrap')).body.serviceBookings.length, 0);
+  const balance = (await provider.request('/api/bootstrap')).body.serviceBalances[0];
+  assert.equal(balance.gross, 100);
+  assert.equal(balance.commission, 10);
+  assert.equal(balance.net, 90);
+});
+
+test('service cancellation snapshots refund policy and review deadline is five days', async (t) => {
+  let clock = new Date('2031-02-01T04:00:00Z');
+  const fixture = await createFixture({ clock: () => clock });
+  t.after(fixture.close);
+  const provider = fixture.client(), customer = fixture.client(), admin = fixture.client();
+  for (const [client, email, role] of [[provider, 'cancel-provider@example.test', 'provider'], [customer, 'cancel-customer@example.test', 'customer']]) {
+    await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } });
+  }
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['hospitality'] } });
+  const definition = { category: 'hospitality', name: 'ضيافة', description: '', price: 250, start: '17:00', end: '20:00', cancellation_policy: 'deadline', cancellation_days: 2, active: true };
+  const service = (await provider.request('/api/provider/services', { method: 'POST', body: definition })).body.service;
+  const providerId = (await provider.request('/api/auth/me')).body.user.id;
+  await admin.request(`/api/admin/provider-commissions/${providerId}`, { method: 'PUT', body: { rate: 12 } });
+  const makeRequest = (date) => ({ service_id: service.id, service_name: 'ضيافة', description: '', vehicle_type: '', decoration_package: '', date, price: 250, start: '17:00', end: '20:00', cancellation_policy: 'deadline', cancellation_days: 2 });
+  const first = (await customer.request('/api/service-bookings', { method: 'POST', body: makeRequest('2031-02-05') })).body.id;
+  await provider.request(`/api/service-bookings/${first}/approve`, { method: 'POST', body: {} });
+  await customer.request(`/api/service-bookings/${first}/pay`, { method: 'POST', body: {} });
+  await provider.request(`/api/provider/services/${service.id}`, { method: 'PATCH', body: { ...definition, cancellation_policy: 'non_refundable' } });
+  await customer.request(`/api/service-bookings/${first}/cancel`, { method: 'POST', body: {} });
+  let saved = (await customer.request('/api/bootstrap')).body.serviceBookings.find((booking) => booking.id === first);
+  assert.equal(saved.refund_amount, 250);
+  assert.equal(saved.payment_status, 'refunded');
+  assert.equal((await customer.request(`/api/service-bookings/${first}/cancel`, { method: 'POST', body: {} })).status, 409);
+  assert.deepEqual((await provider.request('/api/bootstrap')).body.serviceBalances, []);
+  const nonref = (await customer.request('/api/service-bookings', { method: 'POST', body: { ...makeRequest('2031-02-07'), cancellation_policy: 'non_refundable' } })).body.id;
+  await provider.request(`/api/service-bookings/${nonref}/approve`, { method: 'POST', body: {} });
+  await customer.request(`/api/service-bookings/${nonref}/pay`, { method: 'POST', body: {} });
+  await admin.request(`/api/admin/provider-commissions/${providerId}`, { method: 'PUT', body: { rate: 30 } });
+  await customer.request(`/api/service-bookings/${nonref}/cancel`, { method: 'POST', body: {} });
+  saved = (await customer.request('/api/bootstrap')).body.serviceBookings.find((booking) => booking.id === nonref);
+  assert.equal(saved.refund_amount, 0);
+  assert.equal(saved.payment_status, 'paid');
+  const balance = (await provider.request('/api/bootstrap')).body.serviceBalances[0];
+  assert.equal(balance.gross, 250);
+  assert.equal(balance.commission, 30);
+  assert.equal(balance.net, 220);
+  await provider.request(`/api/provider/services/${service.id}`, { method: 'PATCH', body: definition });
+  const second = (await customer.request('/api/service-bookings', { method: 'POST', body: makeRequest('2031-02-06') })).body.id;
+  await provider.request(`/api/service-bookings/${second}/approve`, { method: 'POST', body: {} });
+  await customer.request(`/api/service-bookings/${second}/pay`, { method: 'POST', body: {} });
+  clock = new Date('2031-02-11T16:00:00Z');
+  assert.equal((await customer.request(`/api/service-bookings/${second}/review`, { method: 'POST', body: { rating: 4 } })).status, 409);
+});
+
+test('service payouts simulate admin-only transfers without exceeding earned balances', async (t) => {
+  const fixture = await createFixture({ clock: () => new Date('2030-01-05T16:00:00Z') });
+  t.after(fixture.close);
+  const provider = fixture.client(), other = fixture.client(), customer = fixture.client(), admin = fixture.client();
+  for (const [client, email, role] of [[provider, 'payout-provider@example.test', 'provider'], [other, 'other-provider@example.test', 'provider'], [customer, 'payout-client@example.test', 'customer']]) {
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+  }
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const providerId = (await provider.request('/api/auth/me')).body.user.id;
+  const customerId = (await customer.request('/api/auth/me')).body.user.id;
+  await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['photography'] } });
+  const service = (await provider.request('/api/provider/services', { method: 'POST', body: { category: 'photography', name: 'تصوير',
+    description: '', price: 100, start: '17:00', end: '19:00', cancellation_policy: 'deadline', cancellation_days: 2, active: true } })).body.service;
+  const insert = fixture.db.prepare(`INSERT INTO service_bookings(id,service_id,provider_id,customer_id,service_name,category,date,start,end,
+    price,commission_rate,cancellation_policy,cancellation_days,status,payment_status,created_at,updated_at)
+    VALUES(?,?,?,?,?,'photography',?,'17:00','19:00',?,?,'deadline',2,?,?,?,?)`);
+  const created = '2030-01-01T04:00:00.000Z';
+  for (const [id,date,price,rate,status,payment] of [
+    ['completed','2030-01-05',100,12.5,'confirmed','paid'],
+    ['future','2030-01-06',200,10,'confirmed','paid'],
+    ['retained','2030-01-07',10.01,10,'cancelled','paid'],
+    ['refunded','2030-01-08',100,10,'cancelled','refunded'],
+    ['unpaid','2030-01-09',100,10,'pending','unpaid'],
+  ]) insert.run(id,service.id,providerId,customerId,'تصوير',date,price,rate,status,payment,created,created);
+  let balance = (await admin.request('/api/bootstrap')).body.serviceBalances.find((item) => item.provider_id === providerId);
+  assert.deepEqual({ gross: balance.gross, commission: balance.commission, net: balance.net, transferred: balance.transferred, remaining: balance.remaining },
+    { gross: 110.01, commission: 13.5, net: 96.51, transferred: 0, remaining: 96.51 });
+  const request = { provider_id: providerId, amount: 50, reference: 'SIM-001' };
+  assert.equal((await provider.request('/api/service-payouts', { method: 'POST', body: request })).status, 403);
+  assert.equal((await customer.request('/api/service-payouts', { method: 'POST', body: request })).status, 403);
+  assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: { ...request, amount: 96.52 } })).status, 409);
+  assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: { ...request, amount: 0.001 } })).status, 400);
+  assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: request })).status, 201);
+  assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: { ...request, amount: 1, reference: 'sim-001' } })).body.code, 'duplicate_payout_reference');
+  balance = (await provider.request('/api/bootstrap')).body.serviceBalances[0];
+  assert.equal(balance.transferred, 50);
+  assert.equal(balance.remaining, 46.51);
+  assert.equal((await provider.request('/api/bootstrap')).body.servicePayouts[0].reference, 'SIM-001');
+  assert.deepEqual((await other.request('/api/bootstrap')).body.servicePayouts, []);
+  assert.deepEqual((await customer.request('/api/bootstrap')).body.servicePayouts, []);
+  assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: { ...request, amount: 46.52, reference: 'SIM-002' } })).status, 409);
+  const simultaneous = await Promise.all(['SIM-002', 'SIM-003'].map((reference) =>
+    admin.request('/api/service-payouts', { method: 'POST', body: { ...request, amount: 46.51, reference } })));
+  assert.deepEqual(simultaneous.map((response) => response.status).sort(), [201, 409]);
+  balance = (await provider.request('/api/bootstrap')).body.serviceBalances[0];
+  assert.equal(balance.transferred, 96.51);
+  assert.equal(balance.remaining, 0);
+});
+
+test('venue packages retain explicitly included and excluded service types without guessing legacy packages', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const before = (await admin.request('/api/bootstrap')).body.venues[0];
+  assert.equal(before.packages[0].included_services, undefined);
+  const packages = [{ name: 'باقة خاصة', price: 200, includes: [], included_services: { photography: false, hospitality: true } }];
+  const response = await admin.request(`/api/venues/${before.id}`, { method: 'PATCH', body: { packages } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.venue.packages[0].included_services, { photography: false, hospitality: true });
+  assert.equal((await admin.request(`/api/venues/${before.id}`, {
+    method: 'PATCH', body: { packages: [{ ...packages[0], included_services: { photography: 'yes' } }] },
+  })).status, 400);
+});
+
+test('legacy subscription commission migrates to venue rates before plan data is removed', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-commission-migration-'));
+  const dbPath = path.join(directory, 'test.sqlite3');
+  let db;
+  t.after(async () => {
+    if (db) db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const initial = await createRiwaqApp({
+    dbPath,
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+  });
+  db = initial.db;
+  const ownerId = db.prepare(`SELECT id FROM users WHERE email='demo.owner@riwaq.local'`).get().id;
+  db.exec(`ALTER TABLE users ADD COLUMN commission_rate REAL NOT NULL DEFAULT 10;
+    CREATE TABLE subscriptions (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL,
+      status TEXT NOT NULL, venue_limit INTEGER NOT NULL, ad_limit INTEGER NOT NULL,
+      monthly_fee REAL NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE subscription_plans (plan TEXT PRIMARY KEY, commission_rate REAL NOT NULL);`);
+  db.prepare('UPDATE users SET commission_rate=17.25 WHERE id=?').run(ownerId);
+  db.prepare('INSERT INTO subscription_plans(plan,commission_rate) VALUES(?,?)').run('professional', 17.25);
+  db.prepare(`INSERT INTO subscriptions(id,owner_id,plan,status,venue_limit,ad_limit,monthly_fee,expires_at,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`).run('legacy-sub', ownerId, 'professional', 'trial', 5, 5, 29, '2099-12-31', '', '');
+  db.exec('ALTER TABLE venues DROP COLUMN commission_rate');
+  db.close();
+  db = null;
+
+  const restarted = await createRiwaqApp({
+    dbPath,
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+  });
+  db = restarted.db;
+  assert.equal(db.prepare(`SELECT commission_rate FROM venues WHERE owner_id=?`).get(ownerId).commission_rate, 17.25);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name IN ('subscriptions','subscription_plans')`).get().count, 0);
+});
+
+test('existing venues receive temporary booking times during migration', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-venue-times-'));
+  const options = {
+    dbPath: path.join(directory, 'test.sqlite3'),
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+  };
+  let db;
+  t.after(async () => {
+    if (db) db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  db = (await createRiwaqApp(options)).db;
+  db.exec('ALTER TABLE venues DROP COLUMN booking_start; ALTER TABLE venues DROP COLUMN booking_end');
+  db.close();
+  db = null;
+  db = (await createRiwaqApp(options)).db;
+  const venue = db.prepare('SELECT booking_start,booking_end FROM venues LIMIT 1').get();
+  assert.equal(venue.booking_start, '17:00');
+  assert.equal(venue.booking_end, '23:00');
+});
+
+test('deposit migration preserves legacy booking amounts and defaults to no deposit', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-deposit-migration-'));
+  const options = {
+    dbPath: path.join(directory, 'test.sqlite3'),
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+  };
+  let db;
+  t.after(async () => {
+    if (db) db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  db = (await createRiwaqApp(options)).db;
+  const venue = db.prepare('SELECT id FROM venues LIMIT 1').get();
+  const customer = db.prepare("SELECT id FROM users WHERE role='customer' LIMIT 1").get();
+  db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,currency,commission_rate,status,payment_status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run('legacy-deposit', customer.id, venue.id, '2099-01-01', '17:00', '23:00', 1,
+    'test', 100, 0, 5, 105, 'OMR', 10, 'confirmed', 'paid', '', '');
+  for (const column of ['deposit', 'deposit_status', 'damage_claim', 'damage_reason', 'damage_awarded', 'refund_due',
+    'refund_status', 'refund_reference', 'cancellation_policy', 'cancellation_days', 'rental_refund']) {
+    db.exec(`ALTER TABLE bookings DROP COLUMN ${column}`);
+  }
+  db.exec('ALTER TABLE venues DROP COLUMN deposit; ALTER TABLE venues DROP COLUMN cancellation_policy; ALTER TABLE venues DROP COLUMN cancellation_days');
+  db.close();
+  db = null;
+  db = (await createRiwaqApp(options)).db;
+  const booking = db.prepare("SELECT total,deposit,deposit_status FROM bookings WHERE id='legacy-deposit'").get();
+  assert.equal(booking.total, 105);
+  assert.equal(booking.deposit, 0);
+  assert.equal(booking.deposit_status, '');
+  assert.equal(db.prepare('SELECT deposit FROM venues WHERE id=?').get(venue.id).deposit, 0);
+});
+
+test('phone OTP registration preserves name and role, and phone login works afterward', async (t) => {
+  let latestCode = '';
+  const fixture = await createFixture({
+    verificationCodeSender: ({ code }) => { latestCode = code; },
+  });
+  t.after(fixture.close);
+  const customer = fixture.client();
+  const phone = '+96891234567';
+
+  assert.equal((await customer.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, purpose: 'register' },
+  })).status, 200);
+  const registration = await customer.request('/api/auth/otp/register', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code: latestCode, name: 'نور العُمانية', role: 'owner' },
+  });
+  assert.equal(registration.status, 201);
+  assert.equal(registration.body.user.name, 'نور العُمانية');
+  assert.equal(registration.body.user.role, 'owner');
+  assert.equal(registration.body.user.phone, phone);
+  assert.equal(registration.body.user.phone_verified, true);
+
+  const login = fixture.client();
+  assert.equal((await login.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, purpose: 'login' },
+  })).status, 200);
+  const verified = await login.request('/api/auth/otp/verify', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code: latestCode },
+  });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.user.id, registration.body.user.id);
+  assert.equal(verified.body.user.role, 'owner');
+});
+
+test('startup updates saved demo owner, administrator, and venue labels', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-label-test-'));
+  const dbPath = path.join(directory, 'test.sqlite3');
+  const options = {
+    dbPath,
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+  };
+  let db;
+  t.after(async () => {
+    if (db) db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const firstStart = await createRiwaqApp(options);
+  db = firstStart.db;
+  db.prepare('UPDATE users SET name=? WHERE email=?')
+    .run('صاحبة القاعة التجريبية', 'demo.owner@riwaq.local');
+  db.prepare('UPDATE users SET name=? WHERE email=?')
+    .run('المستخدمة التجريبية', 'demo.customer@riwaq.local');
+  db.prepare('UPDATE users SET name=? WHERE email=?')
+    .run('مديرة النظام', ADMIN_EMAIL);
+  db.prepare('UPDATE venues SET name=?,bank_account_name=? WHERE owner_id=?')
+    .run('قاعة رِواق التجريبية', 'شركة رِواق التجريبية', db.prepare('SELECT id FROM users WHERE email=?').get('demo.owner@riwaq.local').id);
+  db.close();
+  db = null;
+
+  const restarted = await createRiwaqApp(options);
+  db = restarted.db;
+  const demoOwner = db.prepare('SELECT id,name FROM users WHERE email=?').get('demo.owner@riwaq.local');
+  const demoCustomer = db.prepare('SELECT name FROM users WHERE email=?').get('demo.customer@riwaq.local');
+  const admin = db.prepare('SELECT name FROM users WHERE email=?').get(ADMIN_EMAIL);
+  const demoVenue = db.prepare(`SELECT name,bank_account_name FROM venues WHERE owner_id=(
+    SELECT id FROM users WHERE email='demo.owner@riwaq.local')`).get();
+  assert.equal(demoOwner.name, 'صاحب القاعه التجريبي');
+  assert.equal(demoCustomer.name, 'العميل التجريبي');
+  assert.equal(admin.name, 'مدير النظام');
+  assert.equal(demoVenue.name, 'قاعة أنس التجريبية');
+  assert.equal(demoVenue.bank_account_name, 'شركة أنس التجريبية');
+
+  db.prepare('UPDATE venues SET name=?,bank_account_name=?,bank_iban=? WHERE owner_id=?')
+    .run('قاعة ألق التجريبية', 'حساب خاص', 'OM12CUSTOM0000000000000001', demoOwner.id);
+  db.close();
+  db = null;
+  db = (await createRiwaqApp(options)).db;
+  const updatedVenue = db.prepare(`SELECT name,bank_account_name,bank_iban FROM venues WHERE owner_id=(
+    SELECT id FROM users WHERE email='demo.owner@riwaq.local')`).get();
+  assert.equal(updatedVenue.name, 'قاعة أنس التجريبية');
+  assert.equal(updatedVenue.bank_account_name, 'حساب خاص');
+  assert.equal(updatedVenue.bank_iban, 'OM12CUSTOM0000000000000001');
+});
+
+test('startup permanently deletes existing booking conversations', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-booking-chat-migration-'));
+  const dbPath = path.join(directory, 'test.sqlite3');
+  const options = {
+    dbPath,
+    uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL,
+    adminPassword: ADMIN_PASSWORD,
+    log: () => {},
+  };
+  let db;
+  t.after(async () => {
+    if (db) db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const initial = await createRiwaqApp(options);
+  db = initial.db;
+  const customerId = db.prepare(`SELECT id FROM users WHERE email='demo.customer@riwaq.local'`).get().id;
+  db.prepare('INSERT INTO notifications(id,user_id,title,detail,created_at) VALUES(?,?,?,?,?)')
+    .run('legacy-chat-notification', customerId, 'رسالة جديدة عن حجزك', 'مقتطف من رسالة قديمة', new Date().toISOString());
+  db.exec(`CREATE TABLE booking_messages (
+    id TEXT PRIMARY KEY,
+    booking_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  db.prepare('INSERT INTO booking_messages(id,booking_id,sender_id,message,created_at) VALUES(?,?,?,?,?)')
+    .run('legacy-message', 'legacy-booking', 'legacy-user', 'رسالة قديمة', new Date().toISOString());
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM booking_messages').get().count, 1);
+  db.close();
+  db = null;
+
+  const restarted = await createRiwaqApp(options);
+  db = restarted.db;
+  assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='booking_messages'`).get().count, 0);
+  assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM notifications WHERE title='رسالة جديدة عن حجزك'`).get().count, 0);
+});
+
+test('phone OTP registration allows a new account to finish after a login request', async (t) => {
+  let latestCode = '';
+  const fixture = await createFixture({
+    verificationCodeSender: ({ code }) => { latestCode = code; },
+  });
+  t.after(fixture.close);
+  const client = fixture.client();
+  const phone = '+96892345678';
+
+  await client.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, purpose: 'login' },
+  });
+  const verification = await client.request('/api/auth/otp/verify', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code: latestCode },
+  });
+  assert.equal(verification.status, 200);
+  assert.equal(verification.body.new_account, true);
+
+  const registration = await client.request('/api/auth/otp/register', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code: latestCode, name: 'ليان', role: 'customer' },
+  });
+  assert.equal(registration.status, 201);
+  assert.equal(registration.body.user.name, 'ليان');
+  assert.equal(registration.body.user.role, 'customer');
+});
+
+test('OTP rejects incorrect, exhausted, and expired codes', async (t) => {
+  let latestCode = '';
+  let currentTime = new Date();
+  const fixture = await createFixture({
+    clock: () => new Date(currentTime),
+    verificationCodeSender: ({ code }) => { latestCode = code; },
+  });
+  t.after(fixture.close);
+  const phone = '+96893456789';
+  const client = fixture.client();
+
+  await client.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, purpose: 'register' },
+  });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const invalid = await client.request('/api/auth/otp/register', {
+      method: 'POST',
+      body: { channel: 'phone', identifier: phone, code: '000000', name: 'مها', role: 'customer' },
+    });
+    assert.equal(invalid.status, 400);
+  }
+  const exhausted = await client.request('/api/auth/otp/register', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code: latestCode, name: 'مها', role: 'customer' },
+  });
+  assert.equal(exhausted.status, 429);
+
+  await client.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, purpose: 'register' },
+  });
+  currentTime = new Date(currentTime.getTime() + 601_000);
+  const expired = await client.request('/api/auth/otp/register', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code: latestCode, name: 'مها', role: 'customer' },
+  });
+  assert.equal(expired.status, 400);
+});
+
+test('phone OTP uses Twilio Messaging API without returning the verification code', async (t) => {
+  const accountSid = `AC${'a'.repeat(32)}`;
+  const authToken = 'test-auth-token';
+  const requestDetails = {};
+  const fixture = await createFixture({
+    twilioConfig: { accountSid, authToken, fromNumber: '+15005550006', messagingServiceSid: '' },
+    twilioFetch: async (url, options) => {
+      requestDetails.url = url;
+      requestDetails.options = options;
+      return { ok: true, status: 201 };
+    },
+  });
+  t.after(fixture.close);
+  const client = fixture.client();
+  const phone = '+96894567890';
+  const requested = await client.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, purpose: 'login' },
+  });
+
+  assert.equal(requested.status, 200);
+  assert.equal(requested.body.sent, true);
+  assert.equal(Object.hasOwn(requested.body, 'dev_code'), false);
+  assert.equal(requestDetails.url, `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`);
+  assert.equal(requestDetails.options.method, 'POST');
+  assert.equal(Buffer.from(requestDetails.options.headers.authorization.slice('Basic '.length), 'base64').toString(), `${accountSid}:${authToken}`);
+  const form = new URLSearchParams(requestDetails.options.body);
+  assert.equal(form.get('To'), phone);
+  assert.equal(form.get('From'), '+15005550006');
+  assert.match(form.get('Body'), /رمز التحقق الخاص بك في أنس/);
+  const code = form.get('Body').match(/\d{6}/)[0];
+
+  const verified = await client.request('/api/auth/otp/verify', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: phone, code },
+  });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.new_account, true);
+});
+
+test('failed Twilio delivery returns an error and removes the unusable OTP', async (t) => {
+  const fixture = await createFixture({
+    twilioConfig: {
+      accountSid: `AC${'b'.repeat(32)}`,
+      authToken: 'test-auth-token',
+      fromNumber: '+15005550006',
+      messagingServiceSid: '',
+    },
+    twilioFetch: async () => ({ ok: false, status: 401 }),
+  });
+  t.after(fixture.close);
+  const client = fixture.client();
+  const result = await client.request('/api/auth/otp/request', {
+    method: 'POST',
+    body: { channel: 'phone', identifier: '+96895678901', purpose: 'login' },
+  });
+
+  assert.equal(result.status, 502);
+  assert.equal(result.body.code, 'sms_delivery_failed');
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM verification_codes').get().count, 0);
+});
+
+test('OneSignal sends new in-app notifications to the intended external user ID', async (t) => {
+  const appId = '123e4567-e89b-12d3-a456-426614174000';
+  const apiKey = 'test-onesignal-rest-key';
+  let pushRequest;
+  let resolvePush;
+  const pushSent = new Promise((resolve) => { resolvePush = resolve; });
+  const fixture = await createFixture({
+    oneSignalConfig: { appId, apiKey, publicUrl: 'http://127.0.0.1:4173' },
+    oneSignalFetch: async (url, options) => {
+      pushRequest = { url, options };
+      resolvePush();
+      return { ok: true, status: 200 };
+    },
+  });
+  t.after(fixture.close);
+
+  const publicConfig = await fetch(`${fixture.baseUrl}/api/public-config`).then((response) => response.json());
+  assert.equal(publicConfig.oneSignalAppId, appId);
+  assert.equal(JSON.stringify(publicConfig).includes(apiKey), false);
+  const workerResponse = await fetch(`${fixture.baseUrl}/OneSignalSDKWorker.js`);
+  assert.equal(workerResponse.status, 200);
+  assert.match(workerResponse.headers.get('content-type'), /javascript/);
+  assert.match(await workerResponse.text(), /cdn\.onesignal\.com\/sdks\/web\/v16\/OneSignalSDK\.sw\.js/);
+  assert.match(workerResponse.headers.get('content-security-policy'), /cdn\.onesignal\.com/);
+
+  const customer = fixture.client();
+  const registered = await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'سارة', email: 'push-customer@example.test', password: 'a-private-passphrase-27', role: 'customer' },
+  });
+  assert.equal(registered.status, 201);
+  const adminId = fixture.db.prepare('SELECT id FROM users WHERE email=?').get(ADMIN_EMAIL).id;
+  assert.equal((await customer.request('/api/contact', {
+    method: 'POST',
+    body: { message: 'أحتاج إلى مساعدة بخصوص الحجز.' },
+  })).status, 201);
+  await pushSent;
+
+  assert.equal(pushRequest.url, 'https://api.onesignal.com/notifications');
+  assert.equal(pushRequest.options.headers.Authorization, `Key ${apiKey}`);
+  const payload = JSON.parse(pushRequest.options.body);
+  assert.equal(payload.app_id, appId);
+  assert.deepEqual(payload.include_aliases, { external_id: [adminId] });
+  assert.equal(payload.target_channel, 'push');
+  assert.equal(payload.headings.ar, 'رسالة تواصل جديدة');
+  assert.match(payload.contents.ar, /سارة$/);
+});
+
+test('accounts are hashed, roles are server-assigned, and private routes require a session', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const anonymous = fixture.client();
+  assert.equal((await anonymous.request('/api/bootstrap')).status, 401);
+
+  const missingCsrf = fixture.client();
+  const registered = await missingCsrf.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'نور العُمانية', email: 'noor@example.test', password: 'a-private-passphrase-27', role: 'customer' },
+  });
+  assert.equal(registered.status, 201);
+  assert.equal(registered.body.user.role, 'customer');
+  assert.equal(Object.hasOwn(registered.body.user, 'password_hash'), false);
+
+  const deniedAdminRole = await missingCsrf.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'مها', email: 'attacker@example.test', password: 'a-private-passphrase-27', role: 'admin' },
+  });
+  assert.equal(deniedAdminRole.status, 400);
+
+  const wrongOrigin = await missingCsrf.request('/api/notifications/read', { method: 'POST', origin: 'https://other.example.test' });
+  assert.equal(wrongOrigin.status, 403);
+
+  const noCsrf = await missingCsrf.request('/api/notifications/read', { method: 'POST', omitCsrf: true });
+  assert.equal(noCsrf.status, 403);
+
+  const admin = fixture.client();
+  const login = await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.role, 'admin');
+  const adminData = await admin.request('/api/bootstrap');
+  assert.equal(adminData.status, 200);
+  const oman = adminData.body.markets.find((market) => market.code === 'OM');
+  assert.equal(Object.keys(oman.governorates).length, 11);
+  assert.equal(oman.cities.length, 63);
+  assert.deepEqual(oman.governorates['محافظة الوسطى'], ['هيماء', 'محوت', 'الدقم', 'الجازر']);
+  assert.equal(adminData.body.users.find((user) => user.email === 'demo.owner@riwaq.local').role, 'owner');
+  assert.equal(adminData.body.users.find((user) => user.email === 'demo.customer@riwaq.local').role, 'customer');
+  assert.equal(adminData.body.venues.find((venue) => venue.name === 'قاعة أنس التجريبية').image, '/hall-hero.svg');
+  assert.equal(adminData.body.venues.find((venue) => venue.name === 'قاعة أنس التجريبية').governorate, 'محافظة مسقط');
+  const hallImage = await fetch(`${fixture.baseUrl}/hall-hero.svg`);
+  assert.equal(hallImage.status, 200);
+  assert.match(hallImage.headers.get('content-type'), /image\/svg\+xml/);
+  const logo = await fetch(`${fixture.baseUrl}/ons-logo.jpg`);
+  assert.equal(logo.status, 200);
+  assert.match(logo.headers.get('content-type'), /image\/jpeg/);
+  assert.ok((await logo.arrayBuffer()).byteLength > 0);
+  const transparentLogo = await fetch(`${fixture.baseUrl}/ons-logo-transparent.png`);
+  assert.equal(transparentLogo.status, 200);
+  assert.match(transparentLogo.headers.get('content-type'), /image\/png/);
+  assert.ok((await transparentLogo.arrayBuffer()).byteLength > 0);
+
+  const wrongPassword = fixture.client();
+  const denied = await wrongPassword.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: 'not-the-admin-password' },
+  });
+  assert.equal(denied.status, 401);
+});
+
+test('users change their passwords and admins reset other users passwords', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const originalPassword = 'customer-private-passphrase-42';
+  const changedPassword = 'customer-new-private-passphrase-73';
+  const resetPassword = 'customer-reset-private-passphrase-84';
+  const customer = fixture.client();
+  const registered = await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'سارة', email: 'password-customer@example.test', password: originalPassword, role: 'customer' },
+  });
+  assert.equal(registered.status, 201);
+  const customerId = registered.body.user.id;
+
+  const customerOtherSession = fixture.client();
+  assert.equal((await customerOtherSession.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'password-customer@example.test', password: originalPassword },
+  })).status, 200);
+
+  const wrongCurrentPassword = await customer.request('/api/account/password', {
+    method: 'POST',
+    body: { current_password: 'incorrect-password', new_password: changedPassword },
+  });
+  assert.equal(wrongCurrentPassword.status, 400);
+  assert.equal(wrongCurrentPassword.body.code, 'invalid_current_password');
+
+  const shortPassword = await customer.request('/api/account/password', {
+    method: 'POST',
+    body: { current_password: originalPassword, new_password: 'too-short' },
+  });
+  assert.equal(shortPassword.status, 400);
+  assert.equal(shortPassword.body.code, 'invalid_password');
+
+  assert.equal((await customer.request('/api/account/password', {
+    method: 'POST',
+    body: { current_password: originalPassword, new_password: changedPassword },
+  })).status, 200);
+  assert.equal((await customer.request('/api/auth/me')).status, 200);
+  assert.equal((await customerOtherSession.request('/api/auth/me')).status, 401);
+  assert.equal((await fixture.client().request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'password-customer@example.test', password: originalPassword },
+  })).status, 401);
+
+  const changedPasswordSession = fixture.client();
+  assert.equal((await changedPasswordSession.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'password-customer@example.test', password: changedPassword },
+  })).status, 200);
+
+  const admin = fixture.client();
+  const adminLogin = await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  });
+  assert.equal(adminLogin.status, 200);
+
+  const deniedReset = await changedPasswordSession.request(`/api/admin/users/${customerId}/password`, {
+    method: 'POST',
+    body: { new_password: resetPassword },
+  });
+  assert.equal(deniedReset.status, 403);
+
+  const deniedSelfReset = await admin.request(`/api/admin/users/${adminLogin.body.user.id}/password`, {
+    method: 'POST',
+    body: { new_password: resetPassword },
+  });
+  assert.equal(deniedSelfReset.status, 400);
+  assert.equal(deniedSelfReset.body.code, 'cannot_reset_own_password');
+
+  assert.equal((await admin.request(`/api/admin/users/${customerId}/password`, {
+    method: 'POST',
+    body: { new_password: resetPassword },
+  })).status, 200);
+  assert.equal((await customer.request('/api/auth/me')).status, 401);
+  assert.equal((await changedPasswordSession.request('/api/auth/me')).status, 401);
+  assert.equal((await fixture.client().request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'password-customer@example.test', password: changedPassword },
+  })).status, 401);
+  assert.equal((await fixture.client().request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'password-customer@example.test', password: resetPassword },
+  })).status, 200);
+  const passwordAuditEntries = fixture.db.prepare(`SELECT action FROM audit_log WHERE action LIKE '%كلمة %'`).all().map(({ action }) => action);
+  assert.ok(passwordAuditEntries.includes('تغيير كلمة المرور'));
+  assert.ok(passwordAuditEntries.some((action) => action.startsWith('إعادة تعيين كلمة مرور الحساب ')));
+  assert.equal(passwordAuditEntries.some((action) => action.includes(resetPassword)), false);
+});
+
+test('production requests enforce the host allowlist and secure session cookies', async (t) => {
+  const fixture = await createFixture();
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousAllowedHosts = process.env.RIWAQ_ALLOWED_HOSTS;
+  t.after(async () => {
+    await fixture.close();
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousAllowedHosts === undefined) delete process.env.RIWAQ_ALLOWED_HOSTS;
+    else process.env.RIWAQ_ALLOWED_HOSTS = previousAllowedHosts;
+  });
+
+  process.env.NODE_ENV = 'production';
+  process.env.RIWAQ_ALLOWED_HOSTS = new URL(fixture.baseUrl).host;
+  const blockedHost = await new Promise((resolve, reject) => {
+    const request = httpRequest(fixture.baseUrl, { headers: { host: 'attacker.example.test' } }, (response) => {
+      response.resume();
+      resolve(response);
+    });
+    request.on('error', reject);
+    request.end();
+  });
+  assert.equal(blockedHost.statusCode, 403);
+
+  const login = await fetch(`${fixture.baseUrl}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: fixture.baseUrl },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.headers.get('strict-transport-security'), 'max-age=31536000');
+  const cookies = login.headers.getSetCookie();
+  assert.equal(cookies.length, 2);
+  assert.match(cookies[0], /; HttpOnly;.*; Secure$/);
+  assert.match(cookies[1], /; Secure$/);
+  const providerDemo = await fixture.client().request('/api/auth/demo-login', { method: 'POST', body: { role: 'provider' } });
+  assert.equal(providerDemo.status, 403);
+  assert.equal(providerDemo.body.code, 'demo_provider_disabled');
+});
+
+test('one-click demo login issues isolated sessions for each supported role', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const invalidRole = await fixture.client().request('/api/auth/demo-login', {
+    method: 'POST',
+    body: { role: 'superuser' },
+  });
+  assert.equal(invalidRole.status, 400);
+
+  const disabledAdmin = fixture.client();
+  const disabledAdminLogin = await disabledAdmin.request('/api/auth/demo-login', { method: 'POST', body: { role: 'admin' } });
+  assert.equal(disabledAdminLogin.status, 403);
+
+  for (const role of ['owner', 'customer', 'provider']) {
+    const demo = fixture.client();
+    const login = await demo.request('/api/auth/demo-login', { method: 'POST', body: { role } });
+    assert.equal(login.status, 200);
+    assert.equal(login.body.user.role, role);
+    assert.equal(Object.hasOwn(login.body.user, 'password_hash'), false);
+    const data = await demo.request('/api/bootstrap');
+    assert.equal(data.status, 200);
+    assert.equal(data.body.user.role, role);
+    if (role === 'owner') assert.ok(data.body.venues.some((venue) => venue.name === 'قاعة أنس التجريبية'));
+    if (role === 'provider') {
+      assert.deepEqual(data.body.providerCategories, []);
+      assert.deepEqual(data.body.providerServices, []);
+      assert.equal((await demo.request('/api/provider/categories', { method: 'PUT', body: { categories: ['photography'] } })).status, 200);
+      assert.deepEqual((await demo.request('/api/bootstrap')).body.providerCategories, ['photography']);
+    }
+  }
+
+  const demoCustomer = fixture.client();
+  assert.equal((await demoCustomer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } })).status, 200);
+  assert.equal((await demoCustomer.request('/api/account/delete', { method: 'POST', body: { confirm: true } })).status, 200);
+  const restoredDemo = fixture.client();
+  const relogin = await restoredDemo.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  assert.equal(relogin.status, 200);
+  assert.equal(relogin.body.user.email, 'demo.customer@riwaq.local');
+});
+
+test('admin sessions are isolated to the admin panel and never work on the public site', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const credentials = { email: ADMIN_EMAIL, password: ADMIN_PASSWORD };
+
+  const publicAttempt = await fixture.client().request('/api/auth/login', { method: 'POST', body: credentials });
+  assert.equal(publicAttempt.status, 403);
+  assert.equal(publicAttempt.body.code, 'admin_panel_only');
+  assert.equal((await fixture.client().request('/api/auth/demo-login', { method: 'POST', body: { role: 'admin' } })).status, 403);
+
+  const customer = fixture.client();
+  await customer.request('/api/auth/register', {
+    method: 'POST', body: { name: 'عميل', email: 'panel-customer@example.test', password: 'customer-password-2026', role: 'customer' },
+  });
+  const wrongPanel = await fixture.client().request('/api/admin/login', {
+    method: 'POST', body: { email: 'panel-customer@example.test', password: 'customer-password-2026' },
+  });
+  assert.equal(wrongPanel.status, 401);
+  assert.equal(wrongPanel.body.code, 'invalid_credentials');
+
+  const admin = fixture.client();
+  const login = await admin.request('/api/admin/login', { method: 'POST', body: credentials });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.role, 'admin');
+  assert.equal((await admin.request('/api/bootstrap')).status, 200);
+
+  // The same cookies without the panel header are rejected, and customer sessions cannot reach the panel.
+  const adminCookieOnly = await fetch(`${fixture.baseUrl}/api/bootstrap`, {
+    headers: { cookie: (await fetch(`${fixture.baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: fixture.baseUrl },
+      body: JSON.stringify(credentials),
+    })).headers.getSetCookie().map((value) => value.split(';', 1)[0]).join('; ') },
+  });
+  assert.equal(adminCookieOnly.status, 401);
+  const customerAsPanel = await fetch(`${fixture.baseUrl}/api/bootstrap`, {
+    headers: { 'x-ons-panel': 'admin', cookie: `riwaq_admin_session=${encodeURIComponent('not-a-session')}` },
+  });
+  assert.equal(customerAsPanel.status, 401);
+  assert.equal((await customer.request('/api/bootstrap')).status, 200);
+  assert.equal((await admin.request('/api/auth/logout', { method: 'POST' })).status, 200);
+  assert.equal((await admin.request('/api/bootstrap')).status, 401);
+});
+
+test('the admin panel is served separately from the public site', async (t) => {
+  const fixture = await createFixture();
+  const previous = process.env.RIWAQ_ADMIN_HOST;
+  t.after(async () => {
+    await fixture.close();
+    if (previous === undefined) delete process.env.RIWAQ_ADMIN_HOST;
+    else process.env.RIWAQ_ADMIN_HOST = previous;
+  });
+  const page = await fetch(`${fixture.baseUrl}/admin`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /لوحة إدارة أنس/);
+  assert.equal((await fetch(`${fixture.baseUrl}/admin/admin.js`)).status, 200);
+  assert.doesNotMatch(await (await fetch(`${fixture.baseUrl}/`)).text(), /لوحة إدارة أنس/);
+
+  // Once a dedicated admin host is configured, /admin is no longer served on the public host.
+  process.env.RIWAQ_ADMIN_HOST = 'admin.example.test';
+  assert.equal((await fetch(`${fixture.baseUrl}/admin`)).status, 404);
+});
+
+test('legal documents can be edited by admins and published to unauthenticated viewers', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const viewer = fixture.client();
+  assert.equal((await viewer.request('/api/legal-documents')).status, 200);
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+
+  const sections = [{ heading: 'اختاري المحافظة', body: 'تواصلي مع الدعم واستخدمي حسابكِ.' }];
+  const masculineSections = [{ heading: 'اختر المحافظة', body: 'تواصل مع الدعم واستخدم حسابك.' }];
+  const update = await admin.request('/api/legal-documents/privacy-policy', {
+    method: 'PUT',
+    body: { sections },
+  });
+  assert.equal(update.status, 200);
+  assert.deepEqual(update.body.document.sections, masculineSections);
+
+  const publicDocuments = await viewer.request('/api/legal-documents');
+  assert.deepEqual(publicDocuments.body.documents['privacy-policy'].sections, masculineSections);
+  const adminBootstrap = await admin.request('/api/bootstrap');
+  assert.deepEqual(adminBootstrap.body.legalDocuments['privacy-policy'].sections, masculineSections);
+
+  const owner = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', {
+    method: 'POST',
+    body: { role: 'owner' },
+  })).status, 200);
+  const ownerBootstrap = await owner.request('/api/bootstrap');
+  assert.deepEqual(ownerBootstrap.body.legalDocuments['privacy-policy'].sections, masculineSections);
+  fixture.db.prepare('INSERT INTO notifications(id,user_id,title,detail,created_at) VALUES(?,?,?,?,?)')
+    .run('gender-notice', ownerBootstrap.body.user.id, 'اختاري طريقة الدفع', 'تواصلي مع الدعم واستخدمي حسابكِ.', new Date().toISOString());
+  const ownerAfterNotification = await owner.request('/api/bootstrap');
+  assert.equal(ownerAfterNotification.body.notifications[0].title, 'اختر طريقة الدفع');
+  assert.equal(ownerAfterNotification.body.notifications[0].detail, 'تواصل مع الدعم واستخدم حسابك.');
+  assert.equal((await owner.request('/api/legal-documents/privacy-policy', {
+    method: 'PUT',
+    body: { sections },
+  })).status, 403);
+  assert.equal((await admin.request('/api/legal-documents/privacy-policy', {
+    method: 'PUT',
+    body: { sections: [] },
+  })).status, 400);
+});
+
+test('customer profile, contact requests, and account deletion are handled safely', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const customer = fixture.client();
+  const registered = await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'سارة التجريبية', email: 'sara@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+  });
+  assert.equal(registered.status, 201);
+  const customerId = registered.body.user.id;
+
+  const profile = await customer.request('/api/account/profile', {
+    method: 'PATCH',
+    body: { name: 'سارة الجديدة' },
+  });
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.user.name, 'سارة الجديدة');
+
+  const invalidProfile = await customer.request('/api/account/profile', {
+    method: 'PATCH',
+    body: { name: 'س' },
+  });
+  assert.equal(invalidProfile.status, 400);
+
+  const contact = await customer.request('/api/contact', {
+    method: 'POST',
+    body: { message: 'أحتاج إلى مساعدة في إعدادات حسابي.' },
+  });
+  assert.equal(contact.status, 201);
+  const customerData = await customer.request('/api/bootstrap');
+  assert.equal(customerData.body.supportTickets[0].id, contact.body.id);
+  assert.equal(customerData.body.supportTickets[0].booking_id, null);
+
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+  const resolved = await admin.request(`/api/support/${contact.body.id}/resolve`, { method: 'POST' });
+  assert.equal(resolved.status, 200);
+
+  const deleted = await customer.request('/api/account/delete', { method: 'POST', body: { confirm: true } });
+  assert.equal(deleted.status, 200);
+  assert.equal((await customer.request('/api/auth/me')).status, 401);
+  const adminData = await admin.request('/api/bootstrap');
+  const deletedUser = adminData.body.users.find((item) => item.id === customerId);
+  assert.equal(deletedUser.active, false);
+  assert.equal(deletedUser.name, 'حساب محذوف');
+  assert.equal(adminData.body.supportTickets.find((item) => item.id === contact.body.id).status, 'resolved');
+});
+
+test('venue types are admin-managed and accepted when creating venues', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+  const owner = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', {
+    method: 'POST',
+    body: { role: 'owner' },
+  })).status, 200);
+
+  const initialTypes = (await admin.request('/api/bootstrap')).body.venueTypes.map((type) => type.name);
+  assert.deepEqual(initialTypes.slice(0, 4), ['قاعة مناسبات', 'قصر أفراح', 'حديقة مناسبات', 'استراحة']);
+  assert.equal((await owner.request('/api/venue-types', {
+    method: 'POST',
+    body: { name: 'مزرعة مناسبات' },
+  })).status, 403);
+
+  const addedType = await admin.request('/api/venue-types', {
+    method: 'POST',
+    body: { name: 'مزرعة مناسبات' },
+  });
+  assert.equal(addedType.status, 201);
+  assert.equal(addedType.body.venueTypes.at(-1).name, 'مزرعة مناسبات');
+  assert.equal((await admin.request('/api/venue-types', {
+    method: 'POST',
+    body: { name: 'مزرعة مناسبات' },
+  })).status, 409);
+
+  const venueData = {
+    name: 'مزرعة المناسبات',
+    governorate: 'محافظة ظفار',
+    city: 'صلالة',
+    area: 'الحافة',
+    capacity: 100,
+    price: 200,
+    booking_start: '17:00',
+    booking_end: '23:00',
+    market_code: 'OM',
+    bank_name: 'بنك مسقط',
+    bank_account_name: 'مالك القاعة',
+    bank_iban: 'OM12TEST000000000000000002',
+  };
+  assert.equal((await owner.request('/api/venues', {
+    method: 'POST',
+    body: { ...venueData, type: addedType.body.name, booking_start: undefined },
+  })).status, 400);
+  assert.equal((await owner.request('/api/venues', {
+    method: 'POST',
+    body: { ...venueData, type: 'نوع غير معتمد' },
+  })).status, 400);
+  const venue = await owner.request('/api/venues', {
+    method: 'POST',
+    body: { ...venueData, type: addedType.body.name },
+  });
+  assert.equal(venue.status, 201);
+  assert.equal(venue.body.venue.type, 'مزرعة مناسبات');
+
+  const renamedType = await admin.request('/api/venue-types', {
+    method: 'PATCH',
+    body: { current_name: 'مزرعة مناسبات', name: 'مزارع المناسبات' },
+  });
+  assert.equal(renamedType.status, 200);
+  assert.equal(renamedType.body.venueTypes.find((type) => type.name === 'مزارع المناسبات').active, true);
+  const renamedVenue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.body.venue.id);
+  assert.equal(renamedVenue.type, 'مزارع المناسبات');
+
+  const hiddenType = await admin.request('/api/venue-types', {
+    method: 'PATCH',
+    body: { current_name: 'مزارع المناسبات', active: false },
+  });
+  assert.equal(hiddenType.status, 200);
+  assert.equal(hiddenType.body.venueTypes.find((type) => type.name === 'مزارع المناسبات').active, false);
+  assert.equal((await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.body.venue.id).type, 'مزارع المناسبات');
+  assert.equal((await owner.request('/api/venues', {
+    method: 'POST',
+    body: { ...venueData, type: 'مزارع المناسبات' },
+  })).status, 400);
+  assert.equal((await admin.request('/api/venue-types', {
+    method: 'DELETE',
+    body: { name: 'مزارع المناسبات' },
+  })).status, 409);
+
+  const deletedType = await admin.request('/api/venue-types', {
+    method: 'DELETE',
+    body: { name: 'استراحة' },
+  });
+  assert.equal(deletedType.status, 200);
+  assert.equal(deletedType.body.venueTypes.some((type) => type.name === 'استراحة'), false);
+  const restoredType = await admin.request('/api/venue-types', {
+    method: 'POST',
+    body: { name: 'استراحة' },
+  });
+  assert.equal(restoredType.status, 201);
+  assert.equal(restoredType.body.venueTypes.find((type) => type.name === 'استراحة').active, true);
+
+  for (const name of ['قاعة مناسبات', 'قصر أفراح', 'حديقة مناسبات']) {
+    assert.equal((await admin.request('/api/venue-types', {
+      method: 'PATCH',
+      body: { current_name: name, active: false },
+    })).status, 200);
+  }
+  assert.equal((await admin.request('/api/venue-types', {
+    method: 'PATCH',
+    body: { current_name: 'استراحة', active: false },
+  })).status, 409);
+  assert.equal((await admin.request('/api/venue-types', {
+    method: 'DELETE',
+    body: { name: 'استراحة' },
+  })).status, 409);
+});
+
+test('payment gateway definitions are admin-managed and never expose server secrets', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+  assert.deepEqual((await admin.request('/api/bootstrap')).body.paymentGateways, []);
+
+  const customer = fixture.client();
+  assert.equal((await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'عميل تجريبي', email: 'gateway-customer@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+  })).status, 201);
+  assert.equal((await customer.request('/api/payment-gateways', {
+    method: 'POST',
+    body: { name: 'ثواني باي', provider: 'thawani' },
+  })).status, 403);
+  assert.deepEqual((await customer.request('/api/bootstrap')).body.paymentGateways, []);
+
+  const invalidProvider = await admin.request('/api/payment-gateways', {
+    method: 'POST',
+    body: { name: 'بوابة غير مدعومة', provider: 'unknown' },
+  });
+  assert.equal(invalidProvider.status, 400);
+
+  const created = await admin.request('/api/payment-gateways', {
+    method: 'POST',
+    body: { name: 'ثواني باي', provider: 'thawani' },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.paymentGateways.length, 1);
+  const gateway = created.body.paymentGateways[0];
+  assert.equal(gateway.provider, 'thawani');
+  assert.equal(gateway.active, false);
+  assert.equal(Object.hasOwn(gateway, 'apiKey'), false);
+
+  assert.equal((await admin.request('/api/payment-gateways', {
+    method: 'POST',
+    body: { name: 'ثواني باي', provider: 'thawani' },
+  })).status, 409);
+
+  const updated = await admin.request('/api/payment-gateways', {
+    method: 'PATCH',
+    body: { id: gateway.id, name: 'بوابة ثواني للاختبار', active: true },
+  });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(updated.body.paymentGateways.map(({ name, active }) => ({ name, active })), [
+    { name: 'بوابة ثواني للاختبار', active: true },
+  ]);
+  assert.equal((await admin.request('/api/payment-gateways', {
+    method: 'PATCH',
+    body: { id: gateway.id, active: 'true' },
+  })).status, 400);
+
+  const deleted = await admin.request('/api/payment-gateways', {
+    method: 'DELETE',
+    body: { id: gateway.id },
+  });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.body.paymentGateways, []);
+  assert.equal((await admin.request('/api/payment-gateways', {
+    method: 'DELETE',
+    body: { id: gateway.id },
+  })).status, 404);
+});
+
+test('manual owner payouts are admin-only and cannot exceed paid confirmed net earnings', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+
+  const owner = fixture.client();
+  const ownerSignup = await owner.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'خالد الرواحي', email: 'payout-owner@example.test', password: 'owner-private-passphrase-2026', role: 'owner' },
+  });
+  assert.equal(ownerSignup.status, 201);
+  const ownerId = ownerSignup.body.user.id;
+  const createdVenue = await owner.request('/api/venues', {
+    method: 'POST',
+    body: {
+      name: 'قاعة المستحقات',
+      governorate: 'محافظة ظفار',
+      city: 'صلالة',
+      area: 'العذيبة',
+      capacity: 120,
+      price: 100,
+      booking_start: '17:00',
+      booking_end: '23:00',
+      type: 'قاعة مناسبات',
+      market_code: 'OM',
+      bank_name: 'بنك مسقط',
+      bank_account_name: 'خالد الرواحي',
+      bank_iban: 'OM12TEST000000000000000002',
+    },
+  });
+  assert.equal(createdVenue.status, 201);
+  const venueId = createdVenue.body.venue.id;
+  assert.equal((await admin.request(`/api/venues/${venueId}/commission`, {
+    method: 'PATCH',
+    body: { commission_rate: 12.5 },
+  })).status, 200);
+
+  const customer = fixture.client();
+  const customerSignup = await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'سارة التجريبية', email: 'payout-customer@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+  });
+  assert.equal(customerSignup.status, 201);
+  const now = new Date().toISOString();
+  fixture.db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,currency,commission_rate,status,payment_status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    'payout-booking', customerSignup.body.user.id, venueId, futureDate(10), '17:00', '22:00', 100,
+    'الباقة الأساسية', 100, 0, 0, 100, 'OMR', 12.5, 'confirmed', 'paid', now, now,
+  );
+
+  assert.equal((await admin.request(`/api/venues/${venueId}/commission`, {
+    method: 'PATCH',
+    body: { commission_rate: 50 },
+  })).status, 200);
+  const before = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venueId);
+  assert.equal(before.earned, 87.5);
+  assert.equal(before.transferred, 0);
+  assert.equal(before.remaining, 87.5);
+  const customerData = (await customer.request('/api/bootstrap')).body;
+  assert.deepEqual(customerData.payoutBalances, []);
+  assert.equal(Object.hasOwn(customerData.bookings.find((item) => item.id === 'payout-booking'), 'commission_rate'), false);
+  assert.equal((await owner.request('/api/owner-payouts', {
+    method: 'POST',
+    body: { venue_id: venueId, amount: 80, transfer_date: muscatDate(), reference: 'BANK-001' },
+  })).status, 403);
+
+  const firstPayout = await admin.request('/api/owner-payouts', {
+    method: 'POST',
+    body: { venue_id: venueId, amount: 80, transfer_date: muscatDate(), reference: 'BANK-001' },
+  });
+  assert.equal(firstPayout.status, 201);
+  assert.equal(firstPayout.body.payout.owner_id, ownerId);
+  const afterFirst = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venueId);
+  assert.equal(afterFirst.transferred, 80);
+  assert.equal(afterFirst.remaining, 7.5);
+  assert.equal((await owner.request('/api/bootstrap')).body.ownerPayouts[0].reference, 'BANK-001');
+  assert.equal((await owner.request('/api/bootstrap')).body.bookings.find((item) => item.id === 'payout-booking').commission_rate, 12.5);
+
+  const overpayment = await admin.request('/api/owner-payouts', {
+    method: 'POST',
+    body: { venue_id: venueId, amount: 8, transfer_date: muscatDate(), reference: 'BANK-002' },
+  });
+  assert.equal(overpayment.status, 409);
+  assert.equal(overpayment.body.code, 'payout_amount_exceeds_balance');
+
+  assert.equal((await admin.request('/api/owner-payouts', {
+    method: 'POST',
+    body: { venue_id: venueId, amount: 7.5, transfer_date: muscatDate(), reference: 'BANK-002' },
+  })).status, 201);
+  const afterFinalPayout = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venueId);
+  assert.equal(afterFinalPayout.remaining, 0);
+});
+
+test('bookings use owner-defined times and preserve the original times after changes', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client();
+  const customer = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', {
+    method: 'POST', body: { role: 'owner' },
+  })).status, 200);
+  assert.equal((await customer.request('/api/auth/demo-login', {
+    method: 'POST', body: { role: 'customer' },
+  })).status, 200);
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  assert.equal((await owner.request(`/api/venues/${venue.id}`, {
+    method: 'PATCH', body: { booking_start: '15:30', booking_end: '21:45' },
+  })).status, 200);
+  const request = { venue_id: venue.id, date: futureDate(12), guests: 10, package: venue.packages[0].name };
+  const booking = await customer.request('/api/bookings', { method: 'POST', body: request });
+  assert.equal(booking.status, 201);
+  assert.equal(booking.body.booking.start, '15:30');
+  assert.equal(booking.body.booking.end, '21:45');
+  assert.equal((await owner.request(`/api/venues/${venue.id}`, {
+    method: 'PATCH', body: { booking_start: '16:00', booking_end: '22:00' },
+  })).status, 200);
+  const stale = await customer.request('/api/bookings', {
+    method: 'POST', body: { ...request, date: futureDate(13), start: '15:30', end: '21:45' },
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.code, 'booking_time_changed');
+  const existing = (await customer.request('/api/bootstrap')).body.bookings.find((item) => item.id === booking.body.booking.id);
+  assert.equal(existing.start, '15:30');
+  assert.equal(existing.end, '21:45');
+});
+
+test('venue deposit is visible, validated, and snapshotted into new bookings', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client();
+  const customer = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  assert.equal(venue.deposit, 0);
+  const updated = await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 35.25 } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.venue.deposit, 35.25);
+  const refreshed = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(refreshed.deposit, 35.25);
+  assert.equal((await customer.request(`/api/venues/${venue.id}`, {
+    method: 'PATCH', body: { deposit: 1 },
+  })).status, 403);
+  for (const deposit of [-1, 1.001, '20', null, 1000001]) {
+    const invalid = await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit } });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.code, 'invalid_deposit');
+  }
+  const customerVenue = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(customerVenue.deposit, 35.25);
+  const stale = await customer.request('/api/bookings', {
+    method: 'POST',
+    body: { venue_id: venue.id, date: futureDate(12), guests: 10, package: venue.packages[0].name, deposit: 0 },
+  });
+  assert.equal(stale.body.code, 'deposit_changed');
+  const booking = await customer.request('/api/bookings', {
+    method: 'POST',
+    body: { venue_id: venue.id, date: futureDate(12), guests: 10, package: venue.packages[0].name, deposit: 35.25,
+      cancellation_policy: 'non_refundable', cancellation_days: 1 },
+  });
+  assert.equal(booking.status, 201);
+  assert.equal(booking.body.booking.total, Number((booking.body.booking.price + booking.body.booking.tax + 35.25).toFixed(2)));
+  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 50 } });
+  const saved = (await customer.request('/api/bootstrap')).body.bookings.find((item) => item.id === booking.body.booking.id);
+  assert.equal(saved.deposit, 35.25);
+});
+
+test('deposit objection requires completion, owner report and admin review without commission or duplicate refunds', async (t) => {
+  let currentTime = new Date();
+  const fixture = await createFixture({ clock: () => currentTime });
+  t.after(fixture.close);
+  const owner = fixture.client(), customer = fixture.client(), admin = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 40 } });
+  const date = futureDate(14);
+  const created = await customer.request('/api/bookings', {
+    method: 'POST', body: { venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 40,
+      cancellation_policy: 'non_refundable', cancellation_days: 1 },
+  });
+  assert.equal(created.status, 201);
+  const booking = created.body.booking, id = booking.id;
+  assert.equal((await owner.request(`/api/bookings/${id}/approve`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_transfer' } })).body.code, 'deposit_payment_unavailable');
+  assert.equal((await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } })).status, 200);
+  assert.equal((await admin.request(`/api/bookings/${id}/refund`, { method: 'POST', body: { reason: 'طلب استرداد' } })).body.code, 'deposit_refund_requires_settlement');
+  const initialBalance = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
+  const report = { decision: 'object', amount: 15, reason: 'تلف بعض الكراسي' };
+  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 409);
+  currentTime = new Date(`${date}T18:59:59Z`);
+  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 409);
+  currentTime = new Date(`${date}T19:00:00Z`);
+  assert.equal((await customer.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 403);
+  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: { ...report, amount: 41 } })).status, 400);
+  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 200);
+  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 409);
+  const rental = booking.total - booking.deposit;
+  const net = Number((rental - Number((rental * venue.commission_rate / 100).toFixed(2))).toFixed(2));
+  const afterEnd = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
+  assert.equal(afterEnd - initialBalance, net);
+  assert.equal((await owner.request(`/api/bookings/${id}/deposit-review`, { method: 'POST', body: { amount: 5, reason: 'تقييم الأضرار' } })).status, 403);
+  assert.equal((await admin.request(`/api/bookings/${id}/deposit-review`, { method: 'POST', body: { amount: 16, reason: 'تقييم الأضرار' } })).status, 400);
+  const review = await admin.request(`/api/bookings/${id}/deposit-review`, { method: 'POST', body: { amount: 10, reason: 'تقييم الأضرار' } });
+  assert.equal(review.body.booking.refund_due, 30);
+  assert.equal(review.body.booking.damage_awarded, 10);
+  const afterReview = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
+  assert.equal(afterReview - afterEnd, 10);
+  assert.equal((await admin.request(`/api/bookings/${id}/record-refund`, { method: 'POST', body: { reference: 'TEST-001' } })).status, 200);
+  assert.equal((await admin.request(`/api/bookings/${id}/record-refund`, { method: 'POST', body: { reference: 'TEST-002' } })).status, 409);
+});
+
+test('paid cancellation refunds the entire deposit and applies the snapshotted rental policy', async (t) => {
+  let currentTime = new Date();
+  const fixture = await createFixture({ clock: () => currentTime });
+  t.after(fixture.close);
+  const owner = fixture.client(), customer = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 40, cancellation_policy: 'deadline', cancellation_days: 5 } });
+  const date = futureDate(14);
+  const created = await customer.request('/api/bookings', { method: 'POST', body: {
+    venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 40,
+    cancellation_policy: 'deadline', cancellation_days: 5,
+  } });
+  const booking = created.body.booking, id = booking.id;
+  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { cancellation_policy: 'non_refundable' } });
+  await owner.request(`/api/bookings/${id}/approve`, { method: 'POST', body: {} });
+  await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
+  currentTime = new Date(`${futureDate(10)}T08:00:00Z`);
+  assert.equal((await customer.request(`/api/bookings/${id}/cancel`, { method: 'POST', body: {} })).status, 200);
+  const cancelled = (await customer.request('/api/bootstrap')).body.bookings.find((item) => item.id === id);
+  assert.equal(cancelled.refund_due, 40);
+  assert.equal(cancelled.rental_refund, 0);
+  assert.equal(cancelled.cancellation_policy, 'deadline');
+  assert.equal(cancelled.refund_status, 'due');
+  assert.equal((await customer.request(`/api/bookings/${id}/cancel`, { method: 'POST', body: {} })).status, 409);
+});
+
+test('owner approval and deadline cancellation each create a single full simulated refund', async (t) => {
+  let currentTime = new Date();
+  const fixture = await createFixture({ clock: () => currentTime });
+  t.after(fixture.close);
+  const owner = fixture.client(), customer = fixture.client(), admin = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 20, cancellation_policy: 'deadline', cancellation_days: 5 } });
+  async function book(date) {
+    const result = await customer.request('/api/bookings', { method: 'POST', body: {
+      venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 20,
+      cancellation_policy: 'deadline', cancellation_days: 5,
+    } });
+    assert.equal(result.status, 201);
+    const booking = result.body.booking;
+    await owner.request(`/api/bookings/${booking.id}/approve`, { method: 'POST', body: {} });
+    await customer.request(`/api/bookings/${booking.id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
+    return booking;
+  }
+  const cancelled = await book(futureDate(15));
+  assert.equal((await customer.request(`/api/bookings/${cancelled.id}/cancel`, { method: 'POST', body: {} })).status, 200);
+  const cancellation = (await customer.request('/api/bootstrap')).body.bookings.find((item) => item.id === cancelled.id);
+  assert.equal(cancellation.refund_due, cancelled.total);
+  assert.equal(cancellation.rental_refund, cancelled.total - cancelled.deposit);
+  assert.equal((await admin.request(`/api/bookings/${cancelled.id}/record-refund`, { method: 'POST', body: { reference: 'SIM-001' } })).status, 200);
+  assert.equal((await admin.request(`/api/bookings/${cancelled.id}/record-refund`, { method: 'POST', body: { reference: 'SIM-001' } })).status, 409);
+  const completed = await book(futureDate(16));
+  currentTime = new Date(`${completed.date}T19:00:00Z`);
+  const approval = await owner.request(`/api/bookings/${completed.id}/deposit-owner`, { method: 'POST', body: { decision: 'approve' } });
+  assert.equal(approval.status, 200);
+  assert.equal(approval.body.booking.refund_due, 20);
+  assert.equal(approval.body.booking.damage_awarded, 0);
+  assert.equal((await owner.request(`/api/bookings/${completed.id}/deposit-owner`, { method: 'POST', body: { decision: 'approve' } })).status, 409);
+  assert.equal((await admin.request(`/api/bookings/${completed.id}/record-refund`, { method: 'POST', body: { reference: 'SIM-002' } })).status, 200);
+});
+
+test('full damage award has no refund and is not subject to commission', async (t) => {
+  let currentTime = new Date();
+  const fixture = await createFixture({ clock: () => currentTime });
+  t.after(fixture.close);
+  const owner = fixture.client(), customer = fixture.client(), admin = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 25 } });
+  const result = await customer.request('/api/bookings', { method: 'POST', body: {
+    venue_id: venue.id, date: futureDate(17), guests: 10, package: venue.packages[0].name, deposit: 25,
+    cancellation_policy: 'non_refundable', cancellation_days: 1,
+  } });
+  assert.equal(result.status, 201);
+  const booking = result.body.booking;
+  await owner.request(`/api/bookings/${booking.id}/approve`, { method: 'POST', body: {} });
+  await customer.request(`/api/bookings/${booking.id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
+  currentTime = new Date(`${booking.date}T19:00:00Z`);
+  assert.equal((await owner.request(`/api/bookings/${booking.id}/deposit-owner`, {
+    method: 'POST', body: { decision: 'object', amount: 25, reason: 'تلف عدد من المقاعد' },
+  })).status, 200);
+  const before = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
+  const reviewed = await admin.request(`/api/bookings/${booking.id}/deposit-review`, {
+    method: 'POST', body: { amount: 25, reason: 'اعتماد التلف بالكامل' },
+  });
+  assert.equal(reviewed.body.booking.refund_due, 0);
+  assert.equal(reviewed.body.booking.deposit_status, 'settled');
+  assert.equal((await admin.request(`/api/bookings/${booking.id}/record-refund`, {
+    method: 'POST', body: { reference: 'SIM-003' },
+  })).status, 409);
+  const after = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
+  assert.equal(after - before, 25);
+});
+
+test('reviews require the booking to finish at the venue local exit time', async (t) => {
+  let currentTime = new Date('2030-06-01T18:59:59Z');
+  const fixture = await createFixture({ clock: () => currentTime });
+  t.after(fixture.close);
+  const customer = fixture.client(), otherCustomer = fixture.client();
+  await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
+  const other = await otherCustomer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'عميل آخر', email: 'review-other@example.test', password: 'review-test-password-2026', role: 'customer' },
+  });
+  assert.equal(other.status, 201);
+  const customerData = (await customer.request('/api/bootstrap')).body;
+  const venue = customerData.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  const timestamp = new Date().toISOString();
+  fixture.db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,currency,commission_rate,status,payment_status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    'review-timing', customerData.user.id, venue.id, '2030-06-01', '17:00', '23:00', 1,
+    'test', 100, 0, 5, 105, 'OMR', 10, 'confirmed', 'paid', timestamp, timestamp,
+  );
+  const criteria = { staff_interaction: 5, facilities_services: 5, cleanliness: 5, location: 5, photo_accuracy: 5, owner_response_time: 5 };
+  const path = `/api/venues/${venue.id}/reviews`;
+  const payload = { booking_id: 'review-timing', criteria };
+  const early = await customer.request('/api/bookings/review-timing/review-eligibility');
+  assert.equal(early.status, 409);
+  assert.equal(early.body.code, 'review_too_early');
+  assert.match(early.body.error, /لا يمكن تقييم القاعة قبل انتهاء/);
+  assert.equal((await customer.request(path, { method: 'POST', body: payload })).body.code, 'review_too_early');
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM reviews WHERE booking_id=?').get('review-timing').count, 0);
+  assert.equal((await otherCustomer.request('/api/bookings/review-timing/review-eligibility')).status, 403);
+  assert.equal((await otherCustomer.request(path, { method: 'POST', body: payload })).status, 403);
+  currentTime = new Date('2030-06-01T19:00:00Z');
+  assert.equal((await customer.request('/api/bookings/review-timing/review-eligibility')).status, 200);
+  assert.equal((await customer.request(path, { method: 'POST', body: payload })).status, 201);
+  assert.equal((await customer.request(path, { method: 'POST', body: payload })).body.code, 'duplicate_review');
+  fixture.db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,currency,commission_rate,status,payment_status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    'review-expired', customerData.user.id, venue.id, '2030-06-01', '17:00', '23:00', 1,
+    'test', 100, 0, 5, 105, 'OMR', 10, 'confirmed', 'paid', timestamp, timestamp,
+  );
+  currentTime = new Date('2030-06-06T18:59:59Z');
+  assert.equal((await customer.request('/api/bookings/review-expired/review-eligibility')).status, 200);
+  currentTime = new Date('2030-06-06T19:00:00Z');
+  const expired = await customer.request('/api/bookings/review-expired/review-eligibility');
+  assert.equal(expired.status, 409);
+  assert.equal(expired.body.code, 'review_expired');
+  assert.match(expired.body.error, /خمسة أيام/);
+  assert.equal((await customer.request(path, { method: 'POST', body: { ...payload, booking_id: 'review-expired' } })).body.code, 'review_expired');
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM reviews WHERE booking_id=?').get('review-expired').count, 0);
+});
+
+test('booking availability, approval, and payment are enforced transactionally by the server', async (t) => {
+  let currentTime = new Date();
+  const fixture = await createFixture({ clock: () => currentTime });
+  t.after(fixture.close);
+
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+
+  const owner = fixture.client();
+  const ownerSignup = await owner.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'خالد الرواحي', email: 'owner@example.test', password: 'owner-private-passphrase-2026', role: 'owner' },
+  });
+  assert.equal(ownerSignup.status, 201);
+  const ownerBootstrap = await owner.request('/api/bootstrap');
+  assert.equal(ownerBootstrap.status, 200);
+  assert.equal(Object.hasOwn(ownerBootstrap.body, 'subscriptions'), false);
+
+  const invalidLocation = await owner.request('/api/venues', {
+    method: 'POST',
+    body: {
+      name: 'قاعة موقعها غير صحيح',
+      governorate: 'محافظة مسقط',
+      city: 'صلالة',
+      area: 'الوسط',
+      capacity: 100,
+      price: 200,
+      type: 'قاعة مناسبات',
+      market_code: 'OM',
+    },
+  });
+  assert.equal(invalidLocation.status, 400);
+
+  const newVenue = await owner.request('/api/venues', {
+    method: 'POST',
+    body: {
+      name: 'قاعة الميناء',
+      governorate: 'محافظة ظفار',
+      city: 'صلالة',
+      area: 'العذيبة',
+      capacity: 200,
+      price: 250,
+      booking_start: '17:00',
+      booking_end: '22:00',
+      type: 'قاعة مناسبات',
+      features: ['مواقف', 'ضيافة'],
+      packages: [
+        { name: 'الباقة الأساسية', price: 250, includes: ['استخدام القاعة'] },
+        { name: 'الباقة الذهبية', price: 400, includes: ['استخدام القاعة', 'تنسيق الطاولات', 'ضيافة أساسية'] },
+        { name: 'الباقة الملكية', price: 650, includes: ['استخدام القاعة', 'تنسيق فاخر', 'منسق مناسبة'] },
+      ],
+      market_code: 'OM',
+      latitude: 17.0151,
+      longitude: 54.0924,
+      offer_title: 'عرض الافتتاح',
+      offer_description: 'خصم للحجوزات المبكرة.',
+      offer_expires_at: futureDate(20),
+      bank_name: 'بنك مسقط',
+      bank_account_name: 'مالك القاعة التجريبي',
+      bank_iban: 'OM12TEST000000000000000002',
+    },
+  });
+  assert.equal(newVenue.status, 201);
+  const venueId = newVenue.body.venue.id;
+  assert.equal(newVenue.body.venue.governorate, 'محافظة ظفار');
+  assert.equal(newVenue.body.venue.city, 'صلالة');
+  assert.equal(newVenue.body.venue.status, 'review');
+  assert.equal(newVenue.body.venue.is_featured, false);
+  assert.equal(newVenue.body.venue.offer_title, 'عرض الافتتاح');
+  assert.equal(newVenue.body.venue.latitude, 17.0151);
+  assert.equal(newVenue.body.venue.longitude, 54.0924);
+  assert.equal(newVenue.body.venue.commission_rate, 10);
+  assert.equal(newVenue.body.venue.booking_start, '17:00');
+  assert.equal(newVenue.body.venue.booking_end, '22:00');
+  assert.equal((await owner.request(`/api/venues/${venueId}`, {
+    method: 'PATCH',
+    body: { booking_start: '23:00', booking_end: '17:00' },
+  })).status, 400);
+
+  const commission = await admin.request(`/api/venues/${venueId}/commission`, {
+    method: 'PATCH',
+    body: { commission_rate: 12.5 },
+  });
+  assert.equal(commission.status, 200);
+  assert.equal(commission.body.venue.commission_rate, 12.5);
+  const unauthorizedCommission = await owner.request(`/api/venues/${venueId}/commission`, {
+    method: 'PATCH',
+    body: { commission_rate: 15 },
+  });
+  assert.equal(unauthorizedCommission.status, 403);
+  const invalidCommission = await admin.request(`/api/venues/${venueId}/commission`, {
+    method: 'PATCH',
+    body: { commission_rate: 100.1 },
+  });
+  assert.equal(invalidCommission.status, 400);
+
+  const ownerFeaturedVenue = await owner.request(`/api/venues/${newVenue.body.venue.id}`, {
+    method: 'PATCH',
+    body: { is_featured: true },
+  });
+  assert.equal(ownerFeaturedVenue.status, 403);
+
+  const invalidCoordinates = await owner.request(`/api/venues/${newVenue.body.venue.id}`, {
+    method: 'PATCH',
+    body: { latitude: 91, longitude: 54 },
+  });
+  assert.equal(invalidCoordinates.status, 400);
+
+  const adminApproval = await admin.request(`/api/venues/${venueId}`, {
+    method: 'PATCH',
+    body: { status: 'active' },
+  });
+  assert.equal(adminApproval.status, 200);
+  const adminVenues = (await admin.request('/api/bootstrap')).body.venues;
+  const adminVenue = adminVenues.find((venue) => venue.id === venueId);
+  assert.equal(adminVenue.commission_rate, 12.5);
+  assert.equal(adminVenues.find((venue) => venue.id !== venueId).commission_rate, 10);
+
+  const ownerAd = await owner.request('/api/ads', {
+    method: 'POST',
+    body: {
+      venue_id: venueId,
+      title: 'إعلان من المالك',
+      placement: 'search_top',
+      starts_on: muscatDate(),
+      ends_on: muscatDate(10),
+    },
+  });
+  assert.equal(ownerAd.status, 403);
+  const createdAd = await admin.request('/api/ads', {
+    method: 'POST',
+    body: {
+      venue_id: venueId,
+      title: 'قاعة الميناء المميزة',
+      description: 'مساحة مناسبة للمناسبات العائلية.',
+      placement: 'search_inline',
+      starts_on: muscatDate(),
+      ends_on: muscatDate(10),
+    },
+  });
+  assert.equal(createdAd.status, 201);
+  assert.equal(createdAd.body.ad.venue_id, venueId);
+  assert.equal(createdAd.body.ad.placement, 'search_inline');
+  const adminAdData = await admin.request('/api/bootstrap');
+  assert.equal(adminAdData.body.ads[0].id, createdAd.body.ad.id);
+
+  const customer = fixture.client();
+  assert.equal((await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'ليان البوسعيدية', email: 'customer@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+  })).status, 201);
+  const customerAds = await customer.request('/api/bootstrap');
+  assert.equal(customerAds.body.ads.length, 1);
+  assert.equal(customerAds.body.ads[0].title, 'قاعة الميناء المميزة');
+  assert.equal((await admin.request(`/api/ads/${createdAd.body.ad.id}`, {
+    method: 'PATCH',
+    body: { status: 'paused' },
+  })).status, 200);
+  assert.equal((await customer.request('/api/bootstrap')).body.ads.length, 0);
+
+  const approximateVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  assert.equal(approximateVenue.latitude, null);
+  assert.equal(approximateVenue.longitude, null);
+  assert.equal(approximateVenue.area, '');
+  assert.equal(approximateVenue.price, 250);
+  assert.equal(approximateVenue.booking_start, '17:00');
+  assert.equal(approximateVenue.booking_end, '22:00');
+  assert.equal(Object.hasOwn(approximateVenue, 'commission_rate'), false);
+  assert.deepEqual(approximateVenue.packages[1].includes, ['استخدام القاعة', 'تنسيق الطاولات', 'ضيافة أساسية']);
+
+  const request = {
+    venue_id: venueId,
+    date: futureDate(),
+    start: '17:00',
+    end: '22:00',
+    guests: 120,
+    package: 'الباقة الذهبية',
+    note: 'حفل عائلي',
+  };
+  const ownerVenueBeforeBooking = (await owner.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  assert.equal(ownerVenueBeforeBooking.commission_rate, 12.5);
+  assert.deepEqual(ownerVenueBeforeBooking.blocked_dates, []);
+
+  const manuallyBlockedDate = futureDate(8);
+  const blockDate = await owner.request(`/api/venues/${venueId}/unavailable-dates`, {
+    method: 'PUT',
+    body: { date: manuallyBlockedDate, blocked: true },
+  });
+  assert.equal(blockDate.status, 200);
+  const blockedAvailability = await customer.request(`/api/availability?date=${manuallyBlockedDate}`);
+  assert.ok(blockedAvailability.body.unavailableVenueIds.includes(venueId));
+  const blockedCalendar = await customer.request(`/api/venues/${venueId}/availability?month=${manuallyBlockedDate.slice(0, 7)}`);
+  assert.equal(blockedCalendar.status, 200);
+  assert.ok(blockedCalendar.body.unavailableDates.includes(manuallyBlockedDate));
+  assert.equal((await customer.request(`/api/venues/${venueId}/availability?month=2026-99`)).status, 400);
+  const blockedBooking = await customer.request('/api/bookings', {
+    method: 'POST',
+    body: { ...request, date: manuallyBlockedDate },
+  });
+  assert.equal(blockedBooking.status, 409);
+  assert.equal(blockedBooking.body.code, 'date_unavailable');
+  assert.ok((await owner.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId).blocked_dates.includes(manuallyBlockedDate));
+  assert.equal((await owner.request(`/api/venues/${venueId}/unavailable-dates`, {
+    method: 'PUT',
+    body: { date: manuallyBlockedDate, blocked: false },
+  })).status, 200);
+
+  const firstBooking = await customer.request('/api/bookings', { method: 'POST', body: request });
+  assert.equal(firstBooking.status, 201);
+  assert.equal(firstBooking.body.booking.start, '17:00');
+  assert.equal(firstBooking.body.booking.end, '22:00');
+  const tamperedBooking = await customer.request('/api/bookings', {
+    method: 'POST',
+    body: { ...request, date: futureDate(9), start: '18:00' },
+  });
+  assert.equal(tamperedBooking.status, 409);
+  assert.equal(tamperedBooking.body.code, 'booking_time_changed');
+  assert.equal((await customer.request(`/api/venues/${venueId}`, {
+    method: 'PATCH',
+    body: { booking_start: '18:00' },
+  })).status, 403);
+  assert.equal(firstBooking.body.booking.status, 'pending');
+  assert.equal(Object.hasOwn(firstBooking.body.booking, 'commission_rate'), false);
+  const bookedCalendar = await customer.request(`/api/venues/${venueId}/availability?month=${request.date.slice(0, 7)}`);
+  assert.ok(bookedCalendar.body.unavailableDates.includes(request.date));
+  assert.equal((await owner.request(`/api/venues/${venueId}/unavailable-dates`, {
+    method: 'PUT',
+    body: { date: request.date, blocked: true },
+  })).status, 409);
+  assert.equal(firstBooking.body.booking.price, 400);
+  assert.equal(firstBooking.body.booking.payment_status, 'unpaid');
+  const bookingId = firstBooking.body.booking.id;
+  const dateAvailability = await customer.request(`/api/availability?date=${request.date}`);
+  assert.equal(dateAvailability.status, 200);
+  assert.ok(dateAvailability.body.unavailableVenueIds.includes(venueId));
+  assert.equal((await customer.request('/api/availability?date=2026-02-31')).status, 400);
+
+  const duplicateSlot = await customer.request('/api/bookings', { method: 'POST', body: request });
+  assert.equal(duplicateSlot.status, 409);
+
+  const paymentTooEarly = await customer.request(`/api/bookings/${bookingId}/pay`, { method: 'POST' });
+  assert.equal(paymentTooEarly.status, 409);
+
+  const approved = await owner.request(`/api/bookings/${bookingId}/approve`, { method: 'POST' });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.booking.status, 'awaiting_payment');
+  const awaitingPaymentVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  assert.equal(awaitingPaymentVenue.latitude, null);
+  assert.equal(awaitingPaymentVenue.area, '');
+  const ownerBookings = (await owner.request('/api/bootstrap')).body.bookings;
+  assert.equal(ownerBookings.length, 1);
+  assert.equal(ownerBookings[0].commission_rate, 12.5);
+  assert.equal(Object.hasOwn(ownerBookings[0], 'customer_phone'), false);
+  assert.equal(Object.hasOwn(ownerBookings[0], 'phone'), false);
+
+  const invalidMethod = await customer.request(`/api/bookings/${bookingId}/pay`, { method: 'POST', body: { payment_method: 'cash' } });
+  assert.equal(invalidMethod.status, 400);
+  const missingReceipt = await customer.request(`/api/bookings/${bookingId}/pay`, { method: 'POST', body: { payment_method: 'bank_transfer' } });
+  assert.equal(missingReceipt.status, 400);
+  const paid = await customer.request(`/api/bookings/${bookingId}/pay`, {
+    method: 'POST',
+    body: {
+      payment_method: 'bank_transfer',
+      receipt_data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==',
+    },
+  });
+  assert.equal(paid.status, 200);
+  assert.equal(paid.body.payment_mode, 'محاكاة الدفع المحلية');
+  assert.equal(paid.body.booking.status, 'awaiting_payment');
+  assert.equal(paid.body.booking.payment_status, 'unpaid');
+  assert.equal(paid.body.booking.payment_review_status, 'pending_review');
+  assert.equal(paid.body.booking.payment_method, 'bank_transfer');
+  assert.match(paid.body.booking.payment_receipt, /^\/media\/[a-f0-9]{40}\.png$/);
+  const wrongReceipt = await owner.request(`/api/bookings/${bookingId}/reject-payment`, {
+    method: 'POST',
+    body: { reason: 'المبلغ الظاهر في الإيصال لا يطابق إجمالي الحجز.' },
+  });
+  assert.equal(wrongReceipt.status, 200);
+  assert.equal(wrongReceipt.body.booking.payment_review_status, 'rejected');
+  const correctedReceipt = await customer.request(`/api/bookings/${bookingId}/pay`, {
+    method: 'POST',
+    body: {
+      payment_method: 'bank_transfer',
+      receipt_data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==',
+    },
+  });
+  assert.equal(correctedReceipt.status, 200);
+  assert.equal(correctedReceipt.body.booking.payment_review_status, 'pending_review');
+  const verifiedReceipt = await owner.request(`/api/bookings/${bookingId}/verify-payment`, { method: 'POST' });
+  assert.equal(verifiedReceipt.status, 200);
+  assert.equal(verifiedReceipt.body.booking.status, 'confirmed');
+  assert.equal(verifiedReceipt.body.booking.payment_status, 'paid');
+  assert.equal(verifiedReceipt.body.booking.payment_review_status, 'approved');
+  assert.match(verifiedReceipt.body.booking.provider_reference, /^TST-/);
+
+  const duplicatePayment = await customer.request(`/api/bookings/${bookingId}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
+  assert.equal(duplicatePayment.status, 409);
+
+  const reviewCriteria = {
+    staff_interaction: 5,
+    facilities_services: 4,
+    cleanliness: 3,
+    location: 2,
+    photo_accuracy: 1,
+    owner_response_time: 5,
+  };
+  const incompleteFeedback = await customer.request(`/api/venues/${venueId}/reviews`, {
+    method: 'POST',
+    body: { booking_id: bookingId, criteria: { staff_interaction: 5 } },
+  });
+  assert.equal(incompleteFeedback.status, 400);
+  currentTime = new Date(`${request.date}T18:00:00Z`);
+  const feedback = await customer.request(`/api/venues/${venueId}/reviews`, {
+    method: 'POST',
+    body: { booking_id: bookingId, criteria: reviewCriteria, message: 'خدمة جميلة' },
+  });
+  assert.equal(feedback.status, 201);
+  const ownerReview = (await owner.request('/api/bootstrap')).body.bookings.find((booking) => booking.id === bookingId);
+  assert.deepEqual(ownerReview.review_criteria, reviewCriteria);
+  assert.equal(ownerReview.rating, 3);
+  assert.equal(ownerReview.review, 'خدمة جميلة');
+  const duplicateReview = await customer.request(`/api/venues/${venueId}/reviews`, {
+    method: 'POST',
+    body: { booking_id: bookingId, criteria: reviewCriteria, message: 'محاولة ثانية' },
+  });
+  assert.equal(duplicateReview.status, 409);
+
+  const support = await customer.request(`/api/bookings/${bookingId}/support`, {
+    method: 'POST',
+    body: { message: 'أرجو مساعدتي في تأكيد الخدمات الإضافية.' },
+  });
+  assert.equal(support.status, 201);
+  assert.equal((await owner.request(`/api/support/${support.body.id}/resolve`, { method: 'POST' })).status, 403);
+  assert.equal((await admin.request(`/api/support/${support.body.id}/resolve`, { method: 'POST' })).status, 200);
+
+  const customerData = await customer.request('/api/bootstrap');
+  assert.equal(customerData.body.bookings.length, 1);
+  assert.equal(customerData.body.bookings[0].status, 'confirmed');
+  assert.equal(Object.hasOwn(customerData.body.bookings[0], 'commission_rate'), false);
+  assert.equal(customerData.body.bookings[0].area, 'العذيبة');
+  assert.deepEqual(customerData.body.bookings[0].review_criteria, reviewCriteria);
+  const confirmedVenue = customerData.body.venues.find((venue) => venue.id === venueId);
+  assert.equal(confirmedVenue.latitude, 17.0151);
+  assert.equal(confirmedVenue.longitude, 54.0924);
+  assert.equal(confirmedVenue.area, 'العذيبة');
+  assert.equal(confirmedVenue.rating, 3);
+  assert.equal(customerData.body.supportTickets[0].status, 'resolved');
+  assert.ok(customerData.body.notifications.some((notification) => notification.title.includes('وافق')));
+
+  const image = await owner.request(`/api/venues/${venueId}/image`, {
+    method: 'POST',
+    body: { data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==' },
+  });
+  assert.equal(image.status, 201);
+  assert.match(image.body.image, /^\/media\/[a-f0-9]{40}\.png$/);
+
+  const originalPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==', 'base64');
+  const largePng = Buffer.concat([originalPng, Buffer.alloc(2.5 * 1024 * 1024)]);
+  const largeImage = await owner.request(`/api/venues/${venueId}/image`, {
+    method: 'POST',
+    body: { data_url: `data:image/png;base64,${largePng.toString('base64')}` },
+  });
+  assert.equal(largeImage.status, 201);
+  const uploadedImage = await fetch(`${fixture.baseUrl}${largeImage.body.image}`);
+  assert.equal(Number(uploadedImage.headers.get('content-length')), largePng.length);
+
+  const galleryImage = await owner.request(`/api/venues/${venueId}/media`, {
+    method: 'POST',
+    body: {
+      name: 'hall-photo.png',
+      kind: 'image',
+      data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==',
+    },
+  });
+  assert.equal(galleryImage.status, 201);
+  assert.equal(galleryImage.body.media.kind, 'image');
+  const brochure = await owner.request(`/api/venues/${venueId}/media`, {
+    method: 'POST',
+    body: {
+      name: 'brochure.pdf',
+      kind: 'attachment',
+      data_url: `data:application/pdf;base64,${Buffer.from('%PDF-1.4\nsample brochure').toString('base64')}`,
+    },
+  });
+  assert.equal(brochure.status, 201);
+  assert.equal(brochure.body.media.name, 'brochure.pdf');
+  assert.equal(brochure.body.media.kind, 'attachment');
+  const brochureFile = await fetch(`${fixture.baseUrl}${brochure.body.media.path}`);
+  assert.equal(brochureFile.status, 200);
+  assert.match(brochureFile.headers.get('content-type'), /application\/pdf/);
+  assert.match(await brochureFile.text(), /^%PDF-1\.4/);
+  const updatedVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  assert.ok(updatedVenue.media.some((item) => item.name === 'brochure.pdf' && item.kind === 'attachment'));
+  assert.ok(updatedVenue.media.some((item) => item.name === 'hall-photo.png' && item.kind === 'image'));
+
+  const inaccessibleHall = await customer.request(`/api/venues/${venueId}/favorite`, { method: 'POST' });
+  assert.equal(inaccessibleHall.status, 200);
+  assert.ok((await customer.request('/api/bootstrap')).body.favorites.includes(venueId));
+});
