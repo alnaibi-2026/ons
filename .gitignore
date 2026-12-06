@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+data/
+uploads/
+node_modules/
+npm-debug.log*
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+.vscode/
+20261201-100242.txt
+Alaq-Upload.zip
+PHOTO-2026-12-01-10-02-32.jpg
