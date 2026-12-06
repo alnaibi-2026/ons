@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 const String apiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
@@ -299,6 +300,287 @@ class _HomePageState extends State<HomePage> {
         .pushReplacement(MaterialPageRoute(builder: (_) => const LoginPage()));
   }
 
+  Future<void> _openBooking(Map<String, dynamic> booking) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        final status = booking['status'].toString();
+        final paymentStatus = booking['payment_status'].toString();
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                booking['venue'].toString(),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text('${booking['date']} · $status'),
+              Text('الدفع: $paymentStatus'),
+              Text('الإجمالي: ${booking['total']} ر.ع.'),
+              if (status == 'confirmed' && paymentStatus == 'paid') ...[
+                const SizedBox(height: 12),
+                TextButton.icon(
+                  onPressed: () async {
+                    Map<String, dynamic>? venue;
+                    for (final item
+                        in data?['venues'] as List<dynamic>? ?? []) {
+                      if (item['id'] == booking['venue_id']) {
+                        venue = Map<String, dynamic>.from(item);
+                        break;
+                      }
+                    }
+                    final latitude =
+                        booking['venue_latitude'] ?? venue?['latitude'];
+                    final longitude =
+                        booking['venue_longitude'] ?? venue?['longitude'];
+                    if (latitude == null || longitude == null) return;
+                    await launchUrl(
+                      Uri.parse(
+                        'https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude',
+                      ),
+                      mode: LaunchMode.externalApplication,
+                    );
+                  },
+                  icon: const Icon(Icons.location_on),
+                  label: const Text('فتح موقع القاعة'),
+                ),
+              ],
+              if (status == 'awaiting_payment') ...[
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () async {
+                    try {
+                      await widget.api.request(
+                        '/api/bookings/${booking['id']}/pay',
+                        method: 'POST',
+                        body: {},
+                      );
+                      if (!sheetContext.mounted) return;
+                      Navigator.of(sheetContext).pop();
+                      _load();
+                    } catch (e) {
+                      if (!sheetContext.mounted) return;
+                      ScaffoldMessenger.of(sheetContext).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            e.toString().replaceFirst('Exception: ', ''),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('الدفع التجريبي'),
+                ),
+              ],
+              if (status == 'pending' || status == 'awaiting_payment') ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    try {
+                      await widget.api.request(
+                        '/api/bookings/${booking['id']}/cancel',
+                        method: 'POST',
+                        body: {},
+                      );
+                      if (!sheetContext.mounted) return;
+                      Navigator.of(sheetContext).pop();
+                      await _load();
+                    } catch (e) {
+                      if (!sheetContext.mounted) return;
+                      ScaffoldMessenger.of(sheetContext).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            e.toString().replaceFirst('Exception: ', ''),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('إلغاء الحجز'),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openVenue(Map<String, dynamic> venue) async {
+    final packages = (venue['packages'] as List<dynamic>? ?? []);
+    String selectedPackage = packages.isNotEmpty
+        ? packages.first['name'].toString()
+        : 'الباقة الأساسية';
+    int guests = 1;
+    DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
+    final noteController = TextEditingController();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            final latitude = venue['latitude'];
+            final longitude = venue['longitude'];
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      venue['name'].toString(),
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Text('${venue['city']} · حتى ${venue['capacity']} ضيف'),
+                    const SizedBox(height: 16),
+                    if (packages.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedPackage,
+                        decoration: const InputDecoration(
+                          labelText: 'الباقة',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: packages
+                            .map(
+                              (item) => DropdownMenuItem<String>(
+                                value: item['name'].toString(),
+                                child: Text(item['name'].toString()),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setSheetState(() => selectedPackage = value);
+                          }
+                        },
+                      ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: selectedDate,
+                          firstDate: DateTime.now(),
+                          lastDate: DateTime.now().add(
+                            const Duration(days: 365),
+                          ),
+                        );
+                        if (picked != null) {
+                          setSheetState(() => selectedDate = picked);
+                        }
+                      },
+                      icon: const Icon(Icons.calendar_month),
+                      label: Text(
+                        '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<int>(
+                      initialValue: guests,
+                      decoration: const InputDecoration(
+                        labelText: 'عدد الضيوف',
+                        border: OutlineInputBorder(),
+                      ),
+                      items:
+                          List.generate(
+                                (venue['capacity'] as num).toInt(),
+                                (index) => index + 1,
+                              )
+                              .take(20)
+                              .map(
+                                (value) => DropdownMenuItem(
+                                  value: value,
+                                  child: Text('$value'),
+                                ),
+                              )
+                              .toList(),
+                      onChanged: (value) {
+                        if (value != null) setSheetState(() => guests = value);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: noteController,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'ملاحظات',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (latitude != null && longitude != null) ...[
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final uri = Uri.parse(
+                            'https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude',
+                          );
+                          await launchUrl(
+                            uri,
+                            mode: LaunchMode.externalApplication,
+                          );
+                        },
+                        icon: const Icon(Icons.location_on),
+                        label: const Text('الموقع الدقيق'),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: () async {
+                        try {
+                          final date =
+                              '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}';
+                          await widget.api.request(
+                            '/api/bookings',
+                            method: 'POST',
+                            body: {
+                              'venue_id': venue['id'],
+                              'date': date,
+                              'guests': guests,
+                              'package': selectedPackage,
+                              'note': noteController.text.trim(),
+                            },
+                          );
+                          if (!sheetContext.mounted) return;
+                          ScaffoldMessenger.of(sheetContext).showSnackBar(
+                            const SnackBar(content: Text('تم إرسال طلب الحجز')),
+                          );
+                          Navigator.of(sheetContext).pop();
+                          _load();
+                        } catch (e) {
+                          if (!sheetContext.mounted) return;
+                          ScaffoldMessenger.of(sheetContext).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                e.toString().replaceFirst('Exception: ', ''),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      child: const Text('إرسال طلب الحجز'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = data?['user'] as Map<String, dynamic>?;
@@ -351,6 +633,11 @@ class _HomePageState extends State<HomePage> {
                           '${venue['price']} ر.ع.',
                           textDirection: TextDirection.ltr,
                         ),
+                        onTap: () => _openVenue(
+                          venue is Map<String, dynamic>
+                              ? venue
+                              : Map<String, dynamic>.from(venue),
+                        ),
                       ),
                     ),
                 ],
@@ -379,6 +666,11 @@ class _HomePageState extends State<HomePage> {
                         trailing: Text(
                           '${booking['total']} ر.ع.',
                           textDirection: TextDirection.ltr,
+                        ),
+                        onTap: () => _openBooking(
+                          booking is Map<String, dynamic>
+                              ? booking
+                              : Map<String, dynamic>.from(booking),
                         ),
                       ),
                     ),
