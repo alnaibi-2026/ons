@@ -1406,6 +1406,82 @@ test('payment gateway definitions are admin-managed and never expose server secr
   })).status, 404);
 });
 
+test('enterprise organizations are explicitly provisioned and isolated by owner', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', {
+    method: 'POST',
+    body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
+  })).status, 200);
+  const emptyEnterprise = await admin.request('/api/enterprise/bootstrap');
+  assert.equal(emptyEnterprise.status, 200);
+  assert.deepEqual(emptyEnterprise.body.organizations, []);
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM organizations').get().n, 0);
+
+  const owner = fixture.client();
+  const ownerRegistration = await owner.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'مالك المؤسسة', email: 'enterprise-owner@example.test', password: 'owner-private-passphrase-42', role: 'owner' },
+  });
+  assert.equal(ownerRegistration.status, 201);
+  const outsider = fixture.client();
+  assert.equal((await outsider.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'مالك آخر', email: 'enterprise-outsider@example.test', password: 'owner-private-passphrase-43', role: 'owner' },
+  })).status, 201);
+
+  const created = await admin.request('/api/enterprise/organizations', {
+    method: 'POST',
+    body: { name: 'مؤسسة ألفا', slug: 'alpha', owner_user_id: ownerRegistration.body.user.id },
+  });
+  assert.equal(created.status, 201);
+  const organizationId = created.body.organization.id;
+  assert.equal(fixture.db.prepare('SELECT role FROM organization_members WHERE organization_id=? AND user_id=?')
+    .get(organizationId, ownerRegistration.body.user.id).role, 'owner');
+
+  const contact = await owner.request('/api/enterprise/crm', {
+    method: 'POST',
+    body: { organization_id: organizationId, name: 'عميل المؤسسة', email: 'lead@example.test' },
+  });
+  assert.equal(contact.status, 201);
+  assert.equal((await owner.request('/api/enterprise/crm')).body.items[0].id, contact.body.item.id);
+  assert.equal((await owner.request('/api/enterprise/crm', {
+    method: 'POST',
+    body: { organization_id: organizationId, name: '' },
+  })).status, 400);
+  assert.equal((await owner.request('/api/enterprise/attendance', {
+    method: 'POST',
+    body: { organization_id: organizationId, employee_id: 'missing', date: '2030-01-01' },
+  })).status, 400);
+  assert.equal((await owner.request('/api/enterprise/integrations', {
+    method: 'POST',
+    body: { organization_id: organizationId, provider: 'sandbox', configuration: '{"mode":"test"}' },
+  })).status, 201);
+  assert.equal((await owner.request('/api/enterprise/integrations')).body.items.length, 1);
+  assert.equal((await owner.request('/api/enterprise/integrations', {
+    method: 'POST',
+    body: { organization_id: organizationId, provider: 'unsafe', configuration: '{"apiKey":"do-not-store"}' },
+  })).status, 400);
+  assert.deepEqual(fixture.db.prepare('PRAGMA foreign_key_check').all(), []);
+  assert.deepEqual((await outsider.request('/api/enterprise/crm')).body.items, []);
+  assert.equal((await outsider.request('/api/enterprise/crm', {
+    method: 'POST',
+    body: { organization_id: organizationId, name: 'تسريب' },
+  })).status, 403);
+
+  const customer = fixture.client();
+  assert.equal((await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'عميل', email: 'enterprise-customer@example.test', password: 'customer-private-passphrase-44', role: 'customer' },
+  })).status, 201);
+  const customerEnterprise = await customer.request('/api/enterprise/bootstrap');
+  assert.deepEqual(customerEnterprise.body.organizations, []);
+  assert.deepEqual(customerEnterprise.body.crm, []);
+  assert.equal((await customer.request('/api/enterprise/crm')).status, 403);
+});
+
 test('manual owner payouts are admin-only and cannot exceed paid confirmed net earnings', async (t) => {
   const fixture = await createFixture();
   t.after(fixture.close);

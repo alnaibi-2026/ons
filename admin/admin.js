@@ -7,6 +7,12 @@
 const LANGUAGE_KEY = 'ons.language';
 const ENGLISH = {
   'نظرة عامة': 'Overview', 'القاعات': 'Venues', 'الحجوزات': 'Bookings', 'المستخدمون': 'Users',
+  'المؤسسات والفروع': 'Organizations & branches', 'إضافة مؤسسة': 'Add organization',
+  'إجمالي المؤسسات': 'Organizations', 'الفروع': 'Branches', 'جهات CRM': 'CRM contacts',
+  'العقود': 'Contracts', 'الموظفون': 'Employees', 'المهام المفتوحة': 'Open tasks',
+  'الفواتير': 'Invoices', 'المؤسسة': 'Organization', 'المعرّف المختصر': 'Slug',
+  'المنطقة الزمنية': 'Time zone', 'العملة': 'Currency', 'مالك المؤسسة': 'Organization owner',
+  'لا توجد مؤسسات بعد.': 'No organizations yet.',
   'الدعم والرسائل': 'Support & messages', 'الإعلانات': 'Ads', 'التحويلات المالية': 'Payouts',
   'أنواع القاعات': 'Venue types', 'الأسواق والضرائب': 'Markets & taxes',
   'عمولات مقدمي الخدمات': 'Service provider commissions', 'بوابات وعمليات الدفع': 'Payments',
@@ -115,7 +121,7 @@ const ENGLISH = {
   'قاعة مميزة': 'Featured venue',
 };
 const state = {
-  user: null, data: null, summary: null, page: 'overview', filters: {},
+  user: null, data: null, enterprise: null, summary: null, page: 'overview', filters: {},
   language: (() => { try { return localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'ar'; } catch { return 'ar'; } })(),
 };
 
@@ -190,6 +196,7 @@ function setLanguage(language) {
 
 const PAGES = [
   ['overview', 'نظرة عامة'],
+  ['enterprise', 'المؤسسات والفروع'],
   ['venues', 'القاعات'],
   ['bookings', 'الحجوزات'],
   ['users', 'الحسابات والصلاحيات'],
@@ -279,8 +286,11 @@ function toast(message, error = false) {
 }
 
 async function refresh() {
-  const [data, reports] = await Promise.all([api('/api/bootstrap'), api('/api/reports')]);
+  const [data, reports, enterprise] = await Promise.all([
+    api('/api/bootstrap'), api('/api/reports'), api('/api/enterprise/bootstrap'),
+  ]);
   state.data = data;
+  state.enterprise = enterprise;
   if (Array.isArray(data.providerCategoryTypes)) {
     PROVIDER_CATEGORY_LABELS = Object.fromEntries(data.providerCategoryTypes
       .filter((category) => category.active)
@@ -417,7 +427,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, types, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, enterprise, venues, bookings, users, support, ads, payouts, types, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -453,6 +463,30 @@ function overview() {
       `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.customer)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`), 'لا توجد إيصالات بانتظار المراجعة.'))}
     ${panel(`طلبات حجز بانتظار الموافقة (${pendingBookings.length})`, table(['الحجز', 'القاعة', 'التاريخ', ''], pendingBookings.slice(0, 8).map((b) =>
       `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.date)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`), 'لا توجد طلبات معلّقة.'))}`;
+}
+
+function enterprise() {
+  const data = state.enterprise || {};
+  const summary = data.summary || {};
+  const stat = (label, value) => `<div class="stat"><span>${h(label)}</span><strong>${h(value ?? 0)}</strong></div>`;
+  const organizations = (data.organizations || []).map((organization) => {
+    const owner = state.data.users.find((item) => item.id === organization.owner_user_id);
+    return `<tr><td><strong>${h(organization.name)}</strong></td><td>${h(organization.slug)}</td>
+      <td>${h(owner?.name || '—')}</td><td>${h(organization.timezone)}</td><td>${h(organization.currency)}</td>
+      <td>${organization.status === 'active' ? pill('نشط', 'ok') : pill('غير نشط', 'warn')}</td></tr>`;
+  });
+  const branches = (data.branches || []).map((branch) =>
+    `<tr><td>${h(branch.name)}</td><td>${h(branch.city)}</td><td>${h(branch.address)}</td><td>${h(branch.status)}</td></tr>`);
+  const contacts = (data.crm || []).slice(0, 20).map((contact) =>
+    `<tr><td>${h(contact.name)}</td><td>${h(contact.email || contact.phone || '—')}</td><td>${h(contact.stage)}</td><td>${money(contact.value, '')}</td></tr>`);
+  return `${head('المؤسسات والفروع', '<button class="btn primary" type="button" data-action="new-enterprise-org">إضافة مؤسسة</button>')}
+    <div class="grid">${stat('إجمالي المؤسسات', summary.organizations)}${stat('الفروع', summary.branches)}
+      ${stat('جهات CRM', summary.contacts)}${stat('العقود', summary.contracts)}
+      ${stat('الموظفون', (data.employees || []).length)}${stat('المهام المفتوحة', summary.openTasks)}
+      ${stat('الفواتير', summary.invoices)}</div>
+    ${panel('المؤسسات', table(['المؤسسة', 'المعرّف المختصر', 'مالك المؤسسة', 'المنطقة الزمنية', 'العملة', 'الحالة'], organizations, 'لا توجد مؤسسات بعد.'))}
+    ${panel('الفروع', table(['الفرع', 'المدينة', 'العنوان', 'الحالة'], branches))}
+    ${panel('جهات CRM', table(['الاسم', 'التواصل', 'المرحلة', 'القيمة'], contacts))}`;
 }
 
 function venues() {
@@ -874,6 +908,22 @@ const post = (path, body = {}) => api(path, { method: 'POST', body });
 
 const handlers = {
   nav: ({ page }) => { state.page = page; render(); scrollTo(0, 0); },
+  'new-enterprise-org': () => {
+    const owners = state.data.users.filter((item) => item.role === 'owner' && item.active);
+    simpleDialog('إضافة مؤسسة', [
+      { name: 'name', label: 'اسم المؤسسة', required: true },
+      { name: 'slug', label: 'المعرّف المختصر', placeholder: 'company-name' },
+      { name: 'owner_user_id', label: 'مالك المؤسسة', options: [['', '—'], ...owners.map((owner) => [owner.id, owner.name])] },
+      { name: 'timezone', label: 'المنطقة الزمنية', value: 'Asia/Muscat', required: true },
+      { name: 'currency', label: 'العملة', value: 'OMR', required: true },
+    ], async (values) => {
+      await api('/api/enterprise/organizations', {
+        method: 'POST',
+        body: { ...values, owner_user_id: values.owner_user_id || null },
+      });
+      await refresh();
+    }, 'إضافة');
+  },
   'toggle-menu': () => {
     const sidebar = $('.sidebar');
     sidebar.classList.toggle('mobile-open');

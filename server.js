@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 
 const scrypt = promisify(scryptCallback);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -1693,6 +1694,7 @@ export async function createRiwaqApp({
   const db = new DatabaseSync(dbPath);
   try {
     createSchema(db);
+    ensureEnterpriseSchema(db);
     migrateProviderCategoryConstraints(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
     if (!categoryColumns.some((column) => column.name === 'commission_rate')) {
@@ -2004,6 +2006,14 @@ export async function createRiwaqApp({
 
     const { user, session, scope } = authenticate(db, req);
     if (method !== 'GET' && method !== 'HEAD') verifyCsrf(req, session, scope);
+
+    if (pathname.startsWith('/api/enterprise/')) {
+      await handleEnterpriseApi({
+        req, res, url, db, user, jsonResponse, readJson, getNow, randomId, saveAudit,
+        validateText, dbTransaction, requireRole, HttpError, httpErrorIf,
+      });
+      return;
+    }
 
     if (method === 'POST' && pathname === '/api/auth/logout') {
       db.prepare('DELETE FROM sessions WHERE token_hash=?').run(session.token_hash);
