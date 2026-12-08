@@ -7,14 +7,24 @@ const state = {
   search: '',
   period: 7,
   monthOffset: 0,
+  ownerCalendar: null,
+  ownerReportFilters: { venueId: '', start: '', end: '' },
+  ownerReportPage: 1,
+  ownerReport: null,
+  ownerBookingPage: 1,
+  ownerBookings: null,
   authMode: 'login',
   authMethod: 'email',
   authEmail: '',
   oneSignalConfigured: false,
   compareVenueIds: [],
   comparisonUserId: '',
-  discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', date: '' },
+  discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', sortPrice: '', dateFrom: '', dateTo: '' },
   discoveryResultIds: null,
+  serviceFilters: { sortPrice: '', dateFrom: '', dateTo: '' },
+  serviceSearchResultIds: null,
+  serviceVenueBookingId: '',
+  customerEvent: null,
 };
 
 const REVIEW_CATEGORIES = [
@@ -31,6 +41,8 @@ let PROVIDER_CATEGORIES = [
   ['hospitality', 'الضيافة'],
   ['wedding_cars', 'تأجير سيارات الأفراح وتزيينها'],
 ];
+
+const SERVICE_BOOKING_STATUSES = { pending: 'بانتظار الموافقة', awaiting_payment: 'بانتظار الدفع التجريبي', confirmed: 'مؤكد تجريبيًا', rejected: 'مرفوض', cancelled: 'ملغي' };
 
 const roles = {
   admin: {
@@ -120,6 +132,7 @@ const allPages = {
   discover: renderCustomerDiscovery,
   offers: renderCustomerOffers,
   'my-bookings': renderCustomerBookings,
+  'customer-event': renderCustomerEvent,
   saved: renderSavedVenues,
   compare: renderCustomerComparisons,
   settings: renderCustomerSettings,
@@ -127,6 +140,7 @@ const allPages = {
 
 let activeDialog = null;
 let requestInFlight = false;
+let ownerBookingsSearchTimer = null;
 let oneSignalClient = null;
 let oneSignalInitialization = null;
 
@@ -279,7 +293,13 @@ async function api(url, { method = 'GET', body, binary = false } = {}) {
       state.csrf = '';
       render();
     }
-    throw new Error(result.error || 'تعذر إكمال الطلب. أعد المحاولة.');
+    const error = new Error(result.error || 'تعذر إكمال الطلب. أعد المحاولة.');
+    if (result.code === 'date_range_has_bookings' && Array.isArray(result.conflictDates)
+      && result.conflictDates.every((date) => typeof date === 'string')) {
+      error.code = result.code;
+      error.conflictDates = result.conflictDates;
+    }
+    throw error;
   }
   return result;
 }
@@ -332,6 +352,9 @@ function saveComparisons() {
 
 async function loadData({ keepPage = true } = {}) {
   state.data = await api('/api/bootstrap');
+  if (state.user.role !== 'customer' || !customerActiveVenueBookings().some((booking) => booking.id === state.serviceVenueBookingId)) {
+    state.serviceVenueBookingId = '';
+  }
   if (Array.isArray(state.data.providerCategoryTypes)) {
     PROVIDER_CATEGORIES = state.data.providerCategoryTypes
       .filter((category) => category.active)
@@ -345,9 +368,20 @@ async function loadData({ keepPage = true } = {}) {
   }
   state.compareVenueIds = state.compareVenueIds.filter((id) => state.data.venues.some((venue) => venue.id === id && venue.status === 'active'));
   saveComparisons();
-  if (!keepPage || !roles[state.user.role].links.some(([id]) => id === state.page)) {
+  if (!keepPage || !(roles[state.user.role].links.some(([id]) => id === state.page)
+    || (state.user.role === 'customer' && state.page === 'customer-event' && state.customerEvent?.userId === state.user.id))) {
     state.page = roles[state.user.role].home;
   }
+  if (!keepPage) {
+    state.ownerReportFilters = { venueId: '', start: '', end: '' };
+    state.ownerReportPage = 1;
+    state.ownerReport = null;
+    state.ownerBookingPage = 1;
+    state.ownerBookings = null;
+  }
+  if (state.user.role === 'owner' && ['owner-home', 'owner-payments'].includes(state.page)) await loadOwnerReport();
+  if (state.user.role === 'owner' && state.page === 'owner-calendar') await loadOwnerCalendar();
+  if (state.user.role === 'owner' && state.page === 'owner-bookings') await loadOwnerBookings();
   render();
   syncOneSignalIdentity(state.user.id);
 }
@@ -415,7 +449,7 @@ function renderHeader() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
   document.getElementById('breadcrumb-current').textContent =
-    role.links.find(([id]) => id === state.page)?.[1] || 'نظرة عامة';
+    role.links.find(([id]) => id === state.page)?.[1] || (state.page === 'customer-event' ? 'تفاصيل المناسبة' : 'نظرة عامة');
 
   const market = state.data.markets.find((item) => item.active) || state.data.markets[0];
   document.querySelector('.market-card > strong').textContent = market?.name || 'لا يوجد سوق مفعّل';
@@ -439,7 +473,9 @@ function renderHeader() {
 
 function renderNavigation() {
   const links = roles[state.user.role].links;
-  const openBookings = state.data.bookings.filter((booking) => ['pending', 'awaiting_payment'].includes(booking.status)).length;
+  const openBookings = state.user.role === 'owner'
+    ? state.data.counts.owner_open_bookings
+    : state.data.bookings.filter((booking) => ['pending', 'awaiting_payment'].includes(booking.status)).length;
   document.getElementById('navigation').innerHTML = links.map(([id, title, iconName]) => {
     const showCount = ['bookings', 'owner-bookings'].includes(id) && openBookings;
     return `<button class="nav-link${state.page === id ? ' active' : ''}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}>
@@ -553,40 +589,77 @@ function renderProviderHome() {
     <div class="activity-list">${(state.data.providerServices || []).map((service) => `<div class="activity-item"><span class="activity-text"><strong>${h(service.name)}</strong><small>${h(PROVIDER_CATEGORIES.find(([id]) => id === service.category)?.[1] || '')} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)} · ${service.active ? 'نشطة' : 'متوقفة'}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}</span><button class="button button-soft button-small" data-action="edit-provider-service" data-id="${h(service.id)}">تعديل</button></div>`).join('') || '<p class="help-text">لم تضف خدمة بعد.</p>'}</div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>صور أعمالي</h2><p>ارفع صور أعمالك؛ لن تظهر للعملاء حتى يوافق عليها المدير.</p></div><button class="button button-primary" type="button" data-action="upload-provider-portfolio">رفع صورة</button></div>
     <div class="activity-list">${(state.data.providerPortfolio || []).map((item) => `<div class="activity-item"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:72px;height:72px;object-fit:cover;border-radius:8px" /><span class="activity-text"><strong>${h(item.name)}</strong><small>${item.status === 'approved' ? 'معتمدة' : item.status === 'rejected' ? `مرفوضة: ${h(item.rejection_reason)}` : 'بانتظار اعتماد الإدارة'}</small></span><button class="button button-danger button-small" type="button" data-action="delete-provider-portfolio" data-id="${h(item.id)}">حذف</button></div>`).join('') || '<p class="help-text">لم ترفع صور أعمال بعد.</p>'}</div></article>
-    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الأيام المغلقة</h2><p>${(state.data.providerUnavailableDates || []).map((date) => h(date)).join('، ') || 'لا توجد أيام مغلقة.'}</p></div><button class="button button-soft" data-action="provider-date">إدارة يوم</button></div></article>`;
+    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الأيام المغلقة</h2><p>${(state.data.providerUnavailableDates || []).map((date) => h(date)).join('، ') || 'لا توجد أيام مغلقة.'}</p></div><div class="provider-availability-actions"><button class="button button-soft" data-action="provider-date">إدارة يوم</button><button class="button button-soft" data-action="provider-date-range">حجب أو إتاحة فترة</button></div></div></article>`;
 }
 
 function renderServices() {
   if (!Array.isArray(state.data.providerServices)) return heading('المناسبات', 'خدمات المناسبات', 'هذه الميزة لم تُفعّل بعد.');
+  const venueBooking = customerActiveVenueBookings().find((booking) => booking.id === state.serviceVenueBookingId);
+  const venueContext = venueBooking
+    ? `<article class="panel service-venue-context"><div class="panel-header"><div class="panel-heading"><h2>خدمات لمناسبتك</h2><p>${h(venueBooking.venue)} · ${h(venueBooking.date)} · ${h(venueBooking.id)}</p><p>سيُختار حجز القاعة وتاريخه تلقائيًا، ويمكنك اختيار حجز مستقل.</p></div><button class="button button-soft button-small" data-action="clear-service-venue">حجز خدمة مستقل</button></div></article>` : '';
+  const filters = state.serviceFilters;
+  const serviceSearchForm = `<form class="panel service-search-filters" id="service-search-form">
+    <label class="form-field"><span>ترتيب السعر</span><select id="service-price-sort"><option value="" ${!filters.sortPrice ? 'selected' : ''}>الترتيب الافتراضي</option><option value="asc" ${filters.sortPrice === 'asc' ? 'selected' : ''}>الأقل سعرًا أولًا</option><option value="desc" ${filters.sortPrice === 'desc' ? 'selected' : ''}>الأعلى سعرًا أولًا</option></select></label>
+    <label class="form-field"><span>تاريخ الحجز من</span><input id="service-date-from" type="date" min="${localFutureDate(1)}" value="${h(filters.dateFrom)}" /></label>
+    <label class="form-field"><span>تاريخ الحجز إلى</span><input id="service-date-to" type="date" min="${localFutureDate(1)}" value="${h(filters.dateTo)}" /></label>
+    <button class="button button-primary" type="submit">تطبيق الفلاتر</button>
+    <p class="search-range-hint">عند تحديد فترة، تظهر الخدمات المتاحة في يوم واحد على الأقل خلالها.</p>
+  </form>`;
+  let services = state.serviceSearchResultIds === null
+    ? [...state.data.providerServices]
+    : state.serviceSearchResultIds.map((id) => state.data.providerServices.find((service) => service.id === id)).filter(Boolean);
+  if (filters.sortPrice) services = sortItemsByPrice(services, filters.sortPrice);
+  const categories = filters.sortPrice
+    ? [['results', 'نتائج الخدمات', services]]
+    : PROVIDER_CATEGORIES.map(([category, label]) => [category, label, services.filter((service) => service.category === category)]);
+  const noServicesMessage = filters.dateFrom
+    ? 'لا توجد خدمات متاحة ضمن الفترة المحددة.'
+    : 'لا توجد عروض متاحة حاليًا لهذا النوع.';
+  const categoryMarkup = categories.map(([, label, categoryServices]) =>
+    `<section class="panel service-category" aria-label="${h(label)}"><div class="panel-header"><div class="panel-heading"><h2>${h(label)}</h2>${categoryServices.length ? '' : `<p>${noServicesMessage}</p>`}</div></div>
+      ${categoryServices.map(renderServiceOfferCard).join('')}</section>`).join('');
   return `${heading('المناسبات', 'خدمات المناسبات', 'التصوير والضيافة وسيارات الأفراح. الدفع محاكاة فقط.') }
-    <article class="panel">${PROVIDER_CATEGORIES.map(([category, label]) => {
-    const services = state.data.providerServices.filter((service) => service.category === category);
-    return `<section aria-label="${h(label)}"><div class="panel-header"><div class="panel-heading"><h2>${h(label)}</h2>${services.length ? '' : '<p>لا توجد عروض متاحة حاليًا لهذا النوع.</p>'}</div></div>
-    <div class="activity-list">${services.map((service) => {
-      const portfolio = (state.data.providerPortfolio || []).filter((item) => item.provider_id === service.provider_id && (!item.service_id || item.service_id === service.id));
-      const gallery = portfolio.length ? `<div class="service-portfolio">${portfolio.slice(0, 6).map((item) => `<img src="${h(item.path)}" alt="${h(item.name)}" />`).join('')}</div>` : '';
-      return `<div class="activity-item"><span class="activity-text"><strong>${h(service.name)} · ${h(service.provider_name)}</strong><small>${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)}${service.rating ? ` · ★ ${number(service.rating)}` : ''}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}<small>${h(service.description)}</small>${gallery}</span><button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button></div>`;
-    }).join('')}</div></section>`;
-  }).join('')}</article>`;
+    ${venueContext}${serviceSearchForm}<div class="service-directory">${categoryMarkup}</div>`;
+}
+
+function renderServiceOfferCard(service) {
+  const portfolio = (state.data.providerPortfolio || []).filter((item) => item.provider_id === service.provider_id && (!item.service_id || item.service_id === service.id));
+  const gallery = portfolio.length ? `<div class="service-portfolio">${portfolio.slice(0, 6).map((item) => `<img src="${h(item.path)}" alt="${h(item.name)}" />`).join('')}</div>` : '';
+  return `<article class="service-offer-card"><div class="service-offer-content">
+    <div class="service-offer-heading"><div><h3>${h(service.name)}</h3><p>${h(service.provider_name)}</p></div>${service.rating ? `<span class="service-offer-rating">★ ${number(service.rating)}</span>` : ''}</div>
+    <dl class="service-booking-details"><div><dt>السعر</dt><dd>${money(service.price, 'OMR')}</dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(service.start)}–${h(service.end)}</span></dd></dl>
+    ${serviceOptionDetails(service) ? `<p class="service-booking-note">${h(serviceOptionDetails(service))}</p>` : ''}
+    ${service.description ? `<p class="service-booking-note">${h(service.description)}</p>` : ''}${gallery}</div>
+    <button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button></article>`;
+}
+
+function sortItemsByPrice(items, sortPrice) {
+  if (!['asc', 'desc'].includes(sortPrice)) return [...items];
+  const direction = sortPrice === 'asc' ? 1 : -1;
+  return [...items].sort((a, b) => (Number(a.price) - Number(b.price)) * direction
+    || String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
 }
 
 function renderServiceBookings() {
   if (!Array.isArray(state.data.serviceBookings)) return heading('المناسبات', 'حجوزات الخدمات', 'هذه الميزة لم تُفعّل بعد.');
-  const statuses = { pending: 'بانتظار الموافقة', awaiting_payment: 'بانتظار الدفع التجريبي', confirmed: 'مؤكد تجريبيًا', rejected: 'مرفوض', cancelled: 'ملغي' };
+  const statuses = SERVICE_BOOKING_STATUSES;
   const balances = ['admin', 'provider'].includes(state.user.role)
-    ? `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>المستحقات التجريبية للخدمات</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small></span></div>`).join('') || '<p class="help-text">لا توجد مستحقات تجريبية حتى الآن.</p>'}</div></article>` : '';
+    ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>المستحقات التجريبية للخدمات</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small></span></div>`).join('') || '<p class="help-text">لا توجد مستحقات تجريبية حتى الآن.</p>'}</div></article>` : '';
   return `${heading('المناسبات', 'حجوزات الخدمات', 'المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.') }
-    <article class="panel"><div class="activity-list">${state.data.serviceBookings.map((booking) => `<div class="activity-item"><span class="activity-text">
-      <strong>${h(booking.service_name)} · ${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</strong>
-      <small>${h(booking.date)} · ${h(booking.start)}–${h(booking.end)} · ${money(booking.price, 'OMR')} · ${h(statuses[booking.status])}</small>
-      ${serviceOptionDetails(booking) ? `<small>${h(serviceOptionDetails(booking))}</small>` : ''}
-      ${booking.service_description ? `<small>${h(booking.service_description)}</small>` : ''}
-      <small>${booking.refund_amount ? `استرداد تجريبي: ${money(booking.refund_amount, 'OMR')}` : ''}${booking.rating ? ` · التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}` : ''}</small></span><div class="row-actions">
+    <section class="service-bookings-list">${state.data.serviceBookings.map((booking) => `<article class="panel service-booking-card"><div class="service-booking-content">
+      <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div><span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span></div>
+      <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(booking.price, 'OMR')}</dd></div></dl>
+      ${serviceOptionDetails(booking) ? `<p class="service-booking-note">${h(serviceOptionDetails(booking))}</p>` : ''}
+      ${booking.service_description ? `<p class="service-booking-note">${h(booking.service_description)}</p>` : ''}
+      ${booking.venue_booking_id
+        ? `<p class="service-booking-link"><span>مرتبط بحجز قاعة</span>: ${h(booking.linked_venue_name)} · <bdi>${h(booking.venue_booking_id)}</bdi> · <span>${h(statuses[booking.linked_venue_status])}</span></p>`
+        : '<p class="service-booking-link">حجز خدمة مستقل</p>'}
+      ${booking.refund_amount ? `<p class="service-booking-note">استرداد تجريبي: ${money(booking.refund_amount, 'OMR')}</p>` : ''}${booking.rating ? `<p class="service-booking-note">التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}</p>` : ''}</div><div class="row-actions service-booking-actions">
       ${state.user.role === 'provider' && booking.status === 'pending' ? `<button class="button button-soft button-small" data-action="service-approve" data-id="${h(booking.id)}">موافقة</button><button class="button button-danger button-small" data-action="service-reject" data-id="${h(booking.id)}">رفض</button>` : ''}
       ${state.user.role === 'customer' && booking.status === 'awaiting_payment' ? `<button class="button button-primary button-small" data-action="service-pay" data-id="${h(booking.id)}">دفع تجريبي</button>` : ''}
       ${state.user.role === 'customer' && ['pending','awaiting_payment','confirmed'].includes(booking.status) ? `<button class="button button-soft button-small" data-action="service-cancel" data-id="${h(booking.id)}">إلغاء</button>` : ''}
       ${state.user.role === 'customer' && booking.status === 'confirmed' && !booking.rating ? `<button class="button button-soft button-small" data-action="service-review" data-id="${h(booking.id)}">تقييم</button>` : ''}
-      </div></div>`).join('') || '<p class="help-text">لا توجد حجوزات خدمات.</p>'}</div></article>${balances}`;
+      </div></article>`).join('') || '<article class="panel service-booking-empty">لا توجد حجوزات خدمات.</article>'}</section>${balances}`;
 }
 
 function renderServicePayouts() {
@@ -626,33 +699,69 @@ function openServicePayoutDialog(balance) {
   });
 }
 
+function customerActiveVenueBookings() {
+  if (state.user?.role !== 'customer') return [];
+  const bookings = state.data.bookings.filter((booking) => booking.customer_id === state.user.id
+    && ['pending', 'awaiting_payment', 'confirmed'].includes(booking.status));
+  const event = state.customerEvent;
+  const booking = event?.userId === state.user.id && !event.loading && !event.error ? event.booking : null;
+  if (booking && !state.data.bookings.some((item) => item.id === booking.id)
+    && booking.customer_id === state.user.id && ['pending', 'awaiting_payment', 'confirmed'].includes(booking.status)) bookings.push(booking);
+  return bookings;
+}
+
+function showVenueServices(id) {
+  const booking = customerActiveVenueBookings().find((item) => item.id === id);
+  if (!booking) return toast('حجز القاعة غير متاح لربط خدمة.', true);
+  state.serviceVenueBookingId = booking.id;
+  state.page = 'services';
+  render();
+}
+
 function openServiceBooking(service) {
   if (state.data.servicePricingVersion !== 1) return toast('حدّث خادم التطبيق ثم أعد تحميل الصفحة لإكمال الحجز.', true);
-  const venueOptions = state.data.bookings.filter((booking) => ['pending', 'awaiting_payment', 'confirmed'].includes(booking.status))
-    .map((booking) => `<option value="${h(booking.id)}">${h(booking.venue)} · ${h(booking.date)}</option>`).join('');
+  const venueBookings = customerActiveVenueBookings();
+  const selectedBooking = venueBookings.find((booking) => booking.id === state.serviceVenueBookingId);
+  const serviceDateMin = !selectedBooking && state.serviceFilters.dateFrom
+    ? state.serviceFilters.dateFrom
+    : localFutureDate(0);
+  const serviceDateMax = !selectedBooking && state.serviceFilters.dateTo
+    ? `max="${h(state.serviceFilters.dateTo)}"`
+    : '';
+  const venueOptions = venueBookings
+    .map((booking) => `<option value="${h(booking.id)}"${booking.id === selectedBooking?.id ? ' selected' : ''}>${h(booking.venue)} · ${h(booking.date)} · ${h(booking.id)}</option>`).join('');
   openDialog({
     title: 'طلب حجز خدمة',
     eyebrow: h(service.provider_name),
     body: `<p>${h(service.name)} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)}</p>
       ${serviceOptionDetails(service) ? `<p>${h(serviceOptionDetails(service))}</p>` : ''}
       ${service.description ? `<p>${h(service.description)}</p>` : ''}
-      <p class="help-text">${service.cancellation_policy === 'deadline' ? `استرداد تجريبي كامل عند الإلغاء قبل الموعد بـ${number(service.cancellation_days)} أيام تقويمية على الأقل.` : 'غير قابل للاسترداد بعد الدفع التجريبي.'}
-      الحجز مستقل حتى عند ربطه بحجز قاعة؛ إلغاء أحدهما لا يلغي الآخر. ينتظر الطلب موافقة مقدم الخدمة قبل الدفع التجريبي.</p>
-      <label class="form-field"><span>التاريخ</span><input name="date" type="date" min="${localFutureDate(0)}" required /></label><p class="help-text" id="service-availability" role="status">اختر تاريخًا لمعرفة التوفر.</p>
-      <label class="form-field"><span>حجز القاعة المرتبط (اختياري، في نفس التاريخ)</span><select name="venue_booking_id"><option value="">حجز مستقل</option>${venueOptions}</select></label>`,
+      <p class="help-text">${service.cancellation_policy === 'deadline' ? `استرداد تجريبي كامل عند الإلغاء قبل الموعد بـ${number(service.cancellation_days)} أيام تقويمية على الأقل.` : 'غير قابل للاسترداد بعد الدفع التجريبي.'}</p>
+      <p class="help-text">تظل الموافقة والدفع والإلغاء منفصلة لحجز القاعة والخدمة حتى عند ربطهما؛ إلغاء أحدهما لا يلغي الآخر. ينتظر طلب الخدمة موافقة مقدم الخدمة قبل الدفع التجريبي.</p>
+      <label class="form-field"><span>حجز القاعة المرتبط (اختياري، في نفس التاريخ)</span><select name="venue_booking_id"><option value="">حجز مستقل</option>${venueOptions}</select></label>
+      <label class="form-field"><span>التاريخ</span><input name="date" type="date" min="${serviceDateMin}" ${serviceDateMax} value="${h(selectedBooking?.date || '')}" ${selectedBooking ? 'readonly' : ''} required /></label><p class="help-text">عند ربط الخدمة بقاعة يُستخدم تاريخ حجز القاعة تلقائيًا.</p><p class="help-text" id="service-availability" role="status">اختر تاريخًا لمعرفة التوفر.</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'التحقق وإرسال الطلب', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
+      const dialog = activeDialog;
+      const userId = state.user.id;
       const date = String(form.get('date'));
+      const venueBookingId = String(form.get('venue_booking_id') || '');
       const availability = await api(`/api/services/${encodeURIComponent(service.id)}/availability?date=${encodeURIComponent(date)}`);
       if (!availability.available) throw new Error('مقدم الخدمة غير متاح في هذا اليوم.');
-      await api('/api/service-bookings', { method: 'POST', body: { service_id: service.id, service_name: service.name, description: service.description, vehicle_type: service.vehicle_type, decoration_package: service.decoration_package, date, venue_booking_id: String(form.get('venue_booking_id') || ''), price: service.price, start: service.start, end: service.end, cancellation_policy: service.cancellation_policy, cancellation_days: service.cancellation_days } });
-      closeDialog();
+      if (state.user?.id !== userId) return;
+      await api('/api/service-bookings', { method: 'POST', body: { service_id: service.id, service_name: service.name, description: service.description, vehicle_type: service.vehicle_type, decoration_package: service.decoration_package, date, venue_booking_id: venueBookingId, price: service.price, start: service.start, end: service.end, cancellation_policy: service.cancellation_policy, cancellation_days: service.cancellation_days } });
+      if (state.user?.id !== userId) return;
+      if (activeDialog === dialog) {
+        state.serviceVenueBookingId = venueBookingId;
+        closeDialog();
+      }
       await refresh({ keepPage: true, message: 'أُرسل الطلب بانتظار موافقة مقدم الخدمة.' });
     },
   });
   const dateInput = document.querySelector('#dialog-form [name="date"]');
+  const venueInput = document.querySelector('#dialog-form [name="venue_booking_id"]');
   const availabilityStatus = document.getElementById('service-availability');
-  if (dateInput && availabilityStatus) dateInput.addEventListener('change', () => {
+  const checkAvailability = () => {
     const date = dateInput.value;
     if (!date) {
       availabilityStatus.textContent = 'اختر تاريخًا لمعرفة التوفر.';
@@ -665,7 +774,17 @@ function openServiceBooking(service) {
       }).catch((error) => {
         if (dateInput.value === date) availabilityStatus.textContent = `تعذر التحقق من التوفر: ${error.message}`;
       });
-  });
+  };
+  if (dateInput && venueInput && availabilityStatus) {
+    dateInput.addEventListener('change', checkAvailability);
+    venueInput.addEventListener('change', () => {
+      const booking = venueBookings.find((item) => item.id === venueInput.value);
+      dateInput.readOnly = Boolean(booking);
+      if (booking) dateInput.value = booking.date;
+      checkAvailability();
+    });
+    if (dateInput.value) checkAvailability();
+  }
 }
 
 function openServiceAction(booking, action) {
@@ -842,6 +961,7 @@ function rowActions(booking) {
   }
   return `<div class="row-actions">
     <button class="action-button" data-action="booking-details" data-id="${h(booking.id)}" aria-label="تفاصيل ${h(booking.id)}">${icon('info')}</button>
+    ${isCustomer && Array.isArray(state.data.serviceBookings) && ['pending', 'awaiting_payment', 'confirmed'].includes(booking.status) ? `<button class="action-button" data-action="venue-services" data-id="${h(booking.id)}" aria-label="حجز خدمة لهذه القاعة" title="حجز خدمة لهذه القاعة">${icon('star')}</button>` : ''}
     ${directionsAction}
     ${ownerCanDecide ? `<button class="action-button" data-action="approve" data-id="${h(booking.id)}" aria-label="قبول الطلب">${icon('check')}</button><button class="action-button" data-action="reject" data-id="${h(booking.id)}" aria-label="رفض الطلب">${icon('close')}</button>` : ''}
     ${ownerCanReviewPayment ? `<button class="action-button" data-action="verify-payment" data-id="${h(booking.id)}" aria-label="قبول إيصال التحويل">${icon('check')}</button><button class="action-button" data-action="reject-payment" data-id="${h(booking.id)}" aria-label="رفض إيصال التحويل">${icon('close')}</button>` : ''}
@@ -857,7 +977,7 @@ function bookingRows(bookings, showCustomer = true) {
   return bookings.map((booking) => `<tr>
     <td><div class="table-main"><strong dir="ltr">${h(booking.id)}</strong><small>${dateLabel(booking.created_at?.slice(0, 10))} · ${h(booking.start)}</small></div></td>
     ${showCustomer ? `<td><div class="table-main"><strong>${h(booking.customer)}</strong><small>${h(booking.customer_email || '')}</small></div></td>` : ''}
-    <td><div class="table-main"><strong>${h(booking.venue)}</strong><small>${dateLabel(booking.date)} · ${number(booking.guests)} ضيف</small></div></td>
+    <td><div class="table-main"><strong>${h(booking.venue)}</strong><small>${dateLabel(booking.date)} · ${number(booking.guests)} ضيف</small>${!showCustomer && state.user.role === 'customer' && booking.customer_id === state.user.id ? `<button class="panel-link customer-event-link" data-action="customer-event" data-id="${h(booking.id)}">تفاصيل المناسبة</button>` : ''}</div></td>
     <td><strong>${money(booking.total, booking.currency)}</strong></td>
     <td>${pill(booking.status)}</td><td>${rowActions(booking)}</td>
   </tr>`).join('');
@@ -867,8 +987,10 @@ function bookingsTable(bookings, showCustomer = true) {
   return `<div class="table-wrap"><table class="data-table"><thead><tr><th>رقم الحجز</th>${showCustomer ? '<th>العميل</th>' : ''}<th>القاعة والتاريخ</th><th>الإجمالي</th><th>الحالة</th><th>الإجراءات</th></tr></thead><tbody>${bookingRows(bookings, showCustomer)}</tbody></table></div>`;
 }
 
-function bookingFilters() {
-  return `<div class="tabs">${[['all', 'الكل'], ['pending', 'بانتظار الموافقة'], ['awaiting_payment', 'بانتظار الدفع'], ['confirmed', 'مؤكد'], ['rejected', 'مرفوض'], ['cancelled', 'ملغي']].map(([value, title]) => `<button class="tab-button${state.filter === value ? ' active' : ''}" data-filter="${value}">${title}</button>`).join('')}</div>`;
+function bookingFilters(actionCount = null) {
+  const filters = [['all', 'الكل'], ['pending', 'بانتظار الموافقة'], ['awaiting_payment', 'بانتظار الدفع'], ['confirmed', 'مؤكد'], ['rejected', 'مرفوض'], ['cancelled', 'ملغي']];
+  if (actionCount !== null) filters.splice(1, 0, ['action_required', `تحتاج قراري (${actionCount === '…' ? '…' : number(actionCount)})`]);
+  return `<div class="tabs">${filters.map(([value, title]) => `<button class="tab-button${state.filter === value ? ' active' : ''}" data-filter="${value}" aria-pressed="${state.filter === value}">${title}</button>`).join('')}</div>`;
 }
 
 function filteredBookings(source = state.data.bookings) {
@@ -921,8 +1043,51 @@ function renderAdminBookings() {
   return renderBookingList({ title: 'الحجوزات', description: 'تابع الموافقة والدفع من حسابات المستخدمين؛ لا يتأكد الحجز قبل الدفع.' });
 }
 
+function renderOwnerBookingsPreservingFocus() {
+  const input = document.activeElement;
+  const focused = state.page === 'owner-bookings' && input?.matches('[data-search]');
+  const cursor = focused ? input.selectionStart : null;
+  render();
+  if (focused) {
+    const search = document.querySelector('[data-search]');
+    if (search) {
+      search.focus();
+      search.setSelectionRange(cursor, cursor);
+    }
+  }
+}
+
+async function loadOwnerBookings() {
+  const request = { userId: state.user.id, loading: true, error: '', search: state.search, filter: state.filter };
+  state.ownerBookings = request;
+  if (state.page === 'owner-bookings') renderOwnerBookingsPreservingFocus();
+  const params = new URLSearchParams({ page: String(state.ownerBookingPage), status: request.filter });
+  if (request.search.trim()) params.set('search', request.search.trim());
+  try {
+    const result = await api(`/api/owner/bookings?${params}`);
+    if (state.ownerBookings !== request || state.user?.id !== request.userId) return;
+    Object.assign(request, result);
+    state.ownerBookingPage = result.page;
+  } catch (error) {
+    if (state.ownerBookings !== request || state.user?.id !== request.userId) return;
+    request.error = error.message;
+  }
+  request.loading = false;
+  if (state.page === 'owner-bookings') renderOwnerBookingsPreservingFocus();
+}
+
 function renderOwnerBookings() {
-  return renderBookingList({ title: 'طلبات قاعاتك', description: 'راجع الطلبات التابعة لحسابك. الموافقة تنقلها إلى الدفع ولا تؤكد الحجز.', ownerOnly: true });
+  const result = state.ownerBookings;
+  const ready = result && result.userId === state.user.id && !result.loading && !result.error;
+  const toolbar = `<div class="toolbar"><label class="search-box"><span class="search-icon">⌕</span><input type="search" data-search maxlength="120" placeholder="ابحث بالاسم أو رقم الطلب…" value="${h(state.search)}" /></label><div class="toolbar-spacer"></div>${bookingFilters(ready ? result.actionCount : '…')}${ready ? `<span class="results-label">${number(result.total)} طلب</span>` : ''}</div>`;
+  let contents;
+  if (!result || result.userId !== state.user.id || result.loading) contents = '<div class="panel calendar-status" role="status">جارٍ تحميل الطلبات...</div>';
+  else if (result.error) contents = `<div class="panel calendar-status" role="alert">${h(result.error)} <button class="action-button" data-action="owner-bookings-retry">إعادة المحاولة</button></div>`;
+  else {
+    const pages = Math.max(1, Math.ceil(result.total / result.pageSize));
+    contents = `<article class="panel">${bookingsTable(result.bookings)}<div class="owner-report-pagination"><button class="button button-soft" data-action="owner-bookings-page" data-page-number="${result.page - 1}" ${result.page <= 1 ? 'disabled' : ''}>الصفحة السابقة</button><span>${number(result.page)} / ${number(pages)}</span><button class="button button-soft" data-action="owner-bookings-page" data-page-number="${result.page + 1}" ${result.page >= pages ? 'disabled' : ''}>الصفحة التالية</button></div></article>`;
+  }
+  return `${heading('إدارة الطلبات', 'طلبات قاعاتك', 'تابع جميع الطلبات؛ الموافقة تنقل الحجز إلى الدفع ولا تؤكده.')}${toolbar}${contents}`;
 }
 
 function customerHasConfirmedVenueBooking(venue) {
@@ -952,14 +1117,20 @@ function venueCard(venue, index = 0, customer = false) {
   const customerActions = customer
     ? `<button class="favourite-button${favourite ? ' active' : ''}" data-action="favorite" data-id="${h(venue.id)}" aria-label="${favourite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}">${icon('heart')}</button><button class="compare-venue-button${compared ? ' active' : ''}" data-action="toggle-comparison" data-id="${h(venue.id)}" aria-pressed="${compared}">${icon('compare')} ${compared ? 'مختارة' : 'مقارنة'}</button>`
     : '';
+  const venueTitle = customer
+    ? `<button class="venue-name-open" type="button" data-action="venue-details" data-id="${h(venue.id)}">${h(venue.name)}</button>`
+    : h(venue.name);
+  const adminIdentifiers = state.user?.role === 'admin'
+    ? `<div class="venue-admin-identifiers"><span>رقم القاعة <bdi>${h(venue.venue_number || '—')}</bdi></span><span>رقم الترخيص <bdi>${h(venue.license_number || 'غير مسجل')}</bdi></span></div>`
+    : '';
   const footerActions = customer
-    ? `<button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button>`
+    ? `<button class="button button-soft button-small" data-action="venue-details" data-id="${h(venue.id)}">التفاصيل</button><button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button>`
     : `<a class="action-button" href="${mapUrl}" target="_blank" rel="noopener noreferrer" aria-label="عرض الموقع على خريطة مفتوحة">${icon('pin')}</a>${state.user.role === 'owner' ? `<button class="action-button" data-action="manage-availability" data-id="${h(venue.id)}" aria-label="إدارة تواريخ إشغال القاعة">${icon('calendar')}</button>` : ''}<button class="action-button" data-action="edit-venue" data-id="${h(venue.id)}" aria-label="تعديل القاعة">${icon('edit')}</button>${state.user.role === 'admin' && venue.status === 'review' ? `<button class="action-button" data-action="publish-venue" data-id="${h(venue.id)}" aria-label="اعتماد القاعة">${icon('check')}</button>` : ''}`;
   const promoTag = venue.status === 'review' ? '<span class="featured-tag">بانتظار الاعتماد</span>' : '';
   const offer = customer && venue.offer_title && (!venue.offer_expires_at || venue.offer_expires_at >= localFutureDate(0))
     ? `<div class="venue-offer-tag">${icon('tag')} ${h(venue.offer_title)}</div>`
     : '';
-  return `<article class="venue-card"><div class="venue-cover alt-${index % 4}">${coverImage}${customerActions}${promoTag}<span class="venue-cover-icon">${image ? '' : icon('building')}</span><span class="venue-cover-label">${h(venue.type)}</span></div><div class="venue-content"><div class="venue-title-row"><div><h3>${h(venue.name)}</h3><span class="venue-location">${icon('pin')} ${customer && !hasConfirmedBooking ? 'الموقع التقريبي: ' : ''}${h(location)}</span></div>${pill(venue.status)}</div><div class="venue-meta"><span>${icon('star')} ${number(venue.rating)} <span class="cell-muted">(${number(venue.reviews)})</span></span><span>${icon('users')} حتى ${number(venue.capacity)} ضيف</span></div>${offer}<div class="feature-pills">${venue.features.slice(0, 3).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')}</div><div class="venue-footer"><span class="venue-price">${money(venue.price, state.data.markets.find((market) => market.code === venue.market_code)?.currency_code)} <small>للباقة الأساسية</small></span><span class="venue-card-actions">${footerActions}</span></div></div></article>`;
+  return `<article class="venue-card"><div class="venue-cover alt-${index % 4}">${coverImage}${customerActions}${promoTag}<span class="venue-cover-icon">${image ? '' : icon('building')}</span><span class="venue-cover-label">${h(venue.type)}</span></div><div class="venue-content"><div class="venue-title-row"><div><h3>${venueTitle}</h3><span class="venue-location">${icon('pin')} ${customer && !hasConfirmedBooking ? 'الموقع التقريبي: ' : ''}${h(location)}</span></div>${pill(venue.status)}</div><div class="venue-meta"><span>${icon('star')} ${number(venue.rating)} <span class="cell-muted">(${number(venue.reviews)})</span></span><span>${icon('users')} حتى ${number(venue.capacity)} ضيف</span></div>${adminIdentifiers}${offer}<div class="feature-pills">${venue.features.slice(0, 3).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')}</div><div class="venue-footer"><span class="venue-price">${money(venue.price, state.data.markets.find((market) => market.code === venue.market_code)?.currency_code)} <small>للباقة الأساسية</small></span><span class="venue-card-actions">${footerActions}</span></div></div></article>`;
 }
 
 function renderAdminVenues() {
@@ -1012,7 +1183,7 @@ function matchesVenue(venue) {
 
 function renderCustomerAdSection(ads, title) {
   if (!ads.length) return '';
-  return `<section class="ad-section"><div class="section-heading"><div><h2>${h(title)}</h2><p>إعلان مقدم من إدارة أنس</p></div></div><div class="ad-grid">${ads.map((ad) => {
+  return `<section class="ad-section"><div class="section-heading"><div><h2>${h(title)}</h2><p>تظهر هنا الإعلانات المعتمدة والفعّالة فقط.</p></div></div><div class="ad-grid">${ads.map((ad) => {
     const venue = state.data.venues.find((item) => item.id === ad.venue_id);
     if (!venue) return '';
     const currency = state.data.markets.find((market) => market.code === venue.market_code)?.currency_code;
@@ -1020,13 +1191,89 @@ function renderCustomerAdSection(ads, title) {
   }).join('')}</div></section>`;
 }
 
+function customerVenueSections(venues, advertisedVenueIds, sortPrice = '') {
+  const organicVenues = venues.filter((venue) => !advertisedVenueIds.has(venue.id));
+  if (sortPrice) {
+    const description = sortPrice === 'asc'
+      ? 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.'
+      : 'النتائج مرتبة من الأعلى سعرًا إلى الأقل.';
+    return organicVenues.length ? [{ title: 'نتائج القاعات', description, venues: organicVenues }] : [];
+  }
+  const usedVenueIds = new Set();
+  const take = (matches) => {
+    const section = organicVenues.filter((venue) => !usedVenueIds.has(venue.id) && matches(venue));
+    section.forEach((venue) => usedVenueIds.add(venue.id));
+    return section;
+  };
+  const featured = take((venue) => venue.is_featured);
+  const luxury = take((venue) => /قصر|فاخر|فخم|luxury|palace/i.test(
+    [venue.name, venue.type, ...(venue.features || [])].join(' '),
+  ));
+  const offers = take((venue) => venue.offer_title
+    && (!venue.offer_expires_at || venue.offer_expires_at >= localFutureDate(0)));
+  const newest = organicVenues
+    .filter((venue) => !usedVenueIds.has(venue.id))
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+
+  return [
+    { title: 'قاعات مميزة', description: 'اختيارات مميزة من إدارة أنس.', venues: featured },
+    { title: 'قاعات فاخرة', description: 'قصور وقاعات بتصنيف فاخر.', venues: luxury },
+    { title: 'قاعات بها عروض', description: 'عروض سارية من أصحاب القاعات.', venues: offers },
+    { title: 'أحدث القاعات', description: 'أحدث القاعات المضافة إلى أنس.', venues: newest },
+  ].filter((section) => section.venues.length);
+}
+
+function renderCustomerVenueSection({ title, description, venues }) {
+  return `<section class="customer-venue-section"><div class="section-heading"><div><h2>${h(title)}</h2><p>${h(description)}</p></div></div><div class="customer-discovery-grid" tabindex="0" aria-label="${h(title)}">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</div></section>`;
+}
+
+function renderCustomerOverview() {
+  const bookings = state.data.bookings.filter((booking) => booking.customer_id === state.user.id);
+  const pending = bookings.filter((booking) => booking.status === 'pending');
+  const awaitingPayment = bookings
+    .filter((booking) => booking.status === 'awaiting_payment')
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  const upcoming = bookings
+    .filter((booking) => booking.status === 'confirmed' && booking.date >= localFutureDate(0))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  const paymentRows = awaitingPayment.slice(0, 3).map((booking) => `
+    <article class="customer-overview-booking">
+      <div><strong>${h(booking.venue)}</strong><small>${dateLabel(booking.date)} · <span dir="ltr">${h(booking.start)}</span></small></div>
+      <button class="button button-soft button-small" data-action="booking-details" data-id="${h(booking.id)}">عرض التفاصيل</button>
+    </article>`).join('');
+  const nextBooking = upcoming[0];
+  const nextEvent = nextBooking
+    ? `<div class="customer-overview-next"><strong>${h(nextBooking.venue)}</strong><span>${dateLabel(nextBooking.date, { weekday: 'long', day: 'numeric', month: 'long' })} · <span dir="ltr">${h(nextBooking.start)}–${h(nextBooking.end)}</span></span><button class="button button-soft button-small" data-action="customer-event" data-id="${h(nextBooking.id)}">تفاصيل المناسبة</button></div>`
+    : '<div class="customer-overview-empty"><strong>لا توجد مناسبة مؤكدة قادمة.</strong><p>ستظهر تفاصيل المناسبة هنا بعد تأكيد الحجز.</p></div>';
+
+  return `<section class="customer-overview" aria-labelledby="customer-overview-title">
+    <div class="customer-overview-heading">
+      <div><span class="eyebrow">حساب العميل</span><h1 id="customer-overview-title">ملخص حسابك</h1><p>تابع طلباتك ومناسباتك القادمة.</p></div>
+    </div>
+    <div class="customer-overview-metrics">
+      <article class="customer-overview-stat"><span>بانتظار رد القاعة</span><strong>${number(pending.length)}</strong></article>
+      <article class="customer-overview-stat"><span>بانتظار الدفع</span><strong>${number(awaitingPayment.length)}</strong></article>
+      <article class="customer-overview-stat"><span>مناسبات مؤكدة قادمة</span><strong>${number(upcoming.length)}</strong></article>
+    </div>
+    <div class="customer-overview-grid">
+      <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>حجوزات تنتظر الدفع</h2><p>افتح التفاصيل لمتابعة الدفع التجريبي.</p></div></div>
+        ${paymentRows || '<div class="customer-overview-empty"><p>لا توجد حجوزات بانتظار الدفع.</p></div>'}
+      </article>
+      <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>المناسبة القادمة</h2><p>أقرب حجز قاعة مؤكد.</p></div></div>${nextEvent}</article>
+    </div>
+  </section>`;
+}
+
 function renderCustomerDiscovery() {
-  const venues = state.data.venues.filter((venue) => venue.status === 'active'
-    && (state.discoveryResultIds === null || state.discoveryResultIds.includes(venue.id)));
+  const activeVenues = state.data.venues.filter((venue) => venue.status === 'active');
+  const venues = state.discoveryResultIds === null
+    ? activeVenues
+    : state.discoveryResultIds.map((id) => activeVenues.find((venue) => venue.id === id)).filter(Boolean);
   const visibleVenueIds = new Set(venues.map((venue) => venue.id));
-  const ads = (state.data.ads || []).filter((ad) => visibleVenueIds.has(ad.venue_id));
-  const topAds = ads.filter((ad) => ad.placement === 'search_top');
-  const inlineAds = ads.filter((ad) => ad.placement === 'search_inline');
+  const ads = (state.data.ads || []).filter((ad) => visibleVenueIds.has(ad.venue_id)
+    && ['search_top', 'search_inline'].includes(ad.placement));
+  const advertisedVenueIds = new Set(ads.map((ad) => ad.venue_id));
+  const venueSections = customerVenueSections(venues, advertisedVenueIds, state.discoveryFilters.sortPrice);
   const omanMarket = state.data.markets.find((market) => market.code === 'OM');
   const governorates = Object.keys(omanMarket?.governorates || {});
   const types = (state.data.venueTypes || []).filter((type) => type.active).map((type) => type.name);
@@ -1034,15 +1281,63 @@ function renderCustomerDiscovery() {
   const comparisonBar = state.compareVenueIds.length
     ? `<section class="comparison-bar"><div><strong>مقارنة القاعات</strong><span>${number(state.compareVenueIds.length)} من ٣ مختارة · اختر قاعتين على الأقل</span></div><button class="button button-primary button-small" data-action="compare-venues" ${state.compareVenueIds.length < 2 ? 'disabled' : ''}>عرض المقارنة</button><button class="panel-link" data-action="clear-comparison">مسح الاختيارات</button></section>`
     : '';
-  const searchForm = `<section class="customer-banner"><div class="customer-banner-copy"><span class="eyebrow" style="color:#e1c186">منصة الحجز في عُمان</span><h1>لمناسبتك الحلوة… لقينا لك المكان.</h1><p>اكتشف قاعات جميلة واحجزها بثقة؛ عند تحديد التاريخ لا تظهر القاعات المشغولة في اليوم المختار.</p></div><form class="banner-search" id="venue-search-form"><label>المحافظة<select id="governorate-search"><option value="">كل المحافظات</option>${governorates.map((item) => `<option value="${h(item)}" ${filters.governorate === item ? 'selected' : ''}>${h(item)}</option>`).join('')}</select></label><label>الولاية<select id="city-search">${wilayaOptions('OM', filters.governorate, filters.city, 'كل الولايات')}</select></label><label>نوع القاعة<select id="type-search"><option value="">كل القاعات</option>${types.map((type) => `<option value="${h(type)}" ${filters.type === type ? 'selected' : ''}>${h(type)}</option>`).join('')}</select></label><label>السعر من<input type="number" id="min-price-search" min="0" step="1" value="${h(filters.minPrice)}" placeholder="أي سعر" /></label><label>إلى<input type="number" id="max-price-search" min="0" step="1" value="${h(filters.maxPrice)}" placeholder="أي سعر" /></label><label>تاريخ الحجز<input type="date" id="date-search" min="${localFutureDate(1)}" value="${h(filters.date)}" /></label><button class="button button-gold">⌕ ابحث الآن</button></form></section>`;
-  const initialVenues = venues.slice(0, 3);
-  const remainingVenues = venues.slice(3);
+  const searchForm = `<section class="customer-banner"><div class="customer-banner-copy"><span class="eyebrow" style="color:#e1c186">منصة الحجز في عُمان</span><h1>لمناسبتك الحلوة… لقينا لك المكان.</h1><p>ابحث عن قاعات متاحة في يوم واحد على الأقل ضمن الفترة التي تحددها.</p></div><form class="banner-search" id="venue-search-form">
+    <label><span>المحافظة</span><select id="governorate-search"><option value="">كل المحافظات</option>${governorates.map((item) => `<option value="${h(item)}" ${filters.governorate === item ? 'selected' : ''}>${h(item)}</option>`).join('')}</select></label>
+    <label><span>الولاية</span><select id="city-search">${wilayaOptions('OM', filters.governorate, filters.city, 'كل الولايات')}</select></label>
+    <label><span>نوع القاعة</span><select id="type-search"><option value="">كل القاعات</option>${types.map((type) => `<option value="${h(type)}" ${filters.type === type ? 'selected' : ''}>${h(type)}</option>`).join('')}</select></label>
+    <label><span>السعر من</span><input type="number" id="min-price-search" min="0" step="1" value="${h(filters.minPrice)}" placeholder="أي سعر" /></label>
+    <label><span>السعر إلى</span><input type="number" id="max-price-search" min="0" step="1" value="${h(filters.maxPrice)}" placeholder="أي سعر" /></label>
+    <label><span>ترتيب السعر</span><select id="price-sort-search"><option value="" ${!filters.sortPrice ? 'selected' : ''}>الترتيب الافتراضي</option><option value="asc" ${filters.sortPrice === 'asc' ? 'selected' : ''}>الأقل سعرًا أولًا</option><option value="desc" ${filters.sortPrice === 'desc' ? 'selected' : ''}>الأعلى سعرًا أولًا</option></select></label>
+    <label><span>تاريخ الحجز من</span><input type="date" id="date-from-search" min="${localFutureDate(1)}" value="${h(filters.dateFrom)}" /></label>
+    <label><span>تاريخ الحجز إلى</span><input type="date" id="date-to-search" min="${localFutureDate(1)}" value="${h(filters.dateTo)}" /></label>
+    <button class="button button-gold">ابحث الآن</button>
+  </form></section>`;
   const emptyResults = '<article class="panel empty-state"><span>⌕</span><strong>لم نعثر على قاعات بهذه المواصفات</strong><p>عدّل خيارات السعر أو الموقع أو التاريخ.</p></article>';
-  return `${searchForm}${renderCustomerAdSection(topAds, 'إعلانات مقترحة') }<div class="section-heading"><div><h2>قاعات تستحق الزيارة</h2><p id="venue-count">${number(venues.length)} قاعات متاحة</p></div><button class="panel-link" data-page="saved">قاعاتك المفضلة ♡</button></div>${comparisonBar}<section class="customer-discovery-grid" id="discovery-grid">${venues.length ? `${initialVenues.map((venue, index) => venueCard(venue, index, true)).join('')}${renderCustomerAdSection(inlineAds, 'قاعات مميزة')}${remainingVenues.map((venue, index) => venueCard(venue, index + initialVenues.length, true)).join('')}` : emptyResults}</section><article class="panel" style="margin-top:16px"><div class="panel-header"><div class="panel-heading"><h2>كيف تحجز بثقة؟</h2><p>بيانات التوفر والدفع يتحقق منها الخادم</p></div></div><div class="activity-list"><div class="activity-item"><span class="activity-icon">1</span><span class="activity-text"><strong>أرسل طلب الحجز</strong><small>يُتحقق من السعة والموعد قبل حفظ الطلب.</small></span></div><div class="activity-item"><span class="activity-icon gold">2</span><span class="activity-text"><strong>انتظر موافقة القاعة</strong><small>لا يمكن الدفع قبل موافقة صاحب القاعه.</small></span></div><div class="activity-item"><span class="activity-icon">3</span><span class="activity-text"><strong>أكمل الدفع التجريبي</strong><small>هذه النسخة لا تخصم أموالًا حقيقية.</small></span></div></div></article>`;
+  const venueSectionsMarkup = venueSections.map(renderCustomerVenueSection).join('');
+  const results = venues.length ? venueSectionsMarkup : emptyResults;
+  return `${searchForm}${renderCustomerAdSection(ads, 'إعلانات القاعات المعتمدة')}${comparisonBar}${results}<article class="panel" style="margin-top:16px"><div class="panel-header"><div class="panel-heading"><h2>كيف تحجز بثقة؟</h2><p>بيانات التوفر والدفع يتحقق منها الخادم</p></div></div><div class="activity-list"><div class="activity-item"><span class="activity-icon">1</span><span class="activity-text"><strong>أرسل طلب الحجز</strong><small>يُتحقق من السعة والموعد قبل حفظ الطلب.</small></span></div><div class="activity-item"><span class="activity-icon gold">2</span><span class="activity-text"><strong>انتظر موافقة القاعة</strong><small>لا يمكن الدفع قبل موافقة صاحب القاعه.</small></span></div><div class="activity-item"><span class="activity-icon">3</span><span class="activity-text"><strong>أكمل الدفع التجريبي</strong><small>هذه النسخة لا تخصم أموالًا حقيقية.</small></span></div></div></article>`;
 }
 
 function renderCustomerBookings() {
-  return renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع التجريبي بعد موافقة القاعة.', customerOnly: true });
+  return `${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع التجريبي بعد موافقة القاعة.', customerOnly: true })}`;
+}
+
+async function loadCustomerEvent(id) {
+  if (state.user?.role !== 'customer') return;
+  const event = { id, userId: state.user.id, loading: true, error: '', booking: null, services: [] };
+  state.customerEvent = event;
+  state.page = 'customer-event';
+  render();
+  try {
+    const result = await api(`/api/customer/events/${encodeURIComponent(id)}`);
+    if (state.customerEvent !== event || state.user?.id !== event.userId) return;
+    event.booking = result.booking;
+    event.services = result.services;
+  } catch (error) {
+    if (state.customerEvent !== event || state.user?.id !== event.userId) return;
+    event.error = error.message;
+  }
+  event.loading = false;
+  if (state.page === 'customer-event') render();
+}
+
+function renderCustomerEvent() {
+  const header = heading('مناسبتي', 'تفاصيل المناسبة', 'تابع حجز القاعة والخدمات المرتبطة به.', '<button class="button button-soft" data-page="my-bookings">العودة إلى حجوزاتي</button>');
+  const event = state.customerEvent;
+  if (!event || event.userId !== state.user.id || event.loading) return `${header}<div class="panel calendar-status" role="status">جارٍ تحميل المناسبة...</div>`;
+  if (event.error) return `${header}<div class="panel calendar-status" role="alert">${h(event.error)} <button class="button button-soft button-small" data-action="customer-event-retry">إعادة المحاولة</button></div>`;
+  const booking = event.booking;
+  const canAdd = ['pending', 'awaiting_payment', 'confirmed'].includes(booking.status);
+  const services = event.services.map((service) => `<article class="panel service-booking-card"><div class="service-booking-content">
+    <div class="service-booking-heading"><div><h3>${h(service.service_name)}</h3><p>${h(service.provider_name)}</p></div><span class="status status-${h(service.status)}">${h(SERVICE_BOOKING_STATUSES[service.status])}</span></div>
+    <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(service.date)}" dir="ltr">${h(service.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(service.start)}–${h(service.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(service.price, 'OMR')}</dd></div></dl>
+    </div></article>`).join('');
+  return `${header}
+    <p class="customer-event-notice">إلغاء حجز القاعة لا يلغي الخدمات المرتبطة تلقائيًا، والعكس صحيح. تُدار الموافقة والدفع لكل حجز بشكل منفصل.</p>
+    <section class="panel customer-event-venue"><div class="service-booking-heading"><div><h2>${h(booking.venue)}</h2><p><span>رقم الحجز</span>: <bdi>${h(booking.id)}</bdi></p></div>${pill(booking.status)}</div>
+    <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>الإجمالي</dt><dd>${money(booking.total, booking.currency)}</dd></div></dl></section>
+    <div class="section-heading customer-event-services"><div><h2>الخدمات المرتبطة</h2><p>تعرض هذه القائمة الخدمات المرتبطة بهذا الحجز فقط.</p></div>${canAdd ? `<button class="button button-primary button-small" data-action="venue-services" data-id="${h(booking.id)}">إضافة خدمة للمناسبة</button>` : ''}</div>
+    <section class="service-bookings-list">${services || '<div class="panel service-booking-empty">لا توجد خدمات مرتبطة بهذه المناسبة.</div>'}</section>`;
 }
 
 function renderSavedVenues() {
@@ -1078,6 +1373,7 @@ function renderCustomerSettings() {
     <article class="panel settings-profile"><span class="avatar">${h(state.user.name.slice(0, 1))}</span><div><strong>${h(state.user.name)}</strong><small>${h(state.user.email)}</small></div><button class="button button-soft button-small" data-action="edit-profile">تعديل المعلومات</button></article>
     <section class="settings-grid"><article class="panel settings-panel"><h2>الحساب</h2>
       <button class="settings-row" data-action="edit-profile"><span><strong>المعلومات الشخصية</strong><small>تعديل الاسم المرتبط بحسابك</small></span><b>←</b></button>
+      <button class="settings-row" data-action="change-password"><span><strong><span class="settings-row-key-icon">${icon('key')}</span>تغيير كلمة المرور</strong><small>حدّث كلمة المرور لحماية حسابك.</small></span><b>←</b></button>
       <button class="settings-row" data-page="my-bookings"><span><strong>طلباتي</strong><small>الحجوزات وحالة كل طلب</small></span><b>←</b></button>
       <button class="settings-row" data-action="saved-cards"><span><strong>طرق الدفع</strong><small>اختيار البطاقة أو المحفظة أو التحويل التجريبي</small></span><b>←</b></button>
       <button class="settings-row" data-action="contact-us"><span><strong>التواصل معنا</strong><small>أرسل رسالة إلى فريق الدعم</small></span><b>←</b></button>
@@ -1094,14 +1390,66 @@ function renderCustomerSettings() {
     </article></section>`;
 }
 
+async function loadOwnerReport() {
+  const filters = { ...state.ownerReportFilters };
+  const report = { userId: state.user.id, loading: true, error: '', filters, page: state.ownerReportPage };
+  state.ownerReport = report;
+  if (['owner-home', 'owner-payments'].includes(state.page)) render();
+  const params = new URLSearchParams({ page: String(report.page) });
+  if (filters.venueId) params.set('venue_id', filters.venueId);
+  if (filters.start) params.set('start', filters.start);
+  if (filters.end) params.set('end', filters.end);
+  try {
+    const result = await api(`/api/owner/report?${params}`);
+    if (state.ownerReport !== report || state.user?.id !== report.userId) return;
+    Object.assign(report, result);
+  } catch (error) {
+    if (state.ownerReport !== report || state.user?.id !== report.userId) return;
+    report.error = error.message;
+  }
+  report.loading = false;
+  if (['owner-home', 'owner-payments'].includes(state.page)) render();
+}
+
+function ownerReportFilters() {
+  const { venueId, start, end } = state.ownerReportFilters;
+  const venues = ownerVenues();
+  return `<form id="owner-report-filters" class="panel owner-report-filters">
+    <label class="form-field"><span>القاعة</span><select name="venue_id"><option value="">كل القاعات</option>${venues.map((venue) => `<option value="${h(venue.id)}"${venue.id === venueId ? ' selected' : ''}>${h(venue.name)}</option>`).join('')}</select></label>
+    <label class="form-field"><span>تاريخ المناسبة من</span><input type="date" name="start" value="${h(start)}" /></label>
+    <label class="form-field"><span>تاريخ المناسبة إلى</span><input type="date" name="end" value="${h(end)}" /></label>
+    <button class="button button-primary" type="submit">تطبيق الفلاتر</button><button class="button button-soft" type="button" data-action="owner-report-clear">مسح الفلاتر</button>
+  </form>`;
+}
+
+function ownerReportContent() {
+  const report = state.ownerReport;
+  if (!report || report.userId !== state.user.id || report.loading) return '<div class="panel calendar-status" role="status">جارٍ تحميل التقرير...</div>';
+  if (report.error) return `<div class="panel calendar-status" role="alert">${h(report.error)} <button class="action-button" data-action="owner-report-retry">إعادة المحاولة</button></div>`;
+  return '';
+}
+
+function ownerReportMoney(currencies, field) {
+  return currencies.map((row) => money(row[field], row.currency)).join('<br>') || '—';
+}
+
+function ownerEarnedMoney(venueId) {
+  const totals = new Map();
+  for (const balance of state.data.payoutBalances || []) {
+    if (venueId && balance.venue_id !== venueId) continue;
+    totals.set(balance.currency, (totals.get(balance.currency) || 0) + Number(balance.earned));
+  }
+  return [...totals].map(([currency, earned]) => money(earned, currency)).join('<br>') || '—';
+}
+
 function renderOwnerDashboard() {
-  const bookings = state.data.bookings;
-  const confirmed = bookings.filter((booking) => booking.status === 'confirmed');
-  const gross = confirmed.reduce((sum, booking) => sum + booking.total, 0);
-  const platformCommission = confirmed.reduce((sum, booking) => sum + rentalAmount(booking) * commissionRateForBooking(booking) / 100, 0);
-  const ownerNet = (state.data.payoutBalances || []).reduce((sum, item) => sum + item.earned, 0);
-  const pending = bookings.filter((booking) => booking.status === 'pending').length;
-  return `${heading('مساحة صاحب القاعه', `أهلًا، ${h(state.user.name)} 👋`, 'طلباتك وقاعاتك مرتبطة بحسابك مباشرة.', '<button class="button button-soft" data-page="owner-calendar">▦ عرض التقويم</button>')}<section class="metrics-grid">${metric('القاعات التابعة لحسابك', number(state.data.venues.length), '⌂')}${metric('حجوزات مؤكدة ومدفوعة', number(confirmed.length), '▤')}${metric('إجمالي المبالغ المدفوعة', money(gross), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', money(platformCommission), 'ر.ع.', 'نسبة مستقلة لكل قاعة', 'rose')}${metric('مستحقاتك بعد الخصم', money(ownerNet), '◈', 'صافي مستحقاتك', 'gold', 'لا تمثل تحويلًا ماليًا')}${metric('طلبات تنتظر قرارك', number(pending), '◷', 'راجع المواعيد', 'blue')}</section><section class="dashboard-grid"><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>طلبات الحجوزات</h2><p>الموافقة تتيح الدفع ولا تؤكد الحجز</p></div><button class="panel-link" data-page="owner-bookings">عرض الكل ←</button></div>${bookingsTable(bookings.slice(0, 5))}</article><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>قاعاتك</h2><p>القاعات المرتبطة بحسابك فقط</p></div><button class="panel-link" data-page="owner-venues">إدارة ←</button></div><section class="venue-grid">${state.data.venues.slice(0, 2).map((venue, index) => venueCard(venue, index)).join('') || '<div class="empty-state"><strong>أضف أول قاعة لحسابك</strong></div>'}</section></article></section>`;
+  const report = state.ownerReport;
+  const status = ownerReportContent();
+  const venues = ownerVenues();
+  const selectedVenues = state.ownerReportFilters.venueId ? venues.filter((venue) => venue.id === state.ownerReportFilters.venueId) : venues;
+  const contents = status || `<section class="metrics-grid">${metric('القاعات التابعة لحسابك', number(selectedVenues.length), '⌂')}${metric('حجوزات مؤكدة ومدفوعة', number(report.counts.confirmed_paid), '▤')}${metric('إجمالي المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'للحجوزات المؤكدة والمدفوعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '◈', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقاتك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '◈', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طلبات تنتظر قرارك', number(report.counts.pending), '◷', 'راجع المواعيد', 'blue')}</section>
+    <section class="dashboard-grid"><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>طلبات الحجوزات</h2><p>أحدث الحجوزات المطابقة للفلاتر</p></div><button class="panel-link" data-page="owner-bookings">إدارة الطلبات ←</button></div>${bookingsTable(report.bookings.slice(0, 5))}</article><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>قاعاتك</h2><p>القاعات المرتبطة بحسابك فقط</p></div><button class="panel-link" data-page="owner-venues">إدارة ←</button></div><section class="venue-grid">${selectedVenues.slice(0, 2).map((venue, index) => venueCard(venue, index)).join('') || '<div class="empty-state"><strong>أضف أول قاعة لحسابك</strong></div>'}</section></article></section>`;
+  return `${heading('مساحة صاحب القاعه', `أهلًا، ${h(state.user.name)} 👋`, 'طلباتك وقاعاتك مرتبطة بحسابك مباشرة.', '<button class="button button-soft" data-page="owner-calendar">▦ عرض التقويم</button>')}${ownerReportFilters()}${contents}`;
 }
 
 function commissionRateForVenue(venueId) {
@@ -1117,12 +1465,39 @@ function rentalAmount(booking) {
   return Number(booking.total) - Number(booking.deposit || 0) - Number(booking.rental_refund || 0);
 }
 
-function renderOwnerCalendar() {
+function ownerCalendarDate() {
   const date = new Date();
   date.setDate(1);
   date.setMonth(date.getMonth() + state.monthOffset);
+  return date;
+}
+
+async function loadOwnerCalendar() {
+  const date = ownerCalendarDate();
+  const month = `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  const calendar = { month, userId: state.user.id, loading: true, error: '', bookings: [], blockedDates: [] };
+  state.ownerCalendar = calendar;
+  if (state.page === 'owner-calendar') render();
+  try {
+    const result = await api(`/api/owner/calendar?month=${encodeURIComponent(month)}`);
+    if (state.ownerCalendar !== calendar || state.user?.id !== calendar.userId) return;
+    calendar.bookings = result.bookings;
+    calendar.blockedDates = result.blockedDates;
+  } catch (error) {
+    if (state.ownerCalendar !== calendar || state.user?.id !== calendar.userId) return;
+    calendar.error = error.message;
+  }
+  calendar.loading = false;
+  if (state.page === 'owner-calendar') render();
+}
+
+function renderOwnerCalendar() {
+  const date = ownerCalendarDate();
   const year = date.getFullYear(), month = date.getMonth();
   const monthLabel = new Intl.DateTimeFormat(window.onsI18n.getLocale(), { month: 'long', year: 'numeric' }).format(date);
+  const calendar = state.ownerCalendar;
+  const expectedMonth = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}`;
+  const ready = calendar && calendar.userId === state.user.id && calendar.month === expectedMonth && !calendar.loading && !calendar.error;
   const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const cells = days.map((day) => `<div class="calendar-day calendar-day-name">${day}</div>`);
   const firstDay = new Date(year, month, 1).getDay();
@@ -1131,11 +1506,15 @@ function renderOwnerCalendar() {
   for (let day = 1; day <= count; day++) {
     const dayDate = new Date(year, month, day);
     const inputDate = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const bookings = state.data.bookings.filter((item) => item.date === inputDate && ['confirmed', 'awaiting_payment', 'pending'].includes(item.status));
+    const bookings = ready ? calendar.bookings.filter((item) => item.date === inputDate) : [];
+    const blockedDates = ready ? calendar.blockedDates.filter((item) => item.date === inputDate) : [];
     const today = dayDate.toDateString() === new Date().toDateString();
-    cells.push(`<div class="calendar-day"><span class="calendar-number${today ? ' today' : ''}">${number(day)}</span>${bookings.slice(0, 2).map((item) => `<button class="calendar-event${item.status === 'pending' ? ' pending' : ''}" data-action="booking-details" data-id="${h(item.id)}">${h(item.customer)}</button>`).join('')}</div>`);
+    cells.push(`<div class="calendar-day"><span class="calendar-number${today ? ' today' : ''}">${number(day)}</span>${blockedDates.map((item) => `<div class="calendar-event blocked"><span>محجوب</span>: ${h(item.venue)}</div>`).join('')}${bookings.map((item) => `<button class="calendar-event${item.status === 'pending' ? ' pending' : ''}" data-action="booking-details" data-id="${h(item.id)}">${h(item.venue)} — ${h(item.customer)}</button>`).join('')}</div>`);
   }
-  return `${heading('جدول أعمالك', 'التقويم والمواعيد', 'تعرض هذه الصفحة حجوزات قاعات حسابك من قاعدة البيانات.')}<article class="panel"><div class="calendar-toolbar"><div class="calendar-month-controls"><button class="action-button" data-action="month-prev">›</button><button class="action-button" data-action="month-next">‹</button><strong>${monthLabel}</strong></div><span class="kpi-inline"><i class="legend-dot"></i> حجز</span></div><div class="calendar-grid">${cells.join('')}</div></article>`;
+  const status = calendar?.error && calendar.userId === state.user.id && calendar.month === expectedMonth
+    ? `<div class="calendar-status" role="alert">${h(calendar.error)} <button class="action-button" data-action="calendar-retry">إعادة المحاولة</button></div>`
+    : !ready ? '<div class="calendar-status" role="status">جارٍ تحميل التقويم...</div>' : '';
+  return `${heading('جدول أعمالك', 'التقويم والمواعيد', 'تعرض هذه الصفحة حجوزات قاعات حسابك من قاعدة البيانات.', '<button class="button button-soft" data-action="calendar-availability">إدارة تواريخ القاعات</button>')}<article class="panel"><div class="calendar-toolbar"><div class="calendar-month-controls"><button class="action-button" data-action="month-prev" aria-label="الشهر السابق">›</button><button class="action-button" data-action="month-next" aria-label="الشهر التالي">‹</button><strong>${monthLabel}</strong></div><span class="kpi-inline"><i class="legend-dot"></i> <span>حجز</span></span></div>${status}<div class="owner-calendar-scroll"><div class="calendar-grid">${cells.join('')}</div></div></article>`;
 }
 
 function renderPayments() {
@@ -1280,24 +1659,27 @@ function renderOwnerReviews() {
 }
 
 function renderOwnerPayments() {
-  const paid = state.data.bookings.filter((booking) => booking.payment_status === 'paid');
-  const gross = paid.reduce((sum, item) => sum + item.total, 0);
-  const platformCommission = paid.reduce((sum, item) => sum + rentalAmount(item) * commissionRateForBooking(item) / 100, 0);
-  const ownerNet = (state.data.payoutBalances || []).reduce((sum, item) => sum + item.earned, 0);
+  const report = state.ownerReport;
+  const status = ownerReportContent();
+  const title = heading('حساب المالك', 'المالية والتسويات', 'المستحقات التوضيحية لا تمثل تحويلًا ماليًا حقيقيًا.');
+  if (status) return `${title}${ownerReportFilters()}${status}`;
+  const paid = report.bookings.filter((booking) => booking.status === 'confirmed' && booking.payment_status === 'paid');
   const settlementRows = paid.map((item) => {
     const commissionRate = commissionRateForBooking(item);
     const deduction = rentalAmount(item) * commissionRate / 100;
     return `<tr><td dir="ltr">${h(item.id)}</td><td>${h(item.venue)}</td><td>${dateLabel(item.date)}</td><td>${money(item.total, item.currency)}</td><td>${number(commissionRate)}%</td><td>${money(deduction, item.currency)}</td><td><strong>${money(rentalAmount(item) - deduction + Number(item.damage_awarded || 0), item.currency)}</strong></td></tr>`;
   }).join('');
   const settlementTable = settlementRows
-    ? `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>تفصيل الخصم والتسوية</h2><p>الأرقام تقديرية؛ رصيد التحويل المتاح أدناه يراعي انتهاء الحجز.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>الحجز</th><th>القاعة</th><th>التاريخ</th><th>الإجمالي</th><th>النسبة</th><th>المخصوم للإدارة</th><th>الصافي التقديري</th></tr></thead><tbody>${settlementRows}</tbody></table></div></article>`
-    : '<article class="panel" style="margin-top:14px"><div class="empty-state"><strong>لا توجد دفعات مؤكدة للتسوية</strong></div></article>';
-  const balances = state.data.payoutBalances || [];
-  const ownerPayouts = state.data.ownerPayouts || [];
+    ? `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>تفصيل الخصم والتسوية</h2><p>الدفعات في صفحة الحجوزات الحالية فقط؛ رصيد التحويل أدناه منفصل عن فلاتر التاريخ.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>الحجز</th><th>القاعة</th><th>التاريخ</th><th>الإجمالي</th><th>النسبة</th><th>المخصوم للإدارة</th><th>الصافي التقديري</th></tr></thead><tbody>${settlementRows}</tbody></table></div></article>`
+    : '<article class="panel" style="margin-top:14px"><div class="empty-state"><strong>لا توجد دفعات مؤكدة في هذه الصفحة</strong></div></article>';
+  const balances = (state.data.payoutBalances || []).filter((item) => !report.filters.venueId || item.venue_id === report.filters.venueId);
+  const ownerPayouts = (state.data.ownerPayouts || []).filter((item) => !report.filters.venueId || item.venue_id === report.filters.venueId);
   const balanceRows = balances.map((item) => `<tr><td>${h(item.venue)}</td><td>${money(item.earned, item.currency)}</td><td>${money(item.transferred, item.currency)}</td><td><strong>${money(item.remaining, item.currency)}</strong></td></tr>`).join('');
   const payoutRows = ownerPayouts.map((item) => `<tr><td>${h(item.venue)}</td><td>${dateLabel(item.transfer_date)}</td><td>${money(item.amount, item.currency)}</td><td dir="ltr">${h(item.reference)}</td></tr>`).join('');
-  const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>السجل يوثّق التحويلات التي نُفذت يدويًا خارج المنصة</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="4">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
-  return `${heading('حساب المالك', 'المالية والتسويات', 'المستحقات التوضيحية لا تمثل تحويلًا ماليًا حقيقيًا.') }<section class="metrics-grid">${metric('دفعات مؤكدة', number(paid.length), '◈')}${metric('المبالغ المدفوعة', money(gross), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', money(platformCommission), 'ر.ع.', 'حسب نسبة كل قاعة', 'rose')}${metric('مستحقك بعد الخصم', money(ownerNet), '✓', 'غير محوّل', 'gold')}${metric('طريقة الدفع', 'محاكاة محلية', '◷', 'لا أموال حقيقية', 'blue')}</section>${settlementTable}${payoutTable}${bookingsTable(state.data.bookings)}`;
+  const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>الأرصدة لكل الوقت، ولا تتأثر بفلاتر التاريخ. السجل يعرض أحدث ٥٠٠ تحويل مسجل يدويًا خارج المنصة.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="4">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
+  const pages = Math.max(1, Math.ceil(report.counts.total / report.pageSize));
+  const pagination = `<div class="owner-report-pagination"><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page - 1}" ${report.page <= 1 ? 'disabled' : ''}>الصفحة السابقة</button><span>${number(report.page)} / ${number(pages)} · ${number(report.counts.total)} حجز</span><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page + 1}" ${report.page >= pages ? 'disabled' : ''}>الصفحة التالية</button></div>`;
+  return `${title}${ownerReportFilters()}<section class="metrics-grid">${metric('دفعات مؤكدة', number(report.counts.confirmed_paid), '◈')}${metric('المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'حسب نسبة كل قاعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '✓', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '✓', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طريقة الدفع', 'محاكاة محلية', '◷', 'لا أموال حقيقية', 'blue')}</section>${settlementTable}${payoutTable}<article class="panel" style="margin-top:14px">${bookingsTable(report.bookings)}${pagination}</article>`;
 }
 
 function renderAnalytics() {
@@ -1445,9 +1827,10 @@ function renderFormField(label, name, value = '', options = {}) {
   return `<label class="form-field"><span>${label}${required ? ' <b>*</b>' : ''}</span><input name="${h(name)}" type="${type}" value="${h(value)}" ${required} ${options.min !== undefined ? `min="${options.min}"` : ''} ${options.max !== undefined ? `max="${options.max}"` : ''} ${options.step ? `step="${options.step}"` : ''} ${options.placeholder ? `placeholder="${h(options.placeholder)}"` : ''} /></label>`;
 }
 
-function openDialog({ title, eyebrow = 'أنس · مساحة عمل', body, buttons = [], onSubmit, wide = false }) {
+function openDialog({ title, eyebrow = 'أنس · مساحة عمل', body, buttons = [], onSubmit, wide = false, venueDetail = false }) {
   const dialog = document.getElementById('app-dialog');
   dialog.classList.toggle('dialog-wide', wide);
+  dialog.classList.toggle('venue-detail-dialog', venueDetail);
   document.getElementById('dialog-title').textContent = title;
   document.getElementById('dialog-eyebrow').textContent = eyebrow;
   document.getElementById('dialog-body').innerHTML = body;
@@ -1473,6 +1856,7 @@ function closeDialog() {
   const dialogToastRegion = document.getElementById('dialog-toast-region');
   while (dialogToastRegion.firstChild) pageToastRegion.append(dialogToastRegion.firstChild);
   dialog.classList.remove('dialog-wide');
+  dialog.classList.remove('venue-detail-dialog');
   activeDialog = null;
 }
 
@@ -1584,7 +1968,16 @@ function renderBookingRowsForDetails() {
 }
 
 function findBooking(id) {
-  return renderBookingRowsForDetails().find((item) => item.id === id);
+  const calendar = state.ownerCalendar;
+  const report = state.ownerReport;
+  const ownerBookings = state.ownerBookings;
+  return (state.page === 'owner-bookings' && ownerBookings?.userId === state.user.id && !ownerBookings.loading && !ownerBookings.error
+    ? ownerBookings.bookings.find((item) => item.id === id) : null)
+    || (['owner-home', 'owner-payments'].includes(state.page) && report?.userId === state.user.id && !report.loading && !report.error
+    ? report.bookings.find((item) => item.id === id) : null)
+    || (state.page === 'owner-calendar' && calendar?.userId === state.user.id
+    ? calendar.bookings.find((item) => item.id === id) : null)
+    || renderBookingRowsForDetails().find((item) => item.id === id);
 }
 
 function bookingByIdOrToast(id) {
@@ -1680,6 +2073,10 @@ function packageServiceSuggestion(item) {
 
 function createBooking(venue) {
   const market = state.data.markets.find((item) => item.code === venue.market_code);
+  const bookingDateMin = state.discoveryFilters.dateFrom || localFutureDate(1);
+  const bookingDateMax = state.discoveryFilters.dateTo
+    ? `max="${h(state.discoveryFilters.dateTo)}"`
+    : '';
   const packages = venue.packages?.length ? venue.packages : [{ name: 'الباقة الأساسية', price: venue.price, includes: ['استخدام القاعة'] }];
   const selectedPackage = packages[0];
   const basePrice = selectedPackage.price;
@@ -1690,16 +2087,30 @@ function createBooking(venue) {
   openDialog({
     title: 'أرسل طلب الحجز',
     eyebrow: `${h(venue.name)} · ${h(venue.city)}`,
-    body: `<div class="form-grid"><label class="form-field"><span>الباقة</span><select name="package" id="package-select">${packageOptions}</select></label><div class="form-field full"><span>ماذا تشمل الباقة؟</span><div class="feature-pills" id="booking-package-includes">${packageIncludes}</div></div><label class="form-field"><span>التاريخ <b>*</b></span><input name="date" type="date" min="${localFutureDate(1)}" required /></label><label class="form-field"><span>عدد الضيوف (حتى ${number(venue.capacity)}) <b>*</b></span><input name="guests" type="number" min="1" max="${venue.capacity}" value="${Math.min(150, venue.capacity)}" required /></label><label class="form-field"><span>وقت الدخول</span><input name="start" type="time" value="${h(venue.booking_start)}" readonly /></label><label class="form-field"><span>وقت الخروج</span><input name="end" type="time" value="${h(venue.booking_end)}" readonly /></label><p class="help-text form-field full">أوقات الدخول والخروج محددة من صاحب القاعة ولا يمكن تعديلهما.</p><label class="form-field full"><span>ملاحظات</span><textarea name="note" maxlength="1000" placeholder="اكتب أي تفاصيل تساعد القاعة."></textarea></label><div class="calculated-summary form-field full" id="booking-estimate" data-booking-venue="${h(venue.id)}">${bookingEstimate(venue, market, basePrice)}</div>${venue.deposit > 0 ? `<p class="help-text form-field full">التأمين يُدفع مع الحجز التجريبي، وتراجعه الإدارة بعد معاينة صاحب القاعة. عند الإلغاء قبل الموعد يُعاد التأمين كاملًا؛ ${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا أُلغي الحجز قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل` : 'الإيجار غير قابل للاسترداد'}.</p>` : ''}${renderBookingDisclaimer()}<p class="help-text form-field full">يؤكد الخادم توافر الموعد والضريبة والسعر. لا يخصم الطلب أي مبلغ.</p></div>`,
+    body: `<div class="form-grid"><label class="form-field"><span>الباقة</span><select name="package" id="package-select">${packageOptions}</select></label><div class="form-field full"><span>ماذا تشمل الباقة؟</span><div class="feature-pills" id="booking-package-includes">${packageIncludes}</div></div><label class="form-field"><span>التاريخ <b>*</b></span><input name="date" type="date" min="${bookingDateMin}" ${bookingDateMax} required /></label><label class="form-field"><span>عدد الضيوف (حتى ${number(venue.capacity)}) <b>*</b></span><input name="guests" type="number" min="1" max="${venue.capacity}" value="${Math.min(150, venue.capacity)}" required /></label><label class="form-field"><span>وقت الدخول</span><input name="start" type="time" value="${h(venue.booking_start)}" readonly /></label><label class="form-field"><span>وقت الخروج</span><input name="end" type="time" value="${h(venue.booking_end)}" readonly /></label><p class="help-text form-field full">أوقات الدخول والخروج محددة من صاحب القاعة ولا يمكن تعديلهما.</p><label class="form-field full"><span>ملاحظات</span><textarea name="note" maxlength="1000" placeholder="اكتب أي تفاصيل تساعد القاعة."></textarea></label><div class="calculated-summary form-field full" id="booking-estimate" data-booking-venue="${h(venue.id)}">${bookingEstimate(venue, market, basePrice)}</div>${venue.deposit > 0 ? `<p class="help-text form-field full">التأمين يُدفع مع الحجز التجريبي، وتراجعه الإدارة بعد معاينة صاحب القاعة. عند الإلغاء قبل الموعد يُعاد التأمين كاملًا؛ ${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا أُلغي الحجز قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل` : 'الإيجار غير قابل للاسترداد'}.</p>` : ''}${renderBookingDisclaimer()}<p class="help-text form-field full">يؤكد الخادم توافر الموعد والضريبة والسعر. لا يخصم الطلب أي مبلغ.</p></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الطلب', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
+      const dialog = activeDialog;
+      const userId = state.user.id;
       const request = Object.fromEntries(form.entries());
-      await api('/api/bookings', { method: 'POST', body: {
+      const result = await api('/api/bookings', { method: 'POST', body: {
         ...request, venue_id: venue.id, guests: Number(request.guests), deposit: Number(venue.deposit || 0),
         cancellation_policy: venue.cancellation_policy, cancellation_days: venue.cancellation_days,
       } });
-      closeDialog();
-      await refresh({ keepPage: false, message: 'أُرسل طلبك. انتظر موافقة صاحب القاعه قبل الدفع.' });
+      if (state.user?.id !== userId) return;
+      const showConfirmation = activeDialog === dialog;
+      if (showConfirmation) closeDialog();
+      await refresh({ keepPage: !showConfirmation, message: 'أُرسل طلبك. انتظر موافقة صاحب القاعه قبل الدفع.' });
+      if (showConfirmation && state.user?.id === userId && Array.isArray(state.data.serviceBookings)) {
+        if (!state.data.bookings.some((booking) => booking.id === result.booking.id)) {
+          state.data.bookings.unshift({ ...result.booking, venue: venue.name });
+        }
+        openDialog({
+          title: 'أُرسل طلب حجز القاعة',
+          body: '<p>يمكنك الآن اختيار خدمة مرتبطة بتاريخ حجز القاعة أو حجز خدمة مستقلة. كل طلب ينتظر الموافقة بشكل منفصل.</p>',
+          buttons: [{ label: 'لاحقًا', action: 'close' }, { label: 'تفاصيل المناسبة', action: `customer-event:${result.booking.id}` }, { label: 'حجز خدمة للمناسبة', className: 'button-primary', action: `venue-services:${result.booking.id}` }],
+        });
+      }
     },
   });
   if (Array.isArray(state.data.serviceBookings)) {
@@ -1709,31 +2120,132 @@ function createBooking(venue) {
   initializeBookingCalendar(venue);
 }
 
+function venueCalendarMonthOffset(month, offset) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  return new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7);
+}
+
+function venueDetailCalendarContent(venue, month, unavailableDates = null, status = 'loading') {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const monthDate = new Date(year, monthNumber - 1, 1);
+  const locale = window.onsI18n?.getLocale() || 'ar-OM';
+  const minimumDate = localFutureDate(1);
+  const previousMonth = venueCalendarMonthOffset(month, -1);
+  const monthLabel = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' }).format(monthDate);
+  const header = `<div class="booking-calendar-header"><button class="button button-soft button-small" type="button" data-venue-calendar-nav="-1" data-venue-id="${h(venue.id)}" aria-label="الشهر السابق" ${previousMonth < minimumDate.slice(0, 7) ? 'disabled' : ''}>‹</button><strong>${h(monthLabel)}</strong><button class="button button-soft button-small" type="button" data-venue-calendar-nav="1" data-venue-id="${h(venue.id)}" aria-label="الشهر التالي">›</button></div>`;
+  const weekdays = '<div class="booking-calendar-weekdays" aria-hidden="true"><span>السبت</span><span>الأحد</span><span>الإثنين</span><span>الثلاثاء</span><span>الأربعاء</span><span>الخميس</span><span>الجمعة</span></div>';
+  if (status !== 'loaded') {
+    const message = status === 'error' ? 'تعذر تحميل التوفر. أعد المحاولة.' : 'جارٍ تحميل تواريخ التوفر…';
+    const retry = status === 'error'
+      ? `<button class="button button-soft button-small" type="button" data-venue-calendar-retry data-venue-id="${h(venue.id)}">إعادة المحاولة</button>`
+      : '';
+    return `${header}${weekdays}<p class="booking-calendar-status" role="status" aria-live="polite">${message}</p>${retry}`;
+  }
+  const unavailable = new Set(unavailableDates);
+  const offset = (monthDate.getDay() + 1) % 7;
+  const daysInMonth = new Date(year, monthNumber, 0).getDate();
+  const cells = Array.from({ length: offset }, () => '<span class="booking-calendar-empty" aria-hidden="true"></span>');
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const date = `${month}-${String(day).padStart(2, '0')}`;
+    const booked = unavailable.has(date);
+    const past = date < minimumDate;
+    const stateLabel = booked ? 'محجوز' : past ? 'غير متاح' : 'متاح';
+    const className = booked ? 'booked' : past ? 'past' : 'available';
+    cells.push(`<div class="booking-calendar-day ${className}" role="img" aria-label="${h(`${dateLabel(date)}، ${stateLabel}`)}"><span>${number(day)}</span><small>${stateLabel}</small></div>`);
+  }
+  return `${header}${weekdays}<div class="booking-calendar-days">${cells.join('')}</div><p class="booking-calendar-status" role="status">الأيام المتاحة للحجز مميزة باللون الأخضر.</p><div class="booking-calendar-legend"><span><i class="available-day-key"></i> متاح</span><span><i class="booked-day-key"></i> محجوز</span></div>`;
+}
+
+async function loadVenueDetailCalendar(venue, month) {
+  const calendar = document.getElementById('venue-availability-calendar');
+  if (!calendar || calendar.dataset.venueId !== venue.id) return;
+  calendar.dataset.month = month;
+  calendar.innerHTML = venueDetailCalendarContent(venue, month);
+  try {
+    const result = await api(`/api/venues/${encodeURIComponent(venue.id)}/availability?month=${encodeURIComponent(month)}`);
+    if (calendar.dataset.month === month) calendar.innerHTML = venueDetailCalendarContent(venue, month, result.unavailableDates, 'loaded');
+  } catch (error) {
+    if (calendar.dataset.month === month) calendar.innerHTML = venueDetailCalendarContent(venue, month, null, 'error');
+    throw error;
+  }
+}
+
+function venueReviewsMarkup(reviews) {
+  if (!reviews.length) return '<p class="help-text">لا توجد تعليقات مكتوبة لهذه القاعة بعد.</p>';
+  return `<div class="venue-review-list">${reviews.map((review) => `<article class="venue-review-card"><div class="venue-review-heading"><strong>★★★★★ <span>${number(review.rating)}/5</span></strong><time datetime="${h(review.created_at)}">${dateLabel(review.created_at.slice(0, 10))}</time></div>${review.message ? `<p>${h(review.message)}</p>` : '<p class="help-text">قيّم العميل تجربته دون إضافة تعليق.</p>'}${reviewCriteriaMarkup(review.criteria)}</article>`).join('')}</div>`;
+}
+
+async function loadVenueDetailReviews(venueId) {
+  const reviewsRoot = document.getElementById('venue-customer-reviews');
+  if (!reviewsRoot || reviewsRoot.dataset.venueId !== venueId) return;
+  reviewsRoot.innerHTML = '<p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p>';
+  try {
+    const result = await api(`/api/venues/${encodeURIComponent(venueId)}/reviews`);
+    if (reviewsRoot.dataset.venueId === venueId) reviewsRoot.innerHTML = venueReviewsMarkup(result.reviews);
+  } catch (error) {
+    if (reviewsRoot.dataset.venueId === venueId) {
+      reviewsRoot.innerHTML = `<p class="help-text" role="alert">تعذر تحميل التقييمات. <button class="panel-link" type="button" data-venue-reviews-retry data-venue-id="${h(venueId)}">إعادة المحاولة</button></p>`;
+    }
+    throw error;
+  }
+}
+
+function venueSimilarMarkup(venue) {
+  const similar = (state.data.venues || [])
+    .filter((item) => item.id !== venue.id && item.status === 'active')
+    .sort((first, second) => {
+      const rank = (item) => item.type === venue.type ? 0 : item.city === venue.city ? 1 : 2;
+      return rank(first) - rank(second);
+    })
+    .slice(0, 3);
+  if (!similar.length) return '<p class="help-text">لا توجد قاعات مشابهة متاحة حاليًا.</p>';
+  return `<div class="venue-similar-grid">${similar.map((item) => `<button class="venue-similar-card" type="button" data-action="venue-details" data-id="${h(item.id)}">${item.image ? `<img src="${h(item.image)}" alt="" loading="lazy" />` : '<span class="venue-similar-placeholder">⌂</span>'}<span><strong>${h(item.name)}</strong><small>${h(item.city)} · ${h(item.type)}</small><b>${money(item.price, state.data.markets.find((market) => market.code === item.market_code)?.currency_code)}</b></span></button>`).join('')}</div>`;
+}
+
 function openVenueDetails(venue) {
   const media = venue.media || [];
   const images = [...new Set([venue.image, ...media.filter((item) => item.kind === 'image').map((item) => item.path)].filter(Boolean))];
   const attachments = media.filter((item) => item.kind === 'attachment');
-  const hasConfirmedBooking = customerHasConfirmedVenueBooking(venue);
-  const location = [hasConfirmedBooking ? venue.area : '', venue.city, venue.governorate].filter(Boolean).join('، ');
-  const exactLocation = venue.latitude !== null && venue.longitude !== null
-    ? `<a class="venue-exact-location" href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(venue.latitude)}&mlon=${encodeURIComponent(venue.longitude)}#map=17/${encodeURIComponent(venue.latitude)}/${encodeURIComponent(venue.longitude)}" target="_blank" rel="noopener noreferrer">عرض الموقع الدقيق على الخريطة ↗</a>`
-    : '';
-  const locationNotice = hasConfirmedBooking
-    ? (exactLocation || '<p class="help-text">الموقع الدقيق على الخريطة غير مسجل لهذه القاعة.</p>')
-    : `<p class="venue-location-notice"><strong>الموقع التقريبي:</strong> ${h(location)}<br />سيتم عرض الموقع الدقيق بعد تأكيد الحجز.</p>`;
+  const location = venue.city || 'غير محدد';
+  const market = state.data.markets.find((item) => item.code === venue.market_code);
+  const currency = market?.currency_code;
+  const currentMonth = new Date();
+  const month = `${currentMonth.getFullYear()}-${String(currentMonth.getMonth() + 1).padStart(2, '0')}`;
   const gallery = images.length
-    ? `<div class="venue-preview-main"><img id="venue-preview-main" src="${h(images[0])}" alt="صورة ${h(venue.name)}" /></div><div class="venue-gallery-thumbs">${images.map((image, index) => `<button type="button" class="venue-gallery-thumb${index === 0 ? ' active' : ''}" data-gallery-src="${h(image)}" data-gallery-alt="صورة ${h(venue.name)} رقم ${number(index + 1)}" aria-label="معاينة الصورة ${number(index + 1)}"><img src="${h(image)}" alt="" loading="lazy" /></button>`).join('')}</div>`
+    ? `<div class="venue-preview-main"><img id="venue-preview-main" src="${h(images[0])}" alt="صورة ${h(venue.name)}" /></div><div class="venue-gallery-thumbs" aria-label="صور القاعة">${images.map((image, index) => `<button type="button" class="venue-gallery-thumb${index === 0 ? ' active' : ''}" data-gallery-src="${h(image)}" data-gallery-alt="صورة ${h(venue.name)} رقم ${number(index + 1)}" aria-label="معاينة الصورة ${number(index + 1)}"><img src="${h(image)}" alt="" loading="lazy" /></button>`).join('')}</div>`
     : '<div class="venue-preview-empty">لم يضف المالك صورًا بعد.</div>';
   const documents = attachments.length
     ? `<div class="venue-attachments">${attachments.map((item) => `<a class="venue-attachment" href="${h(item.path)}" target="_blank" rel="noopener noreferrer"><span class="attachment-icon">PDF</span><span><strong>${h(item.name)}</strong><small>معاينة المرفق</small></span><span class="attachment-open">↗</span></a>`).join('')}</div>`
     : '<p class="help-text">لا توجد مرفقات إضافية لهذه القاعة.</p>';
+  const features = (venue.features || []).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')
+    || '<span class="help-text">لم تُضف مرافق أو تجهيزات بعد.</span>';
+  const packages = (venue.packages || []).map((item) => `<article class="venue-package-summary"><div><strong>${h(item.name)}</strong><b>${money(item.price, currency)}</b></div><p>${(item.includes || []).map(h).join(' · ') || 'لم تُحدد محتويات الباقة.'}</p></article>`).join('')
+    || `<article class="venue-package-summary"><div><strong>الباقة الأساسية</strong><b>${money(venue.price, currency)}</b></div></article>`;
+  const paymentMethods = [
+    ['بطاقة بنكية', 'محفظة رقمية', 'Apple Pay', 'Samsung Pay'],
+    venue.deposit > 0 ? [] : ['تحويل بنكي'],
+  ].flat();
+  const cancellationPolicy = venue.cancellation_policy === 'deadline'
+    ? `يُسترد الإيجار عند الإلغاء قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل.`
+    : 'الإيجار غير قابل للاسترداد بعد الدفع.';
+  const installmentDetails = venue.installment_details
+    ? `<p>${h(venue.installment_details)}</p><small>معلومة يحددها مدير القاعة فقط؛ التقسيط غير متاح كخيار دفع داخل النظام حاليًا.</small>`
+    : '<p class="help-text">لم يحدد مدير القاعة معلومات عن التقسيط.</p>';
+  const policyText = venue.policies
+    ? `<p class="venue-policy-text">${h(venue.policies)}</p>`
+    : '<p class="help-text">لم تُضف سياسات خاصة بهذه القاعة.</p>';
   openDialog({
     title: venue.name,
     eyebrow: `${h(venue.type)} · ${h(location)}`,
     wide: true,
-    body: `<div class="venue-detail-layout"><section><div class="venue-preview">${gallery}</div><div class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</div></section><aside class="venue-detail-aside"><div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} تقييمًا)</span></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>${hasConfirmedBooking ? 'الموقع' : 'الموقع التقريبي'}</span><strong>${h(location)}</strong></div>${locationNotice}<div class="venue-detail-stat"><span>الباقة الأساسية</span><strong>${money(venue.price, state.data.markets.find((market) => market.code === venue.market_code)?.currency_code)}</strong></div><div class="venue-detail-block"><h3>الخدمات والمزايا</h3><div class="feature-pills">${venue.features.map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('') || '<span class="help-text">لم تُضف خدمات بعد.</span>'}</div></div><p class="help-text">السعر النهائي والضريبة يحددهما السوق والباقة، ويظهران قبل إرسال الطلب.</p></aside></div>`,
-    buttons: [{ label: 'إغلاق', action: 'close' }, { label: 'ابدأ الحجز', className: 'button-primary', action: `book-venue:${venue.id}` }],
+    venueDetail: true,
+    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside"><div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
+    buttons: [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
+  return Promise.all([
+    loadVenueDetailCalendar(venue, month),
+    loadVenueDetailReviews(venue.id),
+  ]).catch((error) => toast(error.message, true));
 }
 
 function openVenueComparison() {
@@ -2079,7 +2591,7 @@ function openVenueAvailability(venue) {
   openDialog({
     title: 'إدارة تواريخ الإشغال',
     eyebrow: h(venue.name),
-    body: `<label class="form-field"><span>اختر يومًا لإغلاقه أمام الحجوزات <b>*</b></span><input name="date" type="date" min="${localFutureDate(1)}" required /></label><p class="help-text">سيظهر اليوم مغلقًا للعملاء، ويرفض الخادم أي طلب حجز عليه. لا يمكن إغلاق يوم عليه طلب حجز قائم.</p><div class="blocked-date-section"><strong>التواريخ المحجوبة</strong>${datesList}</div>`,
+    body: `<label class="form-field"><span>اختر يومًا لإغلاقه أمام الحجوزات <b>*</b></span><input name="date" type="date" min="${localFutureDate(1)}" required /></label><p class="help-text">سيظهر اليوم مغلقًا للعملاء، ويرفض الخادم أي طلب حجز عليه. لا يمكن إغلاق يوم عليه طلب حجز قائم.</p><button class="button button-soft" type="button" data-action="manage-availability-range" data-id="${h(venue.id)}">حجب أو إتاحة فترة</button><div class="blocked-date-section"><strong>التواريخ المحجوبة</strong>${datesList}</div>`,
     buttons: [{ label: 'إغلاق', action: 'close' }, { label: 'حفظ اليوم كمحجوز', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       await api(`/api/venues/${encodeURIComponent(venue.id)}/unavailable-dates`, {
@@ -2089,6 +2601,53 @@ function openVenueAvailability(venue) {
       closeDialog();
       await refresh({ keepPage: true, message: 'أُغلق التاريخ أمام الحجوزات.' });
     },
+  });
+}
+
+function openAvailabilityRange({ endpoint, eyebrow, extraHelp = '' }) {
+  openDialog({
+    title: 'حجب أو إتاحة فترة',
+    eyebrow,
+    body: `<div class="form-grid"><label class="form-field"><span>من تاريخ <b>*</b></span><input name="start" type="date" required /></label><label class="form-field"><span>إلى تاريخ <b>*</b></span><input name="end" type="date" required /></label><label class="form-field full"><span>الإجراء</span><select name="blocked"><option value="true">حجب الفترة</option><option value="false">إتاحة الفترة</option></select></label></div><p class="help-text">يشمل التحديد يوم البداية والنهاية، بحد أقصى ٣٦٦ يومًا. لا تُحجب أي أيام إذا تضمنت الفترة حجزًا قائمًا. الإتاحة تزيل الحجب اليدوي فقط.</p>${extraHelp ? `<p class="help-text">${h(extraHelp)}</p>` : ''}<div id="venue-range-conflicts" class="venue-range-conflicts" role="alert" hidden></div>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تطبيق على الفترة', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const dialog = activeDialog;
+      const blocked = form.get('blocked') === 'true';
+      const conflicts = document.getElementById('venue-range-conflicts');
+      if (conflicts) { conflicts.hidden = true; conflicts.textContent = ''; }
+      let result;
+      try {
+        result = await api(endpoint, {
+          method: 'PUT',
+          body: { start: String(form.get('start') || ''), end: String(form.get('end') || ''), blocked },
+        });
+      } catch (error) {
+        if (error.code !== 'date_range_has_bookings' || !Array.isArray(error.conflictDates) || !conflicts || activeDialog !== dialog) throw error;
+        conflicts.innerHTML = `<strong>${h(error.message)}</strong><ul>${error.conflictDates.map((date) => `<li dir="ltr">${h(date)}</li>`).join('')}</ul>`;
+        conflicts.hidden = false;
+        return;
+      }
+      if (activeDialog === dialog) closeDialog();
+      await refresh({ keepPage: true, message: result.changed
+        ? (blocked ? 'حُجبت الفترة المحددة.' : 'أُزيل الحجب اليدوي عن الفترة المحددة.')
+        : 'لم تتغير حالة أي تاريخ في الفترة المحددة.' });
+    },
+  });
+}
+
+function openVenueAvailabilityRange(venue) {
+  openAvailabilityRange({ endpoint: `/api/venues/${encodeURIComponent(venue.id)}/unavailable-date-range`, eyebrow: h(venue.name) });
+}
+
+function openCalendarAvailability() {
+  const venues = ownerVenues();
+  if (venues.length === 1) return openVenueAvailability(venues[0]);
+  openDialog({
+    title: 'إدارة تواريخ القاعات',
+    body: venues.length
+      ? `<div class="blocked-date-list">${venues.map((venue) => `<button class="button button-soft" type="button" data-action="manage-availability" data-id="${h(venue.id)}">${h(venue.name)}</button>`).join('')}</div>`
+      : '<p class="help-text">لا توجد قاعات مرتبطة بحسابك.</p>',
+    buttons: [{ label: 'إغلاق', action: 'close' }],
   });
 }
 
@@ -2121,7 +2680,11 @@ function addOrEditVenue(venue = null) {
     <label class="form-field"><span>سياسة استرداد الإيجار عند الإلغاء</span><select name="cancellation_policy"><option value="non_refundable" ${venue?.cancellation_policy !== 'deadline' ? 'selected' : ''}>غير قابل للاسترداد</option><option value="deadline" ${venue?.cancellation_policy === 'deadline' ? 'selected' : ''}>استرداد كامل قبل الموعد بفترة محددة</option></select></label>
     ${renderFormField('الحد الأدنى للأيام قبل الموعد', 'cancellation_days', venue?.cancellation_days ?? 1, { type: 'number', min: 1, max: 365, step: 1 })}
     <p class="help-text form-field full">يسري الإعداد على الحجوزات الجديدة التي تشمل تأمينًا. التأمين يُعاد كاملًا عند الإلغاء قبل بدء الموعد، والإيجار غير المسترد يستحقه المالك بعد الرسوم. الدفع والإرجاع محاكاة فقط.</p>`;
-  const body = `<div class="form-grid">${renderFormField('اسم القاعة', 'name', venue?.name || '')}<label class="form-field"><span>المحافظة <b>*</b></span><select name="governorate" id="venue-governorate" required>${governorateOptions(marketCode, governorate)}</select></label><label class="form-field"><span>الولاية <b>*</b></span><select name="city" id="venue-city" required>${wilayaOptions(marketCode, governorate, venue?.city || '')}</select></label>${renderFormField('المنطقة / الحي', 'area', venue?.area || '')}${renderFormField('السعة (ضيف)', 'capacity', venue?.capacity || 200, { type: 'number', min: 1, max: 20000 })}${renderFormField('سعر الباقة الأساسية', 'price', venue?.price || 250, { type: 'number', min: 1, max: 1000000, step: 0.01 })}<label class="form-field"><span>نوع القاعة</span><select name="type" required>${venueTypes.map((type, index) => { const hidden = configuredTypes.some((item) => item.name === type && !item.active); return `<option value="${h(type)}" ${venue?.type === type || (!venue && index === 0) ? 'selected' : ''}>${h(type)}${hidden ? ' (مخفي)' : ''}</option>`; }).join('')}</select></label><label class="form-field"><span>السوق</span><select name="market_code" id="venue-market">${markets.map((market) => `<option value="${h(market.code)}" ${marketCode === market.code ? 'selected' : ''}>${h(market.name)}</option>`).join('')}</select></label><label class="form-field full"><span>الخدمات (افصل بينها بفاصلة)</span><input name="features" value="${h(venue?.features.join('، ') || '')}" /></label><label class="form-field full"><span>عنوان العرض (اختياري)</span><input name="offer_title" maxlength="120" value="${h(venue?.offer_title || '')}" placeholder="مثال: خصم الحجوزات المبكرة" /></label><label class="form-field full"><span>تفاصيل العرض</span><textarea name="offer_description" maxlength="500" placeholder="اكتب شروط العرض باختصار.">${h(venue?.offer_description || '')}</textarea></label>${renderFormField('تاريخ انتهاء العرض (اختياري)', 'offer_expires_at', venue?.offer_expires_at || '', { type: 'date', min: expiryMinimum, required: false })}${renderFormField('اسم البنك', 'bank_name', venue?.bank_name || '', { required: false })}${renderFormField('اسم صاحب الحساب', 'bank_account_name', venue?.bank_account_name || '', { required: false })}${renderFormField('IBAN', 'bank_iban', venue?.bank_iban || '', { required: false })}${state.user.role === 'admin' ? `<label class="form-field full"><span>مالك القاعة (معرّف الحساب اختياري)</span><input name="owner_id" value="${h(venue?.owner_id || '')}" placeholder="اتركه فارغًا لإدارة المنصة" /></label>` : ''}<label class="form-field full"><span>صورة الغلاف (JPEG/PNG/WebP · حتى ١٠ م.ب.)</span><input type="file" name="image" accept="image/jpeg,image/png,image/webp" /></label><label class="form-field full"><span>صور إضافية (حتى ٨ صور · ١٠ م.ب. لكل صورة)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label><label class="form-field full"><span>مرفقات القاعة (ملفات PDF · حتى ٥ ملفات، ١٠ م.ب. لكل ملف)</span><input type="file" name="attachments" accept="application/pdf,.pdf" multiple /></label>${edit ? '' : '<p class="help-text form-field full">ستكون القاعة الجديدة بانتظار مراجعة الإدارة قبل النشر. وبيانات البنك مطلوبة لصاحب القاعه عند إنشاء القاعة.</p>'}</div>`;
+  const policyFields = `<label class="form-field full"><span>سياسات القاعة</span><textarea name="policies" maxlength="2000" placeholder="مثل قواعد الضيافة واستخدام المرافق.">${h(venue?.policies || '')}</textarea></label>`;
+  const adminFields = state.user.role === 'admin'
+    ? `<div class="form-field"><span>رقم القاعة الإلكتروني</span><strong dir="ltr">${h(venue?.venue_number || 'يُنشأ تلقائيًا عند الحفظ')}</strong></div>${renderFormField('رقم الترخيص', 'license_number', venue?.license_number || '', { required: false })}<label class="form-field full"><span>سياسة تعديل الحجز</span><textarea name="change_policy" maxlength="1000">${h(venue?.change_policy || '')}</textarea></label><label class="form-field full"><span>معلومات التقسيط (للعرض فقط)</span><textarea name="installment_details" maxlength="500" placeholder="تظهر للعميل كمعلومة، ولا تفعّل تقسيطًا داخل النظام.">${h(venue?.installment_details || '')}</textarea></label>`
+    : '';
+  const body = `<div class="form-grid">${renderFormField('اسم القاعة', 'name', venue?.name || '')}<label class="form-field"><span>المحافظة <b>*</b></span><select name="governorate" id="venue-governorate" required>${governorateOptions(marketCode, governorate)}</select></label><label class="form-field"><span>الولاية <b>*</b></span><select name="city" id="venue-city" required>${wilayaOptions(marketCode, governorate, venue?.city || '')}</select></label>${renderFormField('المنطقة / الحي', 'area', venue?.area || '')}${renderFormField('السعة (ضيف)', 'capacity', venue?.capacity || 200, { type: 'number', min: 1, max: 20000 })}${renderFormField('سعر الباقة الأساسية', 'price', venue?.price || 250, { type: 'number', min: 1, max: 1000000, step: 0.01 })}<label class="form-field"><span>نوع القاعة</span><select name="type" required>${venueTypes.map((type, index) => { const hidden = configuredTypes.some((item) => item.name === type && !item.active); return `<option value="${h(type)}" ${venue?.type === type || (!venue && index === 0) ? 'selected' : ''}>${h(type)}${hidden ? ' (مخفي)' : ''}</option>`; }).join('')}</select></label><label class="form-field"><span>السوق</span><select name="market_code" id="venue-market">${markets.map((market) => `<option value="${h(market.code)}" ${marketCode === market.code ? 'selected' : ''}>${h(market.name)}</option>`).join('')}</select></label><label class="form-field full"><span>المرافق والتجهيزات (افصل بينها بفاصلة)</span><input name="features" value="${h(venue?.features.join('، ') || '')}" /></label>${policyFields}${adminFields}<label class="form-field full"><span>عنوان العرض (اختياري)</span><input name="offer_title" maxlength="120" value="${h(venue?.offer_title || '')}" placeholder="مثال: خصم الحجوزات المبكرة" /></label><label class="form-field full"><span>تفاصيل العرض</span><textarea name="offer_description" maxlength="500" placeholder="اكتب شروط العرض باختصار.">${h(venue?.offer_description || '')}</textarea></label>${renderFormField('تاريخ انتهاء العرض (اختياري)', 'offer_expires_at', venue?.offer_expires_at || '', { type: 'date', min: expiryMinimum, required: false })}${renderFormField('اسم البنك', 'bank_name', venue?.bank_name || '', { required: false })}${renderFormField('اسم صاحب الحساب', 'bank_account_name', venue?.bank_account_name || '', { required: false })}${renderFormField('IBAN', 'bank_iban', venue?.bank_iban || '', { required: false })}${state.user.role === 'admin' ? `<label class="form-field full"><span>مالك القاعة (معرّف الحساب اختياري)</span><input name="owner_id" value="${h(venue?.owner_id || '')}" placeholder="اتركه فارغًا لإدارة المنصة" /></label>` : ''}<label class="form-field full"><span>صورة الغلاف (JPEG/PNG/WebP · حتى ١٠ م.ب.)</span><input type="file" name="image" accept="image/jpeg,image/png,image/webp" /></label><label class="form-field full"><span>صور إضافية (حتى ٨ صور · ١٠ م.ب. لكل صورة)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label><label class="form-field full"><span>مرفقات القاعة (ملفات PDF · حتى ٥ ملفات، ١٠ م.ب. لكل ملف)</span><input type="file" name="attachments" accept="application/pdf,.pdf" multiple /></label>${edit ? '' : '<p class="help-text form-field full">ستكون القاعة الجديدة بانتظار مراجعة الإدارة قبل النشر. وبيانات البنك مطلوبة لصاحب القاعه عند إنشاء القاعة.</p>'}</div>`;
   openDialog({
     title: edit ? 'تعديل بيانات القاعة' : 'إضافة قاعة',
     eyebrow: 'ملف القاعة · البيانات محفوظة على الخادم',
@@ -2155,6 +2718,12 @@ function addOrEditVenue(venue = null) {
       data.deposit = Number(form.get('deposit'));
       data.cancellation_policy = String(form.get('cancellation_policy'));
       data.cancellation_days = Number(form.get('cancellation_days'));
+      data.policies = String(form.get('policies') || '').trim();
+      if (state.user.role === 'admin') {
+        data.license_number = String(form.get('license_number') || '').trim();
+        data.change_policy = String(form.get('change_policy') || '').trim();
+        data.installment_details = String(form.get('installment_details') || '').trim();
+      }
       data.latitude = String(form.get('latitude') || '').trim();
       data.longitude = String(form.get('longitude') || '').trim();
       data.capacity = Number(form.get('capacity'));
@@ -2598,25 +3167,54 @@ async function applyCustomerSearch() {
     type: document.getElementById('type-search').value,
     minPrice: document.getElementById('min-price-search').value,
     maxPrice: document.getElementById('max-price-search').value,
-    date: document.getElementById('date-search').value,
+    sortPrice: document.getElementById('price-sort-search').value,
+    dateFrom: document.getElementById('date-from-search').value,
+    dateTo: document.getElementById('date-to-search').value,
   };
   const minPrice = filters.minPrice === '' ? null : Number(filters.minPrice);
   const maxPrice = filters.maxPrice === '' ? null : Number(filters.maxPrice);
-  if ((minPrice !== null && minPrice < 0) || (maxPrice !== null && maxPrice < 0)
+  if ((minPrice !== null && (!Number.isFinite(minPrice) || minPrice < 0))
+    || (maxPrice !== null && (!Number.isFinite(maxPrice) || maxPrice < 0))
     || (minPrice !== null && maxPrice !== null && minPrice > maxPrice)) {
     throw new Error('تحقق من نطاق السعر المدخل.');
   }
-  const unavailable = filters.date
-    ? (await api(`/api/availability?date=${encodeURIComponent(filters.date)}`)).unavailableVenueIds
+  if (!['', 'asc', 'desc'].includes(filters.sortPrice)) throw new Error('اختر ترتيب سعر صالحًا.');
+  if (Boolean(filters.dateFrom) !== Boolean(filters.dateTo)
+    || (filters.dateFrom && filters.dateFrom > filters.dateTo)) {
+    throw new Error('أدخل تاريخ بداية ونهاية صالحين للفترة.');
+  }
+  const unavailable = filters.dateFrom
+    ? (await api(`/api/availability?from=${encodeURIComponent(filters.dateFrom)}&to=${encodeURIComponent(filters.dateTo)}`)).unavailableVenueIds
     : [];
   state.discoveryFilters = filters;
-  state.discoveryResultIds = state.data.venues.filter((venue) => venue.status === 'active'
+  const venues = state.data.venues.filter((venue) => venue.status === 'active'
     && (!filters.governorate || venue.governorate === filters.governorate)
     && (!filters.city || venue.city === filters.city)
     && (!filters.type || venue.type === filters.type)
     && (minPrice === null || venue.price >= minPrice)
     && (maxPrice === null || venue.price <= maxPrice)
-    && !unavailable.includes(venue.id)).map((venue) => venue.id);
+    && !unavailable.includes(venue.id));
+  state.discoveryResultIds = sortItemsByPrice(venues, filters.sortPrice).map((venue) => venue.id);
+  render();
+}
+
+async function applyServiceSearch() {
+  const filters = {
+    sortPrice: document.getElementById('service-price-sort').value,
+    dateFrom: document.getElementById('service-date-from').value,
+    dateTo: document.getElementById('service-date-to').value,
+  };
+  if (!['', 'asc', 'desc'].includes(filters.sortPrice)) throw new Error('اختر ترتيب سعر صالحًا.');
+  if (Boolean(filters.dateFrom) !== Boolean(filters.dateTo)
+    || (filters.dateFrom && filters.dateFrom > filters.dateTo)) {
+    throw new Error('أدخل تاريخ بداية ونهاية صالحين للفترة.');
+  }
+  const unavailableProviderIds = filters.dateFrom
+    ? (await api(`/api/service-availability?from=${encodeURIComponent(filters.dateFrom)}&to=${encodeURIComponent(filters.dateTo)}`)).unavailableProviderIds
+    : [];
+  const services = state.data.providerServices.filter((service) => !unavailableProviderIds.includes(service.provider_id));
+  state.serviceFilters = filters;
+  state.serviceSearchResultIds = sortItemsByPrice(services, filters.sortPrice).map((service) => service.id);
   render();
 }
 
@@ -2637,6 +3235,14 @@ async function handleVenueAction(button) {
     case 'provider-date':
       if (state.user.role !== 'provider') return toast('هذا الإجراء لمقدمي الخدمات فقط.', true);
       openProviderDate();
+      break;
+    case 'provider-date-range':
+      if (state.user.role !== 'provider') return toast('هذا الإجراء لمقدمي الخدمات فقط.', true);
+      openAvailabilityRange({
+        endpoint: '/api/provider/unavailable-date-range',
+        eyebrow: 'توفر مقدم الخدمات',
+        extraHelp: 'ينطبق الحجب على جميع خدماتك. يمكن حجب اليوم الحالي أو الأيام القادمة.',
+      });
       break;
     case 'upload-provider-portfolio':
       if (state.user.role !== 'provider') return toast('هذا الإجراء لمقدمي الخدمات فقط.', true);
@@ -2662,7 +3268,21 @@ async function handleVenueAction(button) {
     }
     case 'show-service-directory':
       closeDialog();
+      state.serviceVenueBookingId = '';
       state.page = 'services';
+      render();
+      break;
+    case 'venue-services':
+      showVenueServices(button.dataset.id);
+      break;
+    case 'customer-event':
+      void loadCustomerEvent(button.dataset.id);
+      break;
+    case 'customer-event-retry':
+      if (state.customerEvent?.userId === state.user.id) void loadCustomerEvent(state.customerEvent.id);
+      break;
+    case 'clear-service-venue':
+      state.serviceVenueBookingId = '';
       render();
       break;
     case 'service-approve':
@@ -2821,6 +3441,14 @@ async function handleVenueAction(button) {
     case 'manage-availability':
       if (state.user.role !== 'owner' || !venue) return toast('لا تملك صلاحية إدارة تواريخ هذه القاعة.', true);
       openVenueAvailability(venue);
+      break;
+    case 'calendar-availability':
+      if (state.user.role !== 'owner') return toast('لا تملك صلاحية إدارة تواريخ القاعات.', true);
+      openCalendarAvailability();
+      break;
+    case 'manage-availability-range':
+      if (state.user.role !== 'owner' || !venue) return toast('لا تملك صلاحية إدارة تواريخ هذه القاعة.', true);
+      openVenueAvailabilityRange(venue);
       break;
     case 'remove-unavailable-date': {
       if (state.user.role !== 'owner' || !venue) return toast('لا تملك صلاحية إدارة تواريخ هذه القاعة.', true);
@@ -3154,6 +3782,28 @@ document.addEventListener('click', (event) => {
     }
     return;
   }
+  const calendarNavigation = event.target.closest('[data-venue-calendar-nav]');
+  if (calendarNavigation) {
+    const calendar = document.getElementById('venue-availability-calendar');
+    const venue = state.data.venues.find((item) => item.id === calendarNavigation.dataset.venueId);
+    if (venue && calendar) {
+      const month = venueCalendarMonthOffset(calendar.dataset.month, Number(calendarNavigation.dataset.venueCalendarNav));
+      void run(() => loadVenueDetailCalendar(venue, month));
+    }
+    return;
+  }
+  const calendarRetry = event.target.closest('[data-venue-calendar-retry]');
+  if (calendarRetry) {
+    const calendar = document.getElementById('venue-availability-calendar');
+    const venue = state.data.venues.find((item) => item.id === calendarRetry.dataset.venueId);
+    if (venue && calendar) void run(() => loadVenueDetailCalendar(venue, calendar.dataset.month));
+    return;
+  }
+  const reviewsRetry = event.target.closest('[data-venue-reviews-retry]');
+  if (reviewsRetry) {
+    void run(() => loadVenueDetailReviews(reviewsRetry.dataset.venueId));
+    return;
+  }
   const target = event.target.closest('button, a[data-page], [data-dialog-close]');
   if (!target) {
     if (event.target === document.getElementById('app-dialog')) closeDialog();
@@ -3186,6 +3836,8 @@ document.addEventListener('click', (event) => {
       else openVenueDetails(venue);
       return;
     }
+    if (type === 'venue-services') return showVenueServices(id);
+    if (type === 'customer-event') return void loadCustomerEvent(id);
     if (type === 'approve') return void run(() => approveBooking(id));
     if (type === 'reject') return rejectBooking(id);
     if (type === 'verify-payment') return void run(() => verifyPayment(id));
@@ -3195,17 +3847,63 @@ document.addEventListener('click', (event) => {
     if (['deposit-approve', 'deposit-object', 'deposit-review', 'deposit-refund'].includes(type)) return depositAction(id, type);
   }
   if (target.dataset.page) {
+    window.clearTimeout(ownerBookingsSearchTimer);
     state.page = target.dataset.page;
+    state.serviceVenueBookingId = '';
     state.search = '';
     state.filter = 'all';
+    if (state.page === 'owner-calendar' && state.user?.role === 'owner') {
+      void loadOwnerCalendar();
+      return;
+    }
+    if (state.page === 'owner-bookings' && state.user?.role === 'owner') {
+      state.ownerBookingPage = 1;
+      void loadOwnerBookings();
+      return;
+    }
+    if (['owner-home', 'owner-payments'].includes(state.page) && state.user?.role === 'owner') {
+      state.ownerReportPage = 1;
+      void loadOwnerReport();
+      return;
+    }
     render();
     return;
   }
   if (target.dataset.filter) {
     state.filter = target.dataset.filter;
+    if (state.page === 'owner-bookings' && state.user?.role === 'owner') {
+      window.clearTimeout(ownerBookingsSearchTimer);
+      state.ownerBookingPage = 1;
+      void loadOwnerBookings();
+      return;
+    }
     return render();
   }
   if (target.dataset.action) {
+    if (state.page === 'owner-bookings' && state.user?.role === 'owner'
+      && ['owner-bookings-page', 'owner-bookings-retry'].includes(target.dataset.action)) {
+      window.clearTimeout(ownerBookingsSearchTimer);
+      if (target.dataset.action === 'owner-bookings-page') state.ownerBookingPage = Number(target.dataset.pageNumber);
+      void loadOwnerBookings();
+      return;
+    }
+    if (['owner-home', 'owner-payments'].includes(state.page) && state.user?.role === 'owner'
+      && ['owner-report-page', 'owner-report-retry', 'owner-report-clear'].includes(target.dataset.action)) {
+      if (target.dataset.action === 'owner-report-clear') {
+        state.ownerReportFilters = { venueId: '', start: '', end: '' };
+        state.ownerReportPage = 1;
+      }
+      if (target.dataset.action === 'owner-report-page') state.ownerReportPage = Number(target.dataset.pageNumber);
+      void loadOwnerReport();
+      return;
+    }
+    if (state.page === 'owner-calendar' && state.user?.role === 'owner'
+      && ['month-prev', 'month-next', 'calendar-retry'].includes(target.dataset.action)) {
+      if (target.dataset.action === 'month-prev') state.monthOffset--;
+      if (target.dataset.action === 'month-next') state.monthOffset++;
+      void loadOwnerCalendar();
+      return;
+    }
     const bookingActions = ['booking-details', 'approve', 'reject', 'verify-payment', 'reject-payment', 'pay', 'cancel', 'review', 'support'];
     if (bookingActions.includes(target.dataset.action)) return showBookingDetailsOrAction(target);
     void run(() => handleVenueAction(target));
@@ -3213,6 +3911,14 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('submit', (event) => {
+  if (event.target.id === 'owner-report-filters') {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    state.ownerReportFilters = { venueId: String(form.get('venue_id') || ''), start: String(form.get('start') || ''), end: String(form.get('end') || '') };
+    state.ownerReportPage = 1;
+    void loadOwnerReport();
+    return;
+  }
   if (event.target.id === 'auth-form') void submitAuth(event);
   if (event.target.id === 'venue-type-form') {
     event.preventDefault();
@@ -3247,12 +3953,26 @@ document.addEventListener('submit', (event) => {
     event.preventDefault();
     void run(() => applyCustomerSearch());
   }
+  if (event.target.id === 'service-search-form') {
+    event.preventDefault();
+    void run(() => applyServiceSearch());
+  }
 });
 
 document.addEventListener('input', (event) => {
   if (!event.target.matches('[data-search]')) return;
   const cursor = event.target.selectionStart;
   state.search = event.target.value;
+  if (state.page === 'owner-bookings' && state.user?.role === 'owner') {
+    window.clearTimeout(ownerBookingsSearchTimer);
+    state.ownerBookingPage = 1;
+    state.ownerBookings = null;
+    renderOwnerBookingsPreservingFocus();
+    ownerBookingsSearchTimer = window.setTimeout(() => {
+      if (state.user?.role === 'owner' && state.page === 'owner-bookings') void loadOwnerBookings();
+    }, 250);
+    return;
+  }
   const page = allPages[state.page];
   if (!page) return;
   document.getElementById('page-content').innerHTML = page();

@@ -13,6 +13,10 @@ const ENGLISH = {
   'الفواتير': 'Invoices', 'المؤسسة': 'Organization', 'المعرّف المختصر': 'Slug',
   'المنطقة الزمنية': 'Time zone', 'العملة': 'Currency', 'مالك المؤسسة': 'Organization owner',
   'لا توجد مؤسسات بعد.': 'No organizations yet.',
+  'المفاتيح التجريبية محفوظة': 'Sandbox keys saved',
+  'المفاتيح التجريبية غير محفوظة': 'Sandbox keys not saved',
+  'تم حفظ مفاتيح ثواني التجريبية.': 'Thawani sandbox keys saved.',
+  'لم يتم التحقق من المفاتيح أو تفعيل الدفع.': 'Keys have not been verified and payments are not enabled.',
   'الدعم والرسائل': 'Support & messages', 'الإعلانات': 'Ads', 'التحويلات المالية': 'Payouts',
   'أنواع القاعات': 'Venue types', 'الأسواق والضرائب': 'Markets & taxes',
   'عمولات مقدمي الخدمات': 'Service provider commissions', 'بوابات وعمليات الدفع': 'Payments',
@@ -121,7 +125,7 @@ const ENGLISH = {
   'قاعة مميزة': 'Featured venue',
 };
 const state = {
-  user: null, data: null, enterprise: null, summary: null, page: 'overview', filters: {},
+  user: null, data: null, enterprise: null, thawani: null, summary: null, page: 'overview', filters: {},
   language: (() => { try { return localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'ar'; } catch { return 'ar'; } })(),
 };
 
@@ -286,11 +290,13 @@ function toast(message, error = false) {
 }
 
 async function refresh() {
-  const [data, reports, enterprise] = await Promise.all([
+  const [data, reports, enterprise, thawani] = await Promise.all([
     api('/api/bootstrap'), api('/api/reports'), api('/api/enterprise/bootstrap'),
+    state.page === 'payments' ? api('/api/admin/thawani/sandbox') : Promise.resolve(null),
   ]);
   state.data = data;
   state.enterprise = enterprise;
+  state.thawani = thawani;
   if (Array.isArray(data.providerCategoryTypes)) {
     PROVIDER_CATEGORY_LABELS = Object.fromEntries(data.providerCategoryTypes
       .filter((category) => category.active)
@@ -344,7 +350,7 @@ function field({ name, label, type = 'text', value = '', required = false, optio
   return `<label class="field"><span>${h(label)}${required ? ' *' : ''}</span>${control}</label>`;
 }
 
-function openDialog({ title, body, submit = 'حفظ', onSubmit, onOpen }) {
+function openDialog({ title, body, submit = 'حفظ', onSubmit, onOpen, successMessage }) {
   const dialog = $('#dialog');
   if (dialog.open) dialog.close();
   dialog.innerHTML = `<form novalidate><header>${h(title)}</header><div class="body"><p class="form-error" hidden></p>${body}</div>
@@ -369,6 +375,7 @@ function openDialog({ title, body, submit = 'حفظ', onSubmit, onOpen }) {
     try {
       await onSubmit(new FormData(form), form);
       dialog.close();
+      if (successMessage) toast(successMessage);
       await refresh();
     } catch (cause) {
       error.textContent = localizedError(cause.message);
@@ -644,6 +651,9 @@ function providers() {
 function payments() {
   const d = state.data;
   return `${head('بوابات وعمليات الدفع', '<button class="btn primary" type="button" data-action="new-gateway">بوابة جديدة</button>')}
+    ${panel('ثواني - بيئة الاختبار', `<p>${state.thawani?.configured ? pill('المفاتيح التجريبية محفوظة', 'ok') : pill('المفاتيح التجريبية غير محفوظة', 'warn')}</p>
+      <p>لم يتم التحقق من المفاتيح أو تفعيل الدفع.</p>
+      <button class="btn" type="button" data-action="configure-thawani-sandbox">إعداد مفاتيح ثواني التجريبية</button>`)}
     ${panel('بوابات الدفع', table(['الاسم', 'النوع', 'الحالة', ''], d.paymentGateways.map((g) =>
       `<tr><td>${h(g.name)}</td><td>${h(GATEWAYS[g.provider] || g.provider)}</td><td>${g.active ? pill('مفعّلة', 'ok') : pill('متوقفة', 'warn')}</td>
        <td class="actions">${btn(g.active ? 'إيقاف' : 'تفعيل', 'toggle-gateway', { id: g.id, active: g.active ? '0' : '1' })}${btn('حذف', 'delete-gateway', { id: g.id }, 'danger')}</td></tr>`), 'لا توجد بوابات.'))}
@@ -907,7 +917,31 @@ const confirmDialog = (message, onConfirm, label = 'تأكيد') => openDialog({
 const post = (path, body = {}) => api(path, { method: 'POST', body });
 
 const handlers = {
-  nav: ({ page }) => { state.page = page; render(); scrollTo(0, 0); },
+  nav: async ({ page }) => {
+    const thawani = page === 'payments' ? await api('/api/admin/thawani/sandbox') : null;
+    state.page = page;
+    state.thawani = thawani;
+    render();
+    scrollTo(0, 0);
+  },
+  'configure-thawani-sandbox': async () => {
+    const status = await api('/api/admin/thawani/sandbox');
+    openDialog({
+      title: 'إعداد مفاتيح ثواني التجريبية',
+      body: `<p>${status.configured ? 'تم حفظ مفاتيح تجريبية مسبقاً. أدخل المفتاحين لاستبدالهما.' : 'لم تحفظ مفاتيح تجريبية بعد.'}</p>
+        <p>لا تستخدم مفاتيح الإنتاج. هذه الإعدادات لا تفعّل الدفع أو اختبار الاتصال بعد.</p>
+        ${status.encryption_configured ? '' : '<p class="form-error">يجب إعداد مفتاح التشفير على الخادم أولاً.</p>'}
+        <label class="field"><span>المفتاح العام التجريبي *</span><input name="public_key" autocomplete="off" required /></label>
+        <label class="field"><span>المفتاح السري التجريبي *</span><input name="secret_key" type="password" autocomplete="new-password" required /></label>`,
+      successMessage: 'تم حفظ مفاتيح ثواني التجريبية.',
+      onSubmit: async (form) => {
+        await api('/api/admin/thawani/sandbox', {
+          method: 'PUT',
+          body: { public_key: String(form.get('public_key')).trim(), secret_key: String(form.get('secret_key')).trim() },
+        });
+      },
+    });
+  },
   'new-enterprise-org': () => {
     const owners = state.data.users.filter((item) => item.role === 'owner' && item.active);
     simpleDialog('إضافة مؤسسة', [

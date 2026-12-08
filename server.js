@@ -6,6 +6,7 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
+import { createThawaniCredentialStore, ensureThawaniSchema } from './enterprise/thawani.js';
 
 const scrypt = promisify(scryptCallback);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -353,6 +354,12 @@ function venueFromRow(row) {
   } : null;
 }
 
+function nextVenueNumber(db) {
+  const latest = Number(db.prepare(`SELECT MAX(CAST(SUBSTR(venue_number,5) AS INTEGER)) AS number
+    FROM venues WHERE venue_number GLOB 'ONS-[0-9]*'`).get().number) || 0;
+  return `ONS-${String(latest + 1).padStart(6, '0')}`;
+}
+
 function validateVenueCoordinates(latitudeValue, longitudeValue) {
   const latitudeMissing = latitudeValue === undefined || latitudeValue === null || latitudeValue === '';
   const longitudeMissing = longitudeValue === undefined || longitudeValue === null || longitudeValue === '';
@@ -479,6 +486,8 @@ function createSchema(db) {
 
     CREATE TABLE IF NOT EXISTS venues (
       id TEXT PRIMARY KEY,
+      venue_number TEXT NOT NULL DEFAULT '',
+      license_number TEXT NOT NULL DEFAULT '',
       governorate TEXT NOT NULL DEFAULT '',
       name TEXT NOT NULL,
       city TEXT NOT NULL,
@@ -495,6 +504,9 @@ function createSchema(db) {
       reviews INTEGER NOT NULL DEFAULT 0 CHECK (reviews >= 0),
       type TEXT NOT NULL,
       features TEXT NOT NULL DEFAULT '[]',
+      policies TEXT NOT NULL DEFAULT '',
+      change_policy TEXT NOT NULL DEFAULT '',
+      installment_details TEXT NOT NULL DEFAULT '',
       market_code TEXT NOT NULL REFERENCES markets(code),
       owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       status TEXT NOT NULL CHECK (status IN ('active', 'review', 'inactive')),
@@ -771,6 +783,8 @@ function createSchema(db) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS service_bookings_provider_date
       ON service_bookings(provider_id,date) WHERE status IN ('pending','awaiting_payment','confirmed');
+    CREATE INDEX IF NOT EXISTS service_bookings_venue_booking
+      ON service_bookings(venue_booking_id,customer_id);
     CREATE TABLE IF NOT EXISTS service_reviews (
       booking_id TEXT PRIMARY KEY REFERENCES service_bookings(id),
       rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
@@ -873,6 +887,11 @@ function createSchema(db) {
   }
   const venueColumnNames = new Set(db.prepare('PRAGMA table_info(venues)').all().map((column) => column.name));
   for (const [name, definition] of [
+    ['venue_number', "TEXT NOT NULL DEFAULT ''"],
+    ['license_number', "TEXT NOT NULL DEFAULT ''"],
+    ['policies', "TEXT NOT NULL DEFAULT ''"],
+    ['change_policy', "TEXT NOT NULL DEFAULT ''"],
+    ['installment_details', "TEXT NOT NULL DEFAULT ''"],
     ['packages', "TEXT NOT NULL DEFAULT '[]'"],
     ['booking_start', "TEXT NOT NULL DEFAULT '17:00'"],
     ['booking_end', "TEXT NOT NULL DEFAULT '23:00'"],
@@ -892,6 +911,14 @@ function createSchema(db) {
   ]) {
     if (!venueColumnNames.has(name)) db.exec(`ALTER TABLE venues ADD COLUMN ${name} ${definition}`);
   }
+  let venueNumber = Number(db.prepare(`SELECT MAX(CAST(SUBSTR(venue_number,5) AS INTEGER)) AS number
+    FROM venues WHERE venue_number GLOB 'ONS-[0-9]*'`).get().number) || 0;
+  const assignVenueNumber = db.prepare('UPDATE venues SET venue_number=? WHERE id=?');
+  for (const row of db.prepare("SELECT id FROM venues WHERE venue_number='' ORDER BY created_at,id").all()) {
+    venueNumber += 1;
+    assignVenueNumber.run(`ONS-${String(venueNumber).padStart(6, '0')}`, row.id);
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS venues_number_unique ON venues(venue_number) WHERE venue_number <> ''");
   if (!venueColumnNames.has('commission_rate')) {
     const hasLegacyPlanTables = db.prepare(`SELECT COUNT(*) AS count FROM sqlite_master
       WHERE type='table' AND name IN ('subscriptions','subscription_plans')`).get().count === 2;
@@ -926,11 +953,11 @@ function seedInitialData(db) {
   }
   const count = db.prepare('SELECT COUNT(*) AS count FROM venues').get().count;
   if (Number(count) > 0) return;
-  const insertVenue = db.prepare(`INSERT INTO venues(id,governorate,name,city,area,capacity,price,rating,reviews,type,features,market_code,owner_id,status,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?, ?,NULL,'active',?,?)`);
+  const insertVenue = db.prepare(`INSERT INTO venues(id,venue_number,governorate,name,city,area,capacity,price,rating,reviews,type,features,market_code,owner_id,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'active',?,?)`);
   const timestamp = now();
   for (const venue of INITIAL_VENUES) {
-    insertVenue.run(venue.id, inferOmanGovernorate(venue.city), venue.name, venue.city, venue.area, venue.capacity, venue.price, venue.rating, venue.reviews, venue.type, JSON.stringify(venue.features), venue.market_code, timestamp, timestamp);
+    insertVenue.run(venue.id, nextVenueNumber(db), inferOmanGovernorate(venue.city), venue.name, venue.city, venue.area, venue.capacity, venue.price, venue.rating, venue.reviews, venue.type, JSON.stringify(venue.features), venue.market_code, timestamp, timestamp);
   }
 }
 
@@ -1008,9 +1035,9 @@ async function seedDemoAccounts(db, log) {
   if (!db.prepare('SELECT 1 FROM venues WHERE owner_id=? LIMIT 1').get(ownerId)) {
     const id = `demo-hall-${ownerId}`;
     const timestamp = now();
-    db.prepare(`INSERT INTO venues(id,governorate,name,city,area,capacity,price,rating,reviews,type,features,market_code,owner_id,status,image_path,is_featured,offer_title,offer_description,offer_expires_at,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      id, 'محافظة مسقط', 'قاعة أنس التجريبية', 'بوشر', 'القرم', 280, 320, 4.9, 24, 'قاعة مناسبات',
+    db.prepare(`INSERT INTO venues(id,venue_number,governorate,name,city,area,capacity,price,rating,reviews,type,features,market_code,owner_id,status,image_path,is_featured,offer_title,offer_description,offer_expires_at,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      id, nextVenueNumber(db), 'محافظة مسقط', 'قاعة أنس التجريبية', 'بوشر', 'القرم', 280, 320, 4.9, 24, 'قاعة مناسبات',
       JSON.stringify(['قاعة واسعة', 'مواقف مجانية', 'تنسيق مناسبات']), 'OM', ownerId, 'active', '/hall-hero.svg', 1,
       'عرض ترحيبي', 'خصم خاص على الحجوزات المبكرة؛ تواصل مع القاعة لمعرفة التفاصيل.', '', timestamp, timestamp,
     );
@@ -1229,6 +1256,42 @@ function dbTransaction(db, callback) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+function validateUnavailableDateRange(body, today, allowToday = false) {
+  const start = typeof body.start === 'string' ? body.start : '';
+  const end = typeof body.end === 'string' ? body.end : '';
+  httpErrorIf(typeof body.blocked !== 'boolean', 400, 'حدد حالة إشغال الفترة.', 'invalid_availability');
+  httpErrorIf(!isIsoDate(start) || !isIsoDate(end) || start > end
+    || (body.blocked && (allowToday ? start < today : start <= today)),
+  400, allowToday ? 'اختر فترة تواريخ صالحة؛ لا يمكن حجب الأيام الماضية.' : 'اختر فترة تواريخ صالحة؛ يجب أن يكون الحجب في المستقبل.', 'invalid_date_range');
+  const startTime = Date.parse(`${start}T00:00:00.000Z`);
+  const days = (Date.parse(`${end}T00:00:00.000Z`) - startTime) / 86400000 + 1;
+  httpErrorIf(days > 366, 400, 'الحد الأقصى للفترة ٣٦٦ يومًا.', 'date_range_too_long');
+  return { start, end, startTime, days, blocked: body.blocked };
+}
+
+function validateCustomerSearchRange(start, end, today) {
+  httpErrorIf(!isIsoDate(start) || !isIsoDate(end) || start <= today || end < start,
+    400, 'اختر فترة حجز مستقبلية صالحة.', 'invalid_date_range');
+  const startTime = Date.parse(`${start}T00:00:00.000Z`);
+  const days = (Date.parse(`${end}T00:00:00.000Z`) - startTime) / 86400000 + 1;
+  httpErrorIf(days > 366, 400, 'الحد الأقصى لفترة البحث ٣٦٦ يومًا.', 'date_range_too_long');
+  return { start, end, days };
+}
+
+function applyUnavailableDateRange(db, range, { findConflicts, insertDate, deleteDates }) {
+  return dbTransaction(db, () => {
+    if (!range.blocked) return { changed: Number(deleteDates().changes) };
+    const conflicts = findConflicts().map((row) => row.date);
+    if (conflicts.length) return { conflicts };
+    let changed = 0;
+    for (let day = 0; day < range.days; day++) {
+      const date = new Date(range.startTime + day * 86400000).toISOString().slice(0, 10);
+      changed += Number(insertDate(date).changes);
+    }
+    return { changed };
+  });
 }
 
 function findVenue(db, id) {
@@ -1472,6 +1535,8 @@ function loadBootstrap(db, user, currentTime = new Date()) {
         + Number(db.prepare(`SELECT COUNT(*) AS n FROM contact_messages WHERE status='open'`).get().n)
       : 0,
     users: user.role === 'admin' ? Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n) : 0,
+    ...(user.role === 'owner' ? { owner_open_bookings: db.prepare(`SELECT COUNT(*) AS n FROM bookings b
+      JOIN venues v ON v.id=b.venue_id WHERE v.owner_id=? AND b.status IN ('pending','awaiting_payment')`).get(user.id).n } : {}),
   };
   const paymentAttempts = user.role === 'admin'
     ? db.prepare(`SELECT * FROM payment_attempts ORDER BY created_at DESC LIMIT 300`).all()
@@ -1536,8 +1601,11 @@ function loadBootstrap(db, user, currentTime = new Date()) {
           WHERE u.role='provider' ORDER BY u.name`).all().map((row) => ({ ...row, active: Boolean(row.active), rate: row.rate === null ? null : Number(row.rate) }))
       : [],
     serviceBookings: ['admin', 'customer', 'provider'].includes(user.role)
-      ? db.prepare(`SELECT b.*,p.name AS provider_name,u.name AS customer_name,r.rating,r.message AS review
+      ? db.prepare(`SELECT b.*,p.name AS provider_name,u.name AS customer_name,r.rating,r.message AS review,
+          v.name AS linked_venue_name,vb.status AS linked_venue_status
           FROM service_bookings b JOIN users p ON p.id=b.provider_id JOIN users u ON u.id=b.customer_id
+          LEFT JOIN bookings vb ON vb.id=b.venue_booking_id
+          LEFT JOIN venues v ON v.id=vb.venue_id
           LEFT JOIN service_reviews r ON r.booking_id=b.id
           ${user.role === 'admin' ? '' : user.role === 'provider' ? 'WHERE b.provider_id=?' : 'WHERE b.customer_id=?'}
           ORDER BY b.created_at DESC LIMIT 300`).all(...(user.role === 'admin' ? [] : [user.id]))
@@ -1690,11 +1758,14 @@ export async function createRiwaqApp({
   },
   oneSignalFetch = fetch,
   paymentProvider,
+  thawaniEncryptionKey = process.env.RIWAQ_THAWANI_ENCRYPTION_KEY,
 } = {}) {
   const db = new DatabaseSync(dbPath);
   try {
+    db.function('ons_booking_search', { deterministic: true }, (value, query) => value.toLocaleLowerCase('ar').includes(query) ? 1 : 0);
     createSchema(db);
     ensureEnterpriseSchema(db);
+    ensureThawaniSchema(db);
     migrateProviderCategoryConstraints(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
     if (!categoryColumns.some((column) => column.name === 'commission_rate')) {
@@ -1719,6 +1790,7 @@ export async function createRiwaqApp({
     throw error;
   }
   const payment = paymentProvider || new TestPaymentProvider();
+  const thawaniCredentials = createThawaniCredentialStore(db, thawaniEncryptionKey, HttpError);
   const loginAttempts = new Map();
   const oneSignalAppId = String(oneSignalConfig.appId || '').trim();
   const oneSignalApiKey = String(oneSignalConfig.apiKey || '').trim();
@@ -2015,6 +2087,23 @@ export async function createRiwaqApp({
       return;
     }
 
+    if (pathname === '/api/admin/thawani/sandbox') {
+      requireRole(user, ['admin']);
+      if (method === 'GET') return jsonResponse(res, 200, thawaniCredentials.status());
+      if (method === 'PUT') {
+        const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+        httpErrorIf(!loopback && !req.socket.encrypted, 403, 'يجب استخدام اتصال آمن لإعداد مفاتيح ثواني.', 'secure_connection_required');
+        const body = await readJson(req);
+        httpErrorIf(!body || typeof body !== 'object' || Array.isArray(body), 400, 'صيغة الطلب غير صالحة.', 'invalid_input');
+        const publicKey = validateText(body.public_key, 'المفتاح العام التجريبي', { min: 1, max: 500 });
+        const secretKey = validateText(body.secret_key, 'المفتاح السري التجريبي', { min: 1, max: 500 });
+        httpErrorIf(/[\r\n]/.test(publicKey) || /[\r\n]/.test(secretKey), 400, 'صيغة المفاتيح غير صالحة.', 'invalid_input');
+        thawaniCredentials.save(publicKey, secretKey, getNow().toISOString());
+        saveAudit(db, user.id, 'حفظ مفاتيح ثواني التجريبية');
+        return jsonResponse(res, 200, thawaniCredentials.status());
+      }
+    }
+
     if (method === 'POST' && pathname === '/api/auth/logout') {
       db.prepare('DELETE FROM sessions WHERE token_hash=?').run(session.token_hash);
       saveAudit(db, user.id, 'تسجيل الخروج');
@@ -2029,6 +2118,20 @@ export async function createRiwaqApp({
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
       return jsonResponse(res, 200, loadBootstrap(db, user, getNow()));
+    }
+
+    const customerEventMatch = pathname.match(/^\/api\/customer\/events\/([A-Za-z0-9_-]+)$/);
+    if (method === 'GET' && customerEventMatch) {
+      requireRole(user, ['customer']);
+      const booking = db.prepare(`SELECT b.id,b.customer_id,b.venue_id,b.date,b.start,b.end,b.status,b.payment_status,
+        b.total,b.currency,v.name AS venue FROM bookings b JOIN venues v ON v.id=b.venue_id
+        WHERE b.id=? AND b.customer_id=?`).get(customerEventMatch[1], user.id);
+      httpErrorIf(!booking, 404, 'حجز القاعة غير موجود.', 'not_found');
+      const services = db.prepare(`SELECT b.id,b.service_name,b.date,b.start,b.end,b.price,b.status,b.payment_status,
+        p.name AS provider_name FROM service_bookings b JOIN users p ON p.id=b.provider_id
+        WHERE b.venue_booking_id=? AND b.customer_id=? ORDER BY b.created_at DESC,b.id DESC`)
+        .all(booking.id, user.id);
+      return jsonResponse(res, 200, { booking, services });
     }
 
     if (method === 'PUT' && pathname === '/api/admin/settings') {
@@ -2266,6 +2369,26 @@ export async function createRiwaqApp({
       return jsonResponse(res, existing ? 200 : 201, { service: db.prepare('SELECT * FROM provider_services WHERE id=?').get(id) });
     }
 
+    if (method === 'PUT' && pathname === '/api/provider/unavailable-date-range') {
+      requireRole(user, ['provider']);
+      const body = await readJson(req);
+      const range = validateUnavailableDateRange(body, localDateTime('Asia/Muscat', getNow()).slice(0, 10), true);
+      const findConflicts = db.prepare(`SELECT DISTINCT date FROM service_bookings WHERE provider_id=? AND date>=? AND date<=?
+        AND status IN ('pending','awaiting_payment','confirmed') ORDER BY date`);
+      const insert = db.prepare('INSERT OR IGNORE INTO provider_unavailable_dates(provider_id,date) VALUES(?,?)');
+      const remove = db.prepare('DELETE FROM provider_unavailable_dates WHERE provider_id=? AND date>=? AND date<=?');
+      const result = applyUnavailableDateRange(db, range, {
+        findConflicts: () => findConflicts.all(user.id, range.start, range.end),
+        insertDate: (date) => insert.run(user.id, date),
+        deleteDates: () => remove.run(user.id, range.start, range.end),
+      });
+      if (result.conflicts) {
+        return jsonResponse(res, 409, { error: 'لم تُحجب الفترة لوجود حجوزات في الأيام التالية.', code: 'date_range_has_bookings', conflictDates: result.conflicts });
+      }
+      saveAudit(db, user.id, `${range.blocked ? 'إغلاق' : 'إتاحة'} فترة خدمات من ${range.start} إلى ${range.end}`);
+      return jsonResponse(res, 200, { start: range.start, end: range.end, blocked: range.blocked, changed: result.changed });
+    }
+
     if (method === 'PUT' && pathname === '/api/provider/unavailable-dates') {
       requireRole(user, ['provider']);
       const body = await readJson(req);
@@ -2367,6 +2490,24 @@ export async function createRiwaqApp({
       }
       saveAudit(db, user.id, `${action === 'approve' ? 'اعتماد' : 'رفض'} تقييم خدمة`);
       return jsonResponse(res, 200, { ok: true });
+    }
+
+    if (method === 'GET' && pathname === '/api/service-availability') {
+      requireRole(user, ['customer']);
+      const range = validateCustomerSearchRange(
+        url.searchParams.get('from') || '',
+        url.searchParams.get('to') || '',
+        todayInTimeZone('Asia/Muscat'),
+      );
+      const unavailableProviderIds = db.prepare(`SELECT provider_id,COUNT(*) AS unavailable_days FROM (
+        SELECT provider_id,date FROM provider_unavailable_dates WHERE date>=? AND date<=?
+        UNION
+        SELECT provider_id,date FROM service_bookings WHERE date>=? AND date<=?
+          AND status IN ('pending','awaiting_payment','confirmed')
+      ) GROUP BY provider_id`).all(range.start, range.end, range.start, range.end)
+        .filter((row) => row.unavailable_days >= range.days)
+        .map((row) => row.provider_id);
+      return jsonResponse(res, 200, { unavailableProviderIds });
     }
 
     const serviceAvailability = pathname.match(/^\/api\/services\/([A-Za-z0-9_-]+)\/availability$/);
@@ -2872,14 +3013,124 @@ export async function createRiwaqApp({
       });
     }
 
+    if (method === 'GET' && pathname === '/api/owner/bookings') {
+      requireRole(user, ['owner']);
+      const search = (url.searchParams.get('search') || '').trim().toLocaleLowerCase('ar');
+      const status = url.searchParams.get('status') || 'all';
+      const pageText = url.searchParams.get('page') || '1';
+      httpErrorIf(search.length > 120, 400, 'نص البحث طويل جدًا.', 'invalid_search');
+      httpErrorIf(!['all', 'action_required', 'pending', 'awaiting_payment', 'confirmed', 'rejected', 'cancelled'].includes(status),
+        400, 'حالة الحجز غير صالحة.', 'invalid_status');
+      httpErrorIf(!/^[1-9]\d{0,5}$/.test(pageText), 400, 'رقم الصفحة غير صالح.', 'invalid_page');
+      const actionRequired = "(b.status='pending' OR (b.payment_method='bank_transfer' AND b.payment_review_status='pending_review'))";
+      const where = ['v.owner_id=?'];
+      const args = [user.id];
+      if (status === 'action_required') where.push(actionRequired);
+      else if (status !== 'all') { where.push('b.status=?'); args.push(status); }
+      if (search) {
+        where.push("ons_booking_search(b.id || ' ' || v.name || ' ' || u.name || ' ' || COALESCE(u.email,''), ?)=1");
+        args.push(search);
+      }
+      const from = `FROM bookings b JOIN venues v ON v.id=b.venue_id JOIN users u ON u.id=b.customer_id WHERE ${where.join(' AND ')}`;
+      const total = db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...args).n;
+      const actionCount = db.prepare(`SELECT COUNT(*) AS n FROM bookings b JOIN venues v ON v.id=b.venue_id
+        WHERE v.owner_id=? AND ${actionRequired}`).get(user.id).n;
+      const pageSize = 50;
+      const page = Math.min(Number(pageText), Math.max(1, Math.ceil(total / pageSize)));
+      const bookings = db.prepare(`SELECT b.*,u.name AS customer,u.email AS customer_email,v.name AS venue,v.city,v.area,v.owner_id,
+          r.rating,r.criteria AS review_criteria,r.message AS review,r.created_at AS reviewed_at
+        FROM bookings b JOIN venues v ON v.id=b.venue_id JOIN users u ON u.id=b.customer_id
+        LEFT JOIN reviews r ON r.booking_id=b.id WHERE ${where.join(' AND ')}
+        ORDER BY b.created_at DESC,b.id DESC LIMIT ? OFFSET ?`)
+        .all(...args, pageSize, (page - 1) * pageSize).map((booking) => formatBooking(booking));
+      return jsonResponse(res, 200, { bookings, total, actionCount, page, pageSize });
+    }
+
+    if (method === 'GET' && pathname === '/api/owner/report') {
+      requireRole(user, ['owner']);
+      const start = url.searchParams.get('start') || '';
+      const end = url.searchParams.get('end') || '';
+      const venueId = url.searchParams.get('venue_id') || '';
+      const pageText = url.searchParams.get('page') || '1';
+      httpErrorIf((start && !isIsoDate(start)) || (end && !isIsoDate(end)) || (start && end && start > end),
+        400, 'تحقق من نطاق تواريخ المناسبات.', 'invalid_date_range');
+      httpErrorIf(!/^[1-9]\d{0,5}$/.test(pageText), 400, 'رقم الصفحة غير صالح.', 'invalid_page');
+      if (venueId) {
+        httpErrorIf(!db.prepare('SELECT 1 FROM venues WHERE id=? AND owner_id=?').get(venueId, user.id),
+          404, 'القاعة غير موجودة أو لا تتبع حسابك.', 'not_found');
+      }
+      const where = ['v.owner_id=?'];
+      const args = [user.id];
+      if (venueId) { where.push('b.venue_id=?'); args.push(venueId); }
+      if (start) { where.push('b.date>=?'); args.push(start); }
+      if (end) { where.push('b.date<=?'); args.push(end); }
+      const from = `FROM bookings b JOIN venues v ON v.id=b.venue_id WHERE ${where.join(' AND ')}`;
+      const counts = db.prepare(`SELECT COUNT(*) AS total,
+        COALESCE(SUM(CASE WHEN b.status='pending' THEN 1 ELSE 0 END),0) AS pending,
+        COALESCE(SUM(CASE WHEN b.status='confirmed' AND b.payment_status='paid' THEN 1 ELSE 0 END),0) AS confirmed_paid
+        ${from}`).get(...args);
+      const currencies = db.prepare(`SELECT b.currency,COUNT(*) AS count,SUM(b.total) AS gross,
+          SUM((b.total-b.deposit-b.rental_refund)*b.commission_rate/100) AS commission,
+          SUM((b.total-b.deposit-b.rental_refund)*(1-b.commission_rate/100)+b.damage_awarded) AS estimated_net
+        ${from} AND b.status='confirmed' AND b.payment_status='paid'
+        GROUP BY b.currency ORDER BY b.currency`).all(...args);
+      const page = Number(pageText);
+      const pageSize = 50;
+      const bookings = db.prepare(`SELECT b.*,u.name AS customer,u.email AS customer_email,v.name AS venue,v.city,v.area,v.owner_id,
+          r.rating,r.criteria AS review_criteria,r.message AS review,r.created_at AS reviewed_at
+        FROM bookings b JOIN venues v ON v.id=b.venue_id JOIN users u ON u.id=b.customer_id
+        LEFT JOIN reviews r ON r.booking_id=b.id WHERE ${where.join(' AND ')}
+        ORDER BY b.created_at DESC,b.id DESC LIMIT ? OFFSET ?`)
+        .all(...args, pageSize, (page - 1) * pageSize).map((booking) => formatBooking(booking));
+      return jsonResponse(res, 200, { counts, currencies, bookings, page, pageSize });
+    }
+
+    if (method === 'GET' && pathname === '/api/owner/calendar') {
+      requireRole(user, ['owner']);
+      const month = url.searchParams.get('month') || '';
+      httpErrorIf(!/^\d{4}-\d{2}$/.test(month) || !isIsoDate(`${month}-01`), 400, 'اختر شهرًا صالحًا.', 'invalid_month');
+      const start = `${month}-01`;
+      const end = `${month}-31`;
+      const bookings = db.prepare(`SELECT b.*,u.name AS customer,u.email AS customer_email,v.name AS venue,v.city,v.area,v.owner_id,
+          r.rating,r.criteria AS review_criteria,r.message AS review,r.created_at AS reviewed_at
+        FROM venues v JOIN bookings b ON b.venue_id=v.id JOIN users u ON u.id=b.customer_id
+        LEFT JOIN reviews r ON r.booking_id=b.id
+        WHERE v.owner_id=? AND b.date>=? AND b.date<=? AND b.status IN ('pending','awaiting_payment','confirmed')
+        ORDER BY b.date,b.start,b.id`).all(user.id, start, end).map((booking) => formatBooking(booking));
+      const blockedDates = db.prepare(`SELECT d.date,v.id AS venue_id,v.name AS venue
+        FROM venues v JOIN venue_unavailable_dates d ON d.venue_id=v.id
+        WHERE v.owner_id=? AND d.date>=? AND d.date<=?
+        ORDER BY d.date,v.name,v.id`).all(user.id, start, end);
+      return jsonResponse(res, 200, { month, bookings, blockedDates });
+    }
+
     if (method === 'GET' && pathname === '/api/availability') {
       requireRole(user, ['customer']);
       const date = url.searchParams.get('date') || '';
-      httpErrorIf(!isIsoDate(date) || date <= todayInTimeZone('Asia/Muscat'), 400, 'اختر تاريخًا مستقبليًا صالحًا.', 'invalid_date');
-      const unavailableVenueIds = new Set(db.prepare(`SELECT DISTINCT venue_id FROM bookings
-        WHERE date=? AND status IN ('pending','awaiting_payment','confirmed')`).all(date).map((row) => row.venue_id));
-      for (const row of db.prepare('SELECT venue_id FROM venue_unavailable_dates WHERE date=?').all(date)) unavailableVenueIds.add(row.venue_id);
-      return jsonResponse(res, 200, { unavailableVenueIds: [...unavailableVenueIds] });
+      const from = url.searchParams.get('from') || '';
+      const to = url.searchParams.get('to') || '';
+      let range;
+      if (date) {
+        httpErrorIf(from || to, 400, 'استخدم تاريخًا واحدًا أو فترة، وليس الاثنين معًا.', 'invalid_date_range');
+        httpErrorIf(!isIsoDate(date) || date <= todayInTimeZone('Asia/Muscat'), 400, 'اختر تاريخًا مستقبليًا صالحًا.', 'invalid_date');
+        range = { start: date, end: date, days: 1 };
+      } else {
+        range = validateCustomerSearchRange(from, to, todayInTimeZone('Asia/Muscat'));
+      }
+      const unavailableDates = db.prepare(`SELECT venue_id,date FROM bookings
+        WHERE date>=? AND date<=? AND status IN ('pending','awaiting_payment','confirmed')
+        UNION
+        SELECT venue_id,date FROM venue_unavailable_dates WHERE date>=? AND date<=?`)
+        .all(range.start, range.end, range.start, range.end);
+      const datesByVenue = new Map();
+      for (const row of unavailableDates) {
+        if (!datesByVenue.has(row.venue_id)) datesByVenue.set(row.venue_id, new Set());
+        datesByVenue.get(row.venue_id).add(row.date);
+      }
+      const unavailableVenueIds = [...datesByVenue]
+        .filter(([, unavailable]) => unavailable.size >= range.days)
+        .map(([venueId]) => venueId);
+      return jsonResponse(res, 200, { unavailableVenueIds });
     }
 
     const venueAvailabilityMatch = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/availability$/);
@@ -3020,11 +3271,20 @@ export async function createRiwaqApp({
       requireRole(user, ['admin', 'owner']);
       const body = await readJson(req);
       httpErrorIf(user.role === 'owner' && body.is_featured !== undefined, 403, 'تمييز القاعات متاح لمدير الموقع فقط.', 'admin_only');
+      httpErrorIf(user.role === 'owner' && ['license_number', 'change_policy', 'installment_details'].some((key) => body[key] !== undefined),
+        403, 'بيانات الترخيص وسياسات العرض متاحة لمدير الموقع فقط.', 'admin_only');
       const name = validateText(body.name, 'اسم القاعة', { max: 120 });
       const location = validateVenueLocation(body.market_code || 'OM', body.governorate, body.city);
       const { city, governorate } = location;
       const area = validateText(body.area, 'المنطقة', { min: 2, max: 120 });
       const type = validateVenueType(db, body.type);
+      const licenseNumber = user.role === 'admin'
+        ? validateText(body.license_number ?? '', 'رقم الترخيص', { min: 0, max: 80 }) : '';
+      const policies = validateText(body.policies ?? '', 'سياسات القاعة', { min: 0, max: 2000 });
+      const changePolicy = user.role === 'admin'
+        ? validateText(body.change_policy ?? '', 'سياسة تعديل الحجز', { min: 0, max: 1000 }) : '';
+      const installmentDetails = user.role === 'admin'
+        ? validateText(body.installment_details ?? '', 'معلومات التقسيط', { min: 0, max: 500 }) : '';
       const coordinates = validateVenueCoordinates(body.latitude, body.longitude);
       const capacity = Number(body.capacity);
       const price = Number(body.price);
@@ -3048,9 +3308,9 @@ export async function createRiwaqApp({
       httpErrorIf(!market, 400, 'السوق غير مفعّل.', 'market_inactive');
       const id = `v-${randomId(12)}`;
       const status = user.role === 'admin' ? (body.status === 'inactive' ? 'inactive' : 'active') : 'review';
-      db.prepare(`INSERT INTO venues(id,governorate,name,city,area,capacity,price,deposit,cancellation_policy,cancellation_days,booking_start,booking_end,packages,latitude,longitude,type,features,market_code,owner_id,status,is_featured,offer_title,offer_description,offer_expires_at,bank_name,bank_account_name,bank_iban,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-        id, governorate, name, city, area, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, type, JSON.stringify(features), market.code,
+      db.prepare(`INSERT INTO venues(id,venue_number,license_number,governorate,name,city,area,capacity,price,deposit,cancellation_policy,cancellation_days,booking_start,booking_end,packages,latitude,longitude,type,features,policies,change_policy,installment_details,market_code,owner_id,status,is_featured,offer_title,offer_description,offer_expires_at,bank_name,bank_account_name,bank_iban,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        id, nextVenueNumber(db), licenseNumber, governorate, name, city, area, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, type, JSON.stringify(features), policies, changePolicy, installmentDetails, market.code,
         user.role === 'owner' ? user.id : null, status, promotion.isFeatured ? 1 : 0, promotion.offerTitle,
         promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, getNow().toISOString(), getNow().toISOString(),
       );
@@ -3067,6 +3327,8 @@ export async function createRiwaqApp({
       assertVenueAccess(user, venue);
       const body = await readJson(req);
       httpErrorIf(user.role === 'owner' && body.is_featured !== undefined, 403, 'تمييز القاعات متاح لمدير الموقع فقط.', 'admin_only');
+      httpErrorIf(user.role === 'owner' && ['license_number', 'change_policy', 'installment_details'].some((key) => body[key] !== undefined),
+        403, 'بيانات الترخيص وسياسات العرض متاحة لمدير الموقع فقط.', 'admin_only');
       const name = body.name === undefined ? venue.name : validateText(body.name, 'اسم القاعة', { max: 120 });
       const city = body.city === undefined ? venue.city : validateText(body.city, 'الولاية', { max: 100 });
       const governorate = body.governorate === undefined
@@ -3077,6 +3339,14 @@ export async function createRiwaqApp({
         : { governorate: venue.governorate, city };
       const area = body.area === undefined ? venue.area : validateText(body.area, 'المنطقة', { min: 2, max: 120 });
       const type = body.type === undefined || body.type === venue.type ? venue.type : validateVenueType(db, body.type);
+      const licenseNumber = user.role === 'admin' && body.license_number !== undefined
+        ? validateText(body.license_number, 'رقم الترخيص', { min: 0, max: 80 }) : venue.license_number;
+      const policies = body.policies === undefined
+        ? venue.policies : validateText(body.policies, 'سياسات القاعة', { min: 0, max: 2000 });
+      const changePolicy = user.role === 'admin' && body.change_policy !== undefined
+        ? validateText(body.change_policy, 'سياسة تعديل الحجز', { min: 0, max: 1000 }) : venue.change_policy;
+      const installmentDetails = user.role === 'admin' && body.installment_details !== undefined
+        ? validateText(body.installment_details, 'معلومات التقسيط', { min: 0, max: 500 }) : venue.installment_details;
       const capacity = body.capacity === undefined ? venue.capacity : Number(body.capacity);
       const price = body.price === undefined ? venue.price : Number(body.price);
       const deposit = body.deposit === undefined ? venue.deposit : validateVenueDeposit(body.deposit);
@@ -3119,12 +3389,37 @@ export async function createRiwaqApp({
       } else if (venue.status === 'review') {
         status = 'review';
       }
-      db.prepare(`UPDATE venues SET governorate=?,name=?,city=?,area=?,type=?,capacity=?,price=?,deposit=?,cancellation_policy=?,cancellation_days=?,booking_start=?,booking_end=?,packages=?,latitude=?,longitude=?,features=?,owner_id=?,status=?,
+      db.prepare(`UPDATE venues SET license_number=?,governorate=?,name=?,city=?,area=?,type=?,capacity=?,price=?,deposit=?,cancellation_policy=?,cancellation_days=?,booking_start=?,booking_end=?,packages=?,latitude=?,longitude=?,features=?,policies=?,change_policy=?,installment_details=?,owner_id=?,status=?,
         is_featured=?,offer_title=?,offer_description=?,offer_expires_at=?,bank_name=?,bank_account_name=?,bank_iban=?,updated_at=? WHERE id=?`)
-        .run(location.governorate, name, location.city, area, type, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, JSON.stringify(features), ownerId, status,
+        .run(licenseNumber, location.governorate, name, location.city, area, type, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, JSON.stringify(features), policies, changePolicy, installmentDetails, ownerId, status,
           promotion.isFeatured ? 1 : 0, promotion.offerTitle, promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, getNow().toISOString(), venue.id);
       saveAudit(db, user.id, `تحديث قاعة «${name}»`);
       return jsonResponse(res, 200, { venue: venueFromRow(db.prepare('SELECT * FROM venues WHERE id=?').get(venue.id)) });
+    }
+
+    match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/unavailable-date-range$/);
+    if (method === 'PUT' && match) {
+      requireRole(user, ['admin', 'owner']);
+      const venue = findVenue(db, match[1]);
+      httpErrorIf(!venue, 404, 'لم يُعثر على القاعة.', 'not_found');
+      assertVenueAccess(user, venue);
+      const body = await readJson(req);
+      const range = validateUnavailableDateRange(body, todayInTimeZone('Asia/Muscat'));
+      const findConflicts = db.prepare(`SELECT DISTINCT date FROM bookings WHERE venue_id=? AND date>=? AND date<=?
+        AND status IN ('pending','awaiting_payment','confirmed') ORDER BY date`);
+      const insert = db.prepare('INSERT OR IGNORE INTO venue_unavailable_dates(venue_id,date,created_at) VALUES(?,?,?)');
+      const remove = db.prepare('DELETE FROM venue_unavailable_dates WHERE venue_id=? AND date>=? AND date<=?');
+      const createdAt = getNow().toISOString();
+      const result = applyUnavailableDateRange(db, range, {
+        findConflicts: () => findConflicts.all(venue.id, range.start, range.end),
+        insertDate: (date) => insert.run(venue.id, date, createdAt),
+        deleteDates: () => remove.run(venue.id, range.start, range.end),
+      });
+      if (result.conflicts) {
+        return jsonResponse(res, 409, { error: 'لم تُحجب الفترة لوجود حجوزات في الأيام التالية.', code: 'date_range_has_bookings', conflictDates: result.conflicts });
+      }
+      saveAudit(db, user.id, `${range.blocked ? 'إغلاق' : 'إتاحة'} الفترة ${range.start} إلى ${range.end} لقاعة «${venue.name}»`);
+      return jsonResponse(res, 200, { venue_id: venue.id, start: range.start, end: range.end, blocked: range.blocked, changed: result.changed });
     }
 
     match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/unavailable-dates$/);
@@ -3262,6 +3557,18 @@ export async function createRiwaqApp({
     }
 
     match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/reviews$/);
+    if (method === 'GET' && match) {
+      requireRole(user, ['customer']);
+      const venue = findVenue(db, match[1]);
+      httpErrorIf(!venue || venue.status !== 'active', 404, 'القاعة غير متاحة.', 'not_found');
+      const reviews = db.prepare(`SELECT rating,criteria,message,created_at FROM reviews
+        WHERE venue_id=? ORDER BY created_at DESC LIMIT 10`).all(venue.id).map((review) => ({
+        ...review,
+        rating: Number(review.rating),
+        criteria: safeJson(review.criteria, {}),
+      }));
+      return jsonResponse(res, 200, { reviews });
+    }
     if (method === 'POST' && match) {
       requireRole(user, ['customer']);
       const venue = findVenue(db, match[1]);
