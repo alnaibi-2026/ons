@@ -1001,9 +1001,9 @@ async function seedDemoAccounts(db, log) {
   const demoUsers = [
     { email: 'demo.owner@riwaq.local', name: 'صاحب القاعه التجريبي', role: 'owner' },
     { email: 'demo.customer@riwaq.local', name: 'العميل التجريبي', role: 'customer' },
-    ...(process.env.NODE_ENV === 'production' ? [] : [
+    ...(process.env.NODE_ENV !== 'production' || process.env.RIWAQ_ALLOW_DEMO_PROVIDER === 'true' ? [
       { email: 'demo.provider@riwaq.local', name: 'مقدم الخدمات التجريبي', role: 'provider' },
-    ]),
+    ] : []),
   ];
   const accounts = {};
 
@@ -1016,7 +1016,8 @@ async function seedDemoAccounts(db, log) {
         id, demo.name, demo.email, await passwordHash(password), demo.role, now(),
       );
       account = { id, role: demo.role };
-      log(`Ons demo ${demo.role}: ${demo.email}\nOne-time password: ${password}\nKeep this password private; it is not saved in a file.`);
+      if (process.env.NODE_ENV === 'production') log(`Ons demo ${demo.role} account created.`);
+      else log(`Ons demo ${demo.role}: ${demo.email}\nOne-time password: ${password}\nKeep this password private; it is not saved in a file.`);
     }
     if (account.role !== demo.role) {
       throw new Error(`The reserved demo account ${demo.email} has an unexpected role.`);
@@ -1870,7 +1871,12 @@ export async function createRiwaqApp({
     const method = req.method || 'GET';
 
     if (method === 'GET' && pathname === '/api/public-config') {
-      return jsonResponse(res, 200, { oneSignalAppId: oneSignalEnabled ? oneSignalAppId : '' });
+      return jsonResponse(res, 200, {
+        oneSignalAppId: oneSignalEnabled ? oneSignalAppId : '',
+        demoProviderEnabled: process.env.NODE_ENV === 'production'
+          ? process.env.RIWAQ_ALLOW_DEMO_PROVIDER === 'true'
+          : false,
+      });
     }
 
     if (method === 'GET' && pathname === '/api/legal-documents') {
@@ -2056,9 +2062,12 @@ export async function createRiwaqApp({
       const body = await readJson(req);
       httpErrorIf(body.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
       httpErrorIf(!['owner', 'customer', 'provider'].includes(body.role), 400, 'اختر أحد أدوار التجربة المتاحة.', 'invalid_demo_role');
-      httpErrorIf(body.role === 'provider' && (process.env.NODE_ENV === 'production'
-        || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)),
-      403, 'حساب مقدم الخدمات التجريبي متاح محليًا فقط.', 'demo_provider_disabled');
+      const localProviderDemo = process.env.NODE_ENV !== 'production'
+        && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+      const productionProviderDemo = process.env.NODE_ENV === 'production'
+        && process.env.RIWAQ_ALLOW_DEMO_PROVIDER === 'true';
+      httpErrorIf(body.role === 'provider' && !localProviderDemo && !productionProviderDemo,
+        403, 'حساب مقدم الخدمات التجريبي غير مفعّل في هذا الموقع.', 'demo_provider_disabled');
       const demoUserId = demoAccounts[body.role];
       let user = db.prepare('SELECT * FROM users WHERE id=?').get(demoUserId);
       if (body.role === 'customer' && user && !user.active && user.email === `deleted+${user.id}@invalid.local`) {

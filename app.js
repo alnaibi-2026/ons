@@ -17,6 +17,7 @@ const state = {
   authMethod: 'email',
   authEmail: '',
   oneSignalConfigured: false,
+  demoProviderEnabled: false,
   compareVenueIds: [],
   comparisonUserId: '',
   discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', sortPrice: '', dateFrom: '', dateTo: '' },
@@ -562,7 +563,7 @@ function renderAuth() {
         <button class="button button-primary button-block" type="submit" ${requestInFlight ? 'disabled' : ''}>${state.authMethod === 'phone' ? 'إرسال رمز التحقق' : state.authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
       </form>
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
-      ${state.authMode === 'login' ? `<section class="demo-login-panel" aria-label="دخول سريع للتجربة"><strong>دخول سريع للتجربة</strong><span>اختر الدور لفتح لوحة تجريبية مباشرة:</span><div class="demo-login-actions"><button class="demo-login-button" type="button" data-action="demo-login" data-role="customer" ${requestInFlight ? 'disabled' : ''}><span>♙</span>العميل</button><button class="demo-login-button" type="button" data-action="demo-login" data-role="owner" ${requestInFlight ? 'disabled' : ''}><span>⌂</span>صاحب قاعه</button>${['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? `<button class="demo-login-button" type="button" data-action="demo-login" data-role="provider" ${requestInFlight ? 'disabled' : ''}><span>☆</span>مقدم الخدمات</button>` : ''}</div><small>حسابات للتجربة ومشتركة على هذا الجهاز؛ لا تضف فيها بيانات شخصية.</small></section>` : ''}
+      ${state.authMode === 'login' ? `<section class="demo-login-panel" aria-label="دخول سريع للتجربة"><strong>دخول سريع للتجربة</strong><span>اختر الدور لفتح لوحة تجريبية مباشرة:</span><div class="demo-login-actions"><button class="demo-login-button" type="button" data-action="demo-login" data-role="customer" ${requestInFlight ? 'disabled' : ''}><span>♙</span>العميل</button><button class="demo-login-button" type="button" data-action="demo-login" data-role="owner" ${requestInFlight ? 'disabled' : ''}><span>⌂</span>صاحب قاعه</button>${state.demoProviderEnabled || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? `<button class="demo-login-button" type="button" data-action="demo-login" data-role="provider" ${requestInFlight ? 'disabled' : ''}><span>☆</span>مقدم الخدمات</button>` : ''}</div><small>حسابات مشتركة للتجربة؛ يستطيع أي شخص لديه الرابط استخدامها. لا تضف بيانات شخصية.</small></section>` : ''}
       <p class="auth-note">للدخول بحسابك الشخصي، أدخل البريد وكلمة المرور. أو اختر أحد الأدوار أعلاه للتجربة السريعة.</p>
       <p class="auth-policy-links">بالمتابعة، اطلع على <button type="button" data-action="privacy-policy">سياسة الخصوصية</button> و<button type="button" data-action="terms">الشروط والأحكام للمستخدم</button>.</p>
     </div><div class="auth-art"><span class="eyebrow">لكل مناسبة، مكان يليق بها</span><h1>حيث تبدأ حكاية الفرح</h1><p>اكتشف قاعات عُمان، احجز بثقة، وكن جزءًا من أجمل الذكريات.</p><span class="auth-art-mark">أنس</span></div></section>`;
@@ -3700,6 +3701,11 @@ async function initializeOneSignal() {
     if (!response.ok) throw new Error('تعذر تحميل إعدادات إشعارات المتصفح.');
     const config = await response.json();
     state.oneSignalConfigured = Boolean(config.oneSignalAppId);
+    const demoProviderEnabled = Boolean(config.demoProviderEnabled);
+    if (state.demoProviderEnabled !== demoProviderEnabled) {
+      state.demoProviderEnabled = demoProviderEnabled;
+      if (!state.user && !state.data) render();
+    }
     if (!state.oneSignalConfigured) return null;
 
     return new Promise((resolve, reject) => {

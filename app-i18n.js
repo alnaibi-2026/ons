@@ -118,7 +118,7 @@
     'العميل': 'Customer',
     'صاحب قاعه': 'Venue owner',
     'مقدم الخدمات': 'Service provider',
-    'حسابات للتجربة ومشتركة على هذا الجهاز؛ لا تضف فيها بيانات شخصية.': 'Demo accounts are shared on this device. Do not add personal information.',
+    'حسابات مشتركة للتجربة؛ يستطيع أي شخص لديه الرابط استخدامها. لا تضف بيانات شخصية.': 'Demo accounts are shared; anyone with the link can use them. Do not add personal information.',
     'للدخول بحسابك الشخصي، أدخل البريد وكلمة المرور. أو اختر أحد الأدوار أعلاه للتجربة السريعة.': 'Sign in with your email and password, or choose a demo role above.',
     'بالاستمرار، اطلع على': 'By continuing, you agree to review the',
     'بالمتابعة، اطلع على': 'By continuing, review the',

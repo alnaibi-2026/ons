@@ -1105,16 +1105,20 @@ test('production requests enforce the host allowlist and secure session cookies'
   const fixture = await createFixture();
   const previousNodeEnv = process.env.NODE_ENV;
   const previousAllowedHosts = process.env.RIWAQ_ALLOWED_HOSTS;
+  const previousDemoProvider = process.env.RIWAQ_ALLOW_DEMO_PROVIDER;
   t.after(async () => {
     await fixture.close();
     if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousNodeEnv;
     if (previousAllowedHosts === undefined) delete process.env.RIWAQ_ALLOWED_HOSTS;
     else process.env.RIWAQ_ALLOWED_HOSTS = previousAllowedHosts;
+    if (previousDemoProvider === undefined) delete process.env.RIWAQ_ALLOW_DEMO_PROVIDER;
+    else process.env.RIWAQ_ALLOW_DEMO_PROVIDER = previousDemoProvider;
   });
 
   process.env.NODE_ENV = 'production';
   process.env.RIWAQ_ALLOWED_HOSTS = new URL(fixture.baseUrl).host;
+  process.env.RIWAQ_ALLOW_DEMO_PROVIDER = 'false';
   const blockedHost = await new Promise((resolve, reject) => {
     const request = httpRequest(fixture.baseUrl, { headers: { host: 'attacker.example.test' } }, (response) => {
       response.resume();
@@ -1136,9 +1140,40 @@ test('production requests enforce the host allowlist and secure session cookies'
   assert.equal(cookies.length, 2);
   assert.match(cookies[0], /; HttpOnly;.*; Secure$/);
   assert.match(cookies[1], /; Secure$/);
+  const publicConfig = await fixture.client().request('/api/public-config');
+  assert.equal(publicConfig.body.demoProviderEnabled, false);
   const providerDemo = await fixture.client().request('/api/auth/demo-login', { method: 'POST', body: { role: 'provider' } });
   assert.equal(providerDemo.status, 403);
   assert.equal(providerDemo.body.code, 'demo_provider_disabled');
+});
+
+test('production provider demo login is available when explicitly enabled', async (t) => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousAllowedHosts = process.env.RIWAQ_ALLOWED_HOSTS;
+  const previousDemoProvider = process.env.RIWAQ_ALLOW_DEMO_PROVIDER;
+  process.env.NODE_ENV = 'production';
+  process.env.RIWAQ_ALLOW_DEMO_PROVIDER = 'true';
+  const fixture = await createFixture();
+  process.env.RIWAQ_ALLOWED_HOSTS = new URL(fixture.baseUrl).host;
+  t.after(async () => {
+    await fixture.close();
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousAllowedHosts === undefined) delete process.env.RIWAQ_ALLOWED_HOSTS;
+    else process.env.RIWAQ_ALLOWED_HOSTS = previousAllowedHosts;
+    if (previousDemoProvider === undefined) delete process.env.RIWAQ_ALLOW_DEMO_PROVIDER;
+    else process.env.RIWAQ_ALLOW_DEMO_PROVIDER = previousDemoProvider;
+  });
+
+  const publicConfig = await fixture.client().request('/api/public-config');
+  assert.equal(publicConfig.status, 200);
+  assert.equal(publicConfig.body.demoProviderEnabled, true);
+  const login = await fixture.client().request('/api/auth/demo-login', {
+    method: 'POST',
+    body: { role: 'provider' },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.role, 'provider');
 });
 
 test('one-click demo login issues isolated sessions for each supported role', async (t) => {
