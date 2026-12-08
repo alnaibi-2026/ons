@@ -31,3 +31,7 @@ Customers can open **Event details** from their venue bookings or the request co
 The admin payment page can store Thawani **test** keys using AES-256-GCM. Set `RIWAQ_THAWANI_ENCRYPTION_KEY` to a stable, randomly generated 32-byte base64 key in the server's secret configuration before saving credentials. Back up this key separately from the database; losing it makes stored credentials unreadable. Use HTTPS for any non-local deployment and restrict access to administrators.
 
 This is credential storage only: it does not check the keys, create checkout sessions, process payments, handle webhooks, or enable real payments. The existing payment simulation remains unchanged. Do not enter live keys until a complete integration is implemented and verified with Thawani.
+
+## Hostinger Node.js deployment
+
+Use Node.js 24 and `hostinger-entry.js` as the application entry file. Configure the production variables from `.env.example` in Hostinger's environment settings, including the HTTPS host, a non-local admin email, a unique admin password, and absolute persistent paths for the database and uploads. Keep payments in sandbox mode and never upload `.env`.

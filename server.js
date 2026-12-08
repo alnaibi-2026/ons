@@ -4064,7 +4064,7 @@ function validateProductionConfiguration() {
   }
 }
 
-async function start() {
+export async function start() {
   validateProductionConfiguration();
   let paymentProvider;
   if (process.env.RIWAQ_PAYMENT_MODE === 'external') {
