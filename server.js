@@ -1,10 +1,12 @@
-import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import nodemailer from 'nodemailer';
+import { Configuration, SendApi } from 'hostinger-mail-api-sdk';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 import { createThawaniCredentialStore, ensureThawaniSchema } from './enterprise/thawani.js';
 
@@ -24,7 +26,7 @@ function sessionScope(req) {
   return req.headers[PANEL_HEADER] === 'admin' ? 'admin' : 'public';
 }
 const MAX_JSON_BYTES = 48 * 1024;
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const REVIEW_CATEGORY_KEYS = ['staff_interaction', 'facilities_services', 'cleanliness', 'location', 'photo_accuracy', 'owner_response_time'];
@@ -88,6 +90,41 @@ function hash(value) {
 function secureEqual(left, right) {
   if (typeof left !== 'string' || typeof right !== 'string' || left.length !== right.length) return false;
   return timingSafeEqual(Buffer.from(left), Buffer.from(right));
+}
+
+function otpReceiptSecret() {
+  return process.env.RIWAQ_OTP_SECRET || process.env.RIWAQ_ADMIN_PASSWORD || 'ons-otp-verification-v1';
+}
+
+function createOtpReceipt({ channel, identifier, code, expiresAt }) {
+  const payload = Buffer.from(JSON.stringify({
+    v: 1,
+    channel,
+    identifier,
+    codeHash: hash(code),
+    expiresAt,
+  })).toString('base64url');
+  const signature = createHmac('sha256', otpReceiptSecret()).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+function validateOtpReceipt(receipt, channel, identifier, code) {
+  if (typeof receipt !== 'string') return false;
+  const parts = receipt.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, signature] = parts;
+  const expected = createHmac('sha256', otpReceiptSecret()).update(payload).digest('base64url');
+  if (!secureEqual(signature, expected)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return data.v === 1
+      && data.channel === channel
+      && data.identifier === identifier
+      && data.expiresAt > Math.floor(getNow().getTime() / 1000)
+      && secureEqual(data.codeHash, hash(code));
+  } catch {
+    return false;
+  }
 }
 
 function secureCookieAttribute() {
@@ -189,7 +226,7 @@ async function sendTwilioSms({ identifier, code, config, fetchImpl, allowDevelop
   const hasConfiguration = Boolean(accountSid || authToken || fromNumber || messagingServiceSid);
   if (!hasConfiguration && allowDevelopmentCode) return { sent: false, development: true };
   if (!accountSid || !authToken || Boolean(fromNumber) === Boolean(messagingServiceSid)) {
-    throw new HttpError(503, 'إعدادات إرسال SMS غير مكتملة. راجع إعداد Twilio.', 'sms_not_configured');
+    throw new HttpError(503, 'خدمة إرسال SMS غير مفعّلة. استخدم البريد الإلكتروني للتسجيل أو فعّل Twilio في إعدادات الاستضافة.', 'sms_not_configured');
   }
   if (!/^AC[0-9a-f]{32}$/i.test(accountSid)
       || (fromNumber && !/^\+[1-9]\d{7,14}$/.test(fromNumber))
@@ -220,9 +257,78 @@ async function sendTwilioSms({ identifier, code, config, fetchImpl, allowDevelop
   return { sent: true, development: false };
 }
 
-function validatePassword(password) {
-  if (typeof password !== 'string' || password.length < 12 || password.length > 200) {
-    throw new HttpError(400, 'يجب أن تتكون كلمة المرور من 12 حرفًا على الأقل.', 'invalid_password');
+async function sendEmailOtp({ identifier, code, fetchImpl }) {
+  const mailApiToken = String(process.env.HOSTINGER_MAIL_API_TOKEN || '').trim();
+  const mailboxResourceId = String(process.env.HOSTINGER_MAILBOX_RESOURCE_ID || '').trim();
+  if (mailApiToken && mailboxResourceId) {
+    try {
+      const configuration = new Configuration({ accessToken: mailApiToken });
+      await new SendApi(configuration).sendEmail(mailboxResourceId, {
+        to: [identifier],
+        displayName: 'ONS',
+        subject: 'رمز التحقق لتسجيل الدخول إلى أنس',
+        text: `رمز التحقق هو ${code}. صالح لمدة 10 دقائق ولا تشارك الرمز مع أي شخص.`,
+      });
+      return { sent: true, development: false };
+    } catch {
+      throw new HttpError(502, 'رفضت خدمة بريد Hostinger إرسال رمز التحقق. حاول مرة أخرى.', 'email_delivery_failed');
+    }
+  }
+  const smtpHost = String(process.env.SMTP_HOST || '').trim();
+  const smtpUser = String(process.env.SMTP_USER || '').trim();
+  const smtpPassword = String(process.env.SMTP_PASSWORD || '').trim();
+  if (smtpHost && smtpUser && smtpPassword) {
+    const port = Number(process.env.SMTP_PORT || 465);
+    const secure = process.env.SMTP_SECURE === undefined
+      ? port === 465
+      : process.env.SMTP_SECURE === 'true';
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port,
+      secure,
+      auth: { user: smtpUser, pass: smtpPassword },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+    });
+    try {
+      await transporter.sendMail({
+        from: String(process.env.MAIL_FROM || smtpUser),
+        to: identifier,
+        subject: 'رمز التحقق لتسجيل الدخول إلى أنس',
+        text: `رمز التحقق هو ${code}. صالح لمدة 10 دقائق ولا تشارك الرمز مع أي شخص.`,
+      });
+      return { sent: true, development: false };
+    } catch {
+      throw new HttpError(502, 'رفض خادم SMTP إرسال رمز التحقق. تحقق من إعدادات حساب البريد وحاول مرة أخرى.', 'email_delivery_failed');
+    }
+  }
+  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+  const from = String(process.env.RESEND_FROM || 'ONS <noreply@alaq.site>').trim();
+  if (!apiKey) {
+    throw new HttpError(503, 'خدمة إرسال البريد غير مفعّلة على الخادم. استخدم رقم الهاتف أو راجع إعداد مزود البريد.', 'email_not_configured');
+  }
+  const response = await fetchImpl('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: [identifier],
+      subject: 'رمز التحقق لتسجيل الدخول إلى أنس',
+      text: `رمز التحقق هو ${code}. صالح لمدة 10 دقائق ولا تشارك الرمز مع أي شخص.`,
+    }),
+  });
+  if (!response.ok) {
+    throw new HttpError(502, 'رفض مزود البريد إرسال رمز التحقق. حاول مرة أخرى أو استخدم رقم الهاتف.', 'email_delivery_failed');
+  }
+  return { sent: true, development: false };
+}
+
+function validatePassword(password, minimum = 8) {
+  if (typeof password !== 'string' || password.length < minimum || password.length > 200) {
+    throw new HttpError(400, `يجب أن تتكون كلمة المرور من ${minimum} حروف على الأقل.`, 'invalid_password');
   }
 }
 
@@ -456,6 +562,62 @@ function createSchema(db) {
       role TEXT NOT NULL CHECK (role IN ('admin', 'owner', 'customer', 'provider')),
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS owner_applications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      owner_type TEXT NOT NULL,
+      owner_full_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      bank_name TEXT NOT NULL,
+      bank_account_number TEXT NOT NULL,
+      bank_alias TEXT NOT NULL,
+      bank_iban TEXT NOT NULL DEFAULT '',
+      account_holder_english TEXT NOT NULL,
+      venue_name_ar TEXT NOT NULL,
+      venue_name_en TEXT NOT NULL,
+      venue_description_ar TEXT NOT NULL DEFAULT '',
+      venue_description_en TEXT NOT NULL DEFAULT '',
+      property_email TEXT NOT NULL DEFAULT '',
+      license_number TEXT NOT NULL,
+      contact_phone_1 TEXT NOT NULL,
+      contact_phone_2 TEXT NOT NULL DEFAULT '',
+      property_type TEXT NOT NULL,
+      country TEXT NOT NULL,
+      governorate TEXT NOT NULL,
+      city TEXT NOT NULL,
+      village TEXT NOT NULL,
+      map_url TEXT NOT NULL,
+      latitude REAL,
+      longitude REAL,
+      venue_area REAL NOT NULL,
+      rooms INTEGER NOT NULL,
+      bathrooms INTEGER NOT NULL,
+      amenities TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS provider_applications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      provider_full_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      service_type TEXT NOT NULL,
+      bank_name TEXT NOT NULL,
+      bank_account_number TEXT NOT NULL,
+      bank_alias TEXT NOT NULL,
+      bank_iban TEXT NOT NULL DEFAULT '',
+      account_holder_english TEXT NOT NULL,
+      has_commercial_record INTEGER NOT NULL CHECK (has_commercial_record IN (0,1)),
+      commercial_record_number TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS platform_settings (
@@ -805,6 +967,18 @@ function createSchema(db) {
     );
   `);
   migrateUserRoles(db);
+  for (const [table, definitions] of [
+    ['owner_applications', [
+      ['property_email', "TEXT NOT NULL DEFAULT ''"],
+    ]],
+  ]) {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) {
+      const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+      for (const [name, definition] of definitions) {
+        if (!columns.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      }
+    }
+  }
   for (const table of ['provider_services', 'service_bookings']) {
     const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
     for (const column of ['vehicle_type', 'decoration_package']) {
@@ -1446,9 +1620,14 @@ function loadBootstrap(db, user, currentTime = new Date()) {
         venue.area = '';
       }
     }
+    if (user.is_guest) {
+      delete venue.bank_name;
+      delete venue.bank_account_name;
+      delete venue.bank_iban;
+    }
     return {
       ...venue,
-      media: mediaByVenue.get(row.id) || [],
+      media: (mediaByVenue.get(row.id) || []).filter((item) => !user.is_guest || item.kind === 'image'),
       ...(user.role === 'owner' ? { blocked_dates: blockedDatesByVenue.get(row.id) || [] } : {}),
     };
   });
@@ -1546,12 +1725,20 @@ function loadBootstrap(db, user, currentTime = new Date()) {
   const ownerPayouts = loadOwnerPayouts(db, user);
   const serviceBalances = loadServiceBalances(db, user, currentTime);
   const servicePayouts = loadServicePayouts(db, user);
+  const ownerApplications = user.role === 'admin'
+    ? db.prepare(`SELECT a.*,u.name AS account_name,u.email AS account_email,u.active AS account_active
+        FROM owner_applications a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC`).all()
+    : [];
+  const providerApplications = user.role === 'admin'
+    ? db.prepare(`SELECT a.*,u.name AS account_name,u.email AS account_email,u.active AS account_active
+        FROM provider_applications a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC`).all()
+    : [];
   return {
     user, venues, bookings, markets, venueTypes: loadVenueTypes(db), favorites, notifications, ads,
     servicePricingVersion: 1,
     paymentGateways: loadPaymentGateways(db, user),
     supportTickets: [...supportTickets, ...contactMessages].sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    users, audit, counts, paymentAttempts, payoutBalances, ownerPayouts, serviceBalances, servicePayouts,
+    users, audit, ownerApplications, providerApplications, counts, paymentAttempts, payoutBalances, ownerPayouts, serviceBalances, servicePayouts,
     providerCategories: user.role === 'provider'
       ? db.prepare('SELECT category FROM provider_categories WHERE user_id=? ORDER BY category').all(user.id).map((row) => row.category)
       : user.role === 'admin'
@@ -1627,6 +1814,7 @@ const PANEL_FILES = {
   '/admin/': ['admin/index.html', 'text/html; charset=utf-8'],
   '/admin/admin.css': ['admin/admin.css', 'text/css; charset=utf-8'],
   '/admin/admin.js': ['admin/admin.js', 'text/javascript; charset=utf-8'],
+  '/admin/write-excel-file.min.js': ['node_modules/write-excel-file/bundle/write-excel-file.min.js', 'text/javascript; charset=utf-8'],
 };
 
 function renderStaticFile(res, pathname, host = '') {
@@ -1810,8 +1998,15 @@ export async function createRiwaqApp({
         allowDevelopmentCode: process.env.RIWAQ_SHOW_DEV_OTP === 'true',
       });
     }
-    console.log(`Ons verification code for ${identifier}: ${code}`);
-    return { sent: true, development: process.env.RIWAQ_SHOW_DEV_OTP === 'true' };
+    if (process.env.NODE_ENV !== 'production' && process.env.RIWAQ_SHOW_DEV_OTP === 'true') {
+      console.log(`Ons verification code for ${identifier}: ${code}`);
+      return { sent: false, development: true };
+    }
+    if (process.env.NODE_ENV !== 'production' && !process.env.RESEND_API_KEY) {
+      console.log(`Ons verification code for ${identifier}: ${code}`);
+      return { sent: false, development: true };
+    }
+    return sendEmailOtp({ identifier, code, fetchImpl: globalThis.fetch });
   });
 
   async function sendOneSignalPush(userId, title, detail) {
@@ -1873,9 +2068,16 @@ export async function createRiwaqApp({
     if (method === 'GET' && pathname === '/api/public-config') {
       return jsonResponse(res, 200, {
         oneSignalAppId: oneSignalEnabled ? oneSignalAppId : '',
+        demoAccountsEnabled: process.env.NODE_ENV !== 'production'
+          || process.env.RIWAQ_ALLOW_DEMO_ACCOUNTS === 'true',
         demoProviderEnabled: process.env.NODE_ENV === 'production'
-          ? process.env.RIWAQ_ALLOW_DEMO_PROVIDER === 'true'
+          ? process.env.RIWAQ_ALLOW_DEMO_ACCOUNTS === 'true'
+            && process.env.RIWAQ_ALLOW_DEMO_PROVIDER === 'true'
           : false,
+        phoneLoginEnabled: process.env.NODE_ENV !== 'production'
+          || Boolean(process.env.TWILIO_ACCOUNT_SID
+            && process.env.TWILIO_AUTH_TOKEN
+            && (process.env.TWILIO_FROM_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)),
       });
     }
 
@@ -1886,15 +2088,24 @@ export async function createRiwaqApp({
     if (method === 'POST' && pathname === '/api/auth/otp/request') {
       const body = await readJson(req);
       const channel = body.channel;
+      httpErrorIf(channel === 'phone', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
       const purpose = ['login', 'register', 'verify'].includes(body.purpose) ? body.purpose : 'login';
-      httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_verification_channel');
+      httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
+      if (purpose === 'register') {
+        httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=1').get(normalizeEmail(body.identifier)),
+          409, 'يوجد حساب مسجل بهذا البريد بالفعل. سجّل الدخول بدلاً من إنشاء حساب جديد.', 'email_exists');
+      }
+      if (purpose !== 'register') {
+        httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=0').get(identifier),
+          403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
+      }
       const identifier = channel === 'email'
         ? normalizeEmail(body.identifier)
         : normalizePhone(body.identifier);
       httpErrorIf(channel === 'email' && (!EMAIL_PATTERN.test(identifier) || identifier.length > 254),
         400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
       httpErrorIf(channel === 'phone' && !/^\+968\d{8}$/.test(identifier),
-        400, 'أدخل رقمًا عُمانيًا بصيغة +968XXXXXXXX.', 'invalid_phone');
+        400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
       const identifierHash = hash(`${channel}:${identifier}`);
       db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
       const code = String(randomInt(100000, 1000000));
@@ -1912,6 +2123,12 @@ export async function createRiwaqApp({
       }
       const response = { sent: delivery?.sent ?? true, channel, expires_in: 600 };
       if (delivery?.development) response.dev_code = code;
+      response.otp_receipt = createOtpReceipt({
+        channel,
+        identifier,
+        code,
+        expiresAt: Math.floor(now.getTime() / 1000) + 600,
+      });
       return jsonResponse(res, 200, response);
     }
 
@@ -1920,8 +2137,32 @@ export async function createRiwaqApp({
       const channel = body.channel;
       const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier);
       const code = String(body.code || '').trim();
-      httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_verification_channel');
+      httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
       httpErrorIf(!/^\d{6}$/.test(code), 400, 'رمز التحقق مكوّن من 6 أرقام.', 'invalid_verification_code');
+      if (channel === 'email') {
+        httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=0').get(identifier),
+          403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
+      }
+      if (validateOtpReceipt(body.otp_receipt, channel, identifier, code)) {
+        db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
+        let verifiedUser = channel === 'email'
+          ? db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(identifier)
+          : db.prepare('SELECT * FROM users WHERE phone=? AND active=1').get(identifier);
+        if (verifiedUser) {
+          httpErrorIf(verifiedUser.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
+          if (body.role) {
+            httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
+            httpErrorIf(verifiedUser.role !== body.role, 403, 'نوع الحساب لا يطابق حسابك المسجل.', 'role_mismatch');
+          }
+          if (channel === 'email') db.prepare('UPDATE users SET email_verified=1 WHERE id=?').run(verifiedUser.id);
+          else db.prepare('UPDATE users SET phone_verified=1 WHERE id=?').run(verifiedUser.id);
+          verifiedUser = db.prepare('SELECT * FROM users WHERE id=?').get(verifiedUser.id);
+          const session = startSession(db, verifiedUser.id);
+          saveAudit(db, verifiedUser.id, `تسجيل دخول بالتحقق عبر ${channel}`);
+          return jsonResponse(res, 200, { user: asPublicUser(verifiedUser), csrf: session.csrf, verified: true }, { 'Set-Cookie': session.cookies });
+        }
+        return jsonResponse(res, 200, { verified: true, channel, identifier, new_account: true });
+      }
       const identifierHash = hash(`${channel}:${identifier}`);
       const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
         .get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
@@ -1936,6 +2177,10 @@ export async function createRiwaqApp({
         : db.prepare('SELECT * FROM users WHERE phone=? AND active=1').get(identifier);
       if (user) {
         httpErrorIf(user.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
+        if (body.role) {
+          httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
+          httpErrorIf(user.role !== body.role, 403, 'نوع الحساب لا يطابق حسابك المسجل.', 'role_mismatch');
+        }
         db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
         if (channel === 'email') db.prepare('UPDATE users SET email_verified=1 WHERE id=?').run(user.id);
         else db.prepare('UPDATE users SET phone_verified=1 WHERE id=?').run(user.id);
@@ -1952,36 +2197,167 @@ export async function createRiwaqApp({
       const channel = body.channel;
       const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier);
       const code = String(body.code || '').trim();
-      httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر طريقة تسجيل صالحة.', 'invalid_verification_channel');
+      httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
       httpErrorIf(!/^\d{6}$/.test(code), 400, 'رمز التحقق مكوّن من 6 أرقام.', 'invalid_verification_code');
       const identifierHash = hash(`${channel}:${identifier}`);
-      const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
-        .get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
-      httpErrorIf(!record, 400, 'رمز التحقق غير صحيح أو منتهي. اطلب رمزًا جديدًا.', 'invalid_verification_code');
-      httpErrorIf(record.attempts >= 5, 429, 'تجاوزت محاولات رمز التحقق. اطلب رمزًا جديدًا.', 'otp_attempts');
-      if (!secureEqual(hash(code), record.code_hash)) {
-        db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
-        throw new HttpError(400, 'رمز التحقق غير صحيح.', 'invalid_verification_code');
+      if (validateOtpReceipt(body.otp_receipt, channel, identifier, code)) {
+        db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
+      } else {
+        const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
+          .get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
+        httpErrorIf(!record, 400, 'رمز التحقق غير صحيح أو منتهي. اطلب رمزًا جديدًا.', 'invalid_verification_code');
+        httpErrorIf(record.attempts >= 5, 429, 'تجاوزت محاولات رمز التحقق. اطلب رمزًا جديدًا.', 'otp_attempts');
+        if (!secureEqual(hash(code), record.code_hash)) {
+          db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
+          throw new HttpError(400, 'رمز التحقق غير صحيح.', 'invalid_verification_code');
+        }
       }
       const name = validateText(body.name, 'الاسم', { min: 2, max: 80 });
       httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
+      let ownerApplication = null;
+      let providerApplication = null;
+      if (body.role === 'owner' && body.application) {
+        const application = body.application || {};
+        const requiredOwnerFields = ['owner_type','owner_full_name','owner_phone','bank_name','bank_account_number','bank_alias','account_holder_english','venue_name_ar','venue_name_en','property_email','license_number','contact_phone_1','property_type','country','governorate','city','village','map_url','venue_area','rooms','bathrooms','amenities'];
+        for (const field of requiredOwnerFields) {
+          httpErrorIf(application[field] === undefined || String(application[field]).trim() === '', 400, 'أكمل جميع حقول طلب صاحب القاعة الإجبارية.', 'owner_application_incomplete');
+        }
+        httpErrorIf(!['company','individual'].includes(application.owner_type), 400, 'نوع المالك غير صالح.', 'invalid_owner_type');
+        const ownerFullName = String(application.owner_full_name).trim();
+        httpErrorIf(ownerFullName.split(/\s+/).length < 3, 400, 'اكتب الاسم الثلاثي للمالك.', 'invalid_owner_name');
+        const normalizedOwnerPhone = normalizePhone(application.owner_phone);
+        httpErrorIf(!/^\+968\d{8}$/.test(normalizedOwnerPhone), 400, 'رقم هاتف المالك العُماني غير صالح.', 'invalid_owner_phone');
+        const propertyEmail = normalizeEmail(application.property_email);
+        httpErrorIf(!EMAIL_PATTERN.test(propertyEmail) || propertyEmail.length > 254, 400, 'البريد الإلكتروني للعقار غير صالح.', 'invalid_property_email');
+        const venueArea = Number(application.venue_area);
+        const rooms = Number(application.rooms);
+        const bathrooms = Number(application.bathrooms);
+        httpErrorIf(!Number.isFinite(venueArea) || venueArea < 1, 400, 'مساحة القاعة غير صالحة.', 'invalid_venue_area');
+        httpErrorIf(!Number.isSafeInteger(rooms) || rooms < 0, 400, 'عدد الغرف غير صالح.', 'invalid_rooms');
+        httpErrorIf(!Number.isSafeInteger(bathrooms) || bathrooms < 1, 400, 'عدد دورات المياه غير صالح.', 'invalid_bathrooms');
+        ownerApplication = {
+          owner_type: application.owner_type,
+          owner_full_name: ownerFullName,
+          phone: normalizedOwnerPhone,
+          bank_name: validateText(application.bank_name, 'اسم البنك', { min: 2, max: 120 }),
+          bank_account_number: validateText(application.bank_account_number, 'رقم الحساب البنكي', { min: 3, max: 80 }),
+          bank_alias: validateText(application.bank_alias, 'الاسم المستعار', { min: 2, max: 120 }),
+          bank_iban: String(application.bank_iban || '').trim().replace(/\s+/g, '').toUpperCase(),
+          account_holder_english: validateText(application.account_holder_english, 'اسم صاحب الحساب بالإنجليزية', { min: 2, max: 120 }),
+          venue_name_ar: validateText(application.venue_name_ar, 'اسم القاعة بالعربية', { min: 2, max: 120 }),
+          venue_name_en: validateText(application.venue_name_en, 'اسم القاعة بالإنجليزية', { min: 2, max: 120 }),
+          venue_description_ar: String(application.venue_description_ar || '').trim().slice(0, 2000),
+          venue_description_en: String(application.venue_description_en || '').trim().slice(0, 2000),
+          property_email: propertyEmail,
+          license_number: validateText(application.license_number, 'رقم الترخيص', { min: 2, max: 80 }),
+          contact_phone_1: validateText(application.contact_phone_1, 'رقم التواصل 1', { min: 8, max: 30 }),
+          contact_phone_2: String(application.contact_phone_2 || '').trim().slice(0, 30),
+          property_type: validateText(application.property_type, 'نوع العقار', { min: 2, max: 80 }),
+          country: validateText(application.country, 'الدولة', { min: 2, max: 80 }),
+          governorate: validateText(application.governorate, 'المحافظة', { min: 2, max: 80 }),
+          city: validateText(application.city, 'المدينة', { min: 2, max: 80 }),
+          village: validateText(application.village, 'القرية', { min: 2, max: 80 }),
+          map_url: validateText(application.map_url, 'الموقع على الخريطة', { min: 8, max: 1000 }),
+          venue_area: venueArea,
+          rooms,
+          bathrooms,
+          amenities: validateText(application.amenities, 'المرافق الأخرى', { min: 2, max: 1000 }),
+        };
+        httpErrorIf(ownerApplication.bank_iban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(ownerApplication.bank_iban), 400, 'رقم الآيبان غير صالح.', 'invalid_iban');
+      }
+      if (body.role === 'provider' && body.application) {
+        const application = body.application;
+        const requiredFields = ['provider_full_name','provider_phone','provider_service_type','provider_bank_name','provider_bank_account_number','provider_bank_alias','provider_account_holder_english','has_commercial_record'];
+        for (const field of requiredFields) {
+          httpErrorIf(application[field] === undefined || String(application[field]).trim() === '', 400, 'أكمل جميع حقول طلب مقدم الخدمة الإجبارية.', 'provider_application_incomplete');
+        }
+        const fullName = validateText(application.provider_full_name, 'اسم مقدم الخدمة الثلاثي', { min: 5, max: 120 });
+        httpErrorIf(fullName.split(/\s+/).length < 3, 400, 'اكتب الاسم الثلاثي لمقدم الخدمة.', 'invalid_provider_name');
+        const providerPhone = normalizePhone(application.provider_phone);
+        httpErrorIf(!/^\+968\d{8}$/.test(providerPhone), 400, 'رقم هاتف مقدم الخدمة العُماني غير صالح.', 'invalid_provider_phone');
+        httpErrorIf(!PROVIDER_CATEGORIES.has(application.provider_service_type), 400, 'اختر نوع خدمة صالحًا.', 'invalid_provider_service_type');
+        const hasCommercialRecord = application.has_commercial_record === 'yes';
+        httpErrorIf(application.has_commercial_record !== 'yes' && application.has_commercial_record !== 'no',
+          400, 'اختر هل تمتلك سجلًا تجاريًا.', 'invalid_commercial_record_answer');
+        const commercialRecordNumber = validateText(application.commercial_record_number || '', 'رقم السجل التجاري', { min: hasCommercialRecord ? 2 : 0, max: 80 });
+        httpErrorIf(hasCommercialRecord && !commercialRecordNumber, 400, 'رقم السجل التجاري إلزامي عند الإجابة بنعم.', 'commercial_record_number_required');
+        const bankIban = String(application.provider_bank_iban || '').trim().replace(/\s+/g, '').toUpperCase();
+        httpErrorIf(bankIban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(bankIban), 400, 'رقم الآيبان غير صالح.', 'invalid_iban');
+        providerApplication = {
+          full_name: fullName,
+          phone: providerPhone,
+          service_type: application.provider_service_type,
+          bank_name: validateText(application.provider_bank_name, 'اسم البنك', { min: 2, max: 120 }),
+          bank_account_number: validateText(application.provider_bank_account_number, 'رقم الحساب البنكي', { min: 3, max: 80 }),
+          bank_alias: validateText(application.provider_bank_alias, 'الاسم المستعار', { min: 2, max: 120 }),
+          bank_iban: bankIban,
+          account_holder_english: validateText(application.provider_account_holder_english, 'اسم صاحب الحساب بالإنجليزية', { min: 2, max: 120 }),
+          has_commercial_record: hasCommercialRecord,
+          commercial_record_number: commercialRecordNumber,
+        };
+      }
+      let phone = '';
+      if (channel === 'email') {
+        if (body.phone !== undefined && String(body.phone).trim()) {
+          phone = normalizePhone(body.phone);
+          httpErrorIf(!/^\+968\d{8}$/.test(phone),           400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
+          httpErrorIf(db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone), 409, 'يوجد حساب بهذا الرقم بالفعل.', 'phone_exists');
+        }
+      }
       const id = randomId();
       const password = typeof body.password === 'string' ? body.password : randomId(24);
-      validatePassword(password);
+      validatePassword(password, loadPlatformSettings(db).password_min_length);
       const secret = await passwordHash(password);
       const created = getNow().toISOString();
       const email = channel === 'email' ? identifier : `${randomId(12)}@phone.invalid`;
-      const phone = channel === 'phone' ? identifier : '';
+      if (channel === 'phone') phone = identifier;
       httpErrorIf(channel === 'email' && db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
       httpErrorIf(channel === 'phone' && db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone), 409, 'يوجد حساب بهذا الرقم بالفعل.', 'phone_exists');
       try {
-        db.prepare(`INSERT INTO users(id,name,email,password_hash,role,phone,email_verified,phone_verified,created_at)
-          VALUES(?,?,?,?,?,?,?,?,?)`).run(id, name, email, secret, body.role, phone, channel === 'email' ? 1 : 0, channel === 'phone' ? 1 : 0, created);
+        db.prepare(`INSERT INTO users(id,name,email,password_hash,role,active,phone,email_verified,phone_verified,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, name, email, secret, body.role, (ownerApplication || providerApplication) ? 0 : 1, phone, channel === 'email' ? 1 : 0, channel === 'phone' || (channel === 'email' && phone) ? 1 : 0, created);
       } catch (error) {
         if (String(error.message).includes('UNIQUE constraint failed')) {
           throw new HttpError(409, channel === 'email' ? 'يوجد حساب بهذا البريد بالفعل.' : 'يوجد حساب بهذا الرقم بالفعل.', channel === 'email' ? 'email_exists' : 'phone_exists');
         }
         throw error;
+      }
+      if (body.role === 'owner' && ownerApplication) {
+        const applicationId = randomId();
+        db.prepare(`INSERT INTO owner_applications(
+          id,user_id,owner_type,owner_full_name,phone,bank_name,bank_account_number,bank_alias,bank_iban,
+          account_holder_english,venue_name_ar,venue_name_en,venue_description_ar,venue_description_en,
+          license_number,contact_phone_1,contact_phone_2,property_type,country,governorate,
+          city,village,map_url,latitude,longitude,venue_area,rooms,bathrooms,amenities,status,created_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          applicationId, id, ownerApplication.owner_type, ownerApplication.owner_full_name, ownerApplication.phone,
+          ownerApplication.bank_name, ownerApplication.bank_account_number, ownerApplication.bank_alias, ownerApplication.bank_iban,
+          ownerApplication.account_holder_english, ownerApplication.venue_name_ar, ownerApplication.venue_name_en,
+          ownerApplication.venue_description_ar, ownerApplication.venue_description_en,
+          ownerApplication.license_number, ownerApplication.contact_phone_1, ownerApplication.contact_phone_2,
+          ownerApplication.property_type, ownerApplication.country, ownerApplication.governorate, ownerApplication.city,
+          ownerApplication.village, ownerApplication.map_url, null, null, ownerApplication.venue_area,
+          ownerApplication.rooms, ownerApplication.bathrooms, ownerApplication.amenities, 'pending', created,
+        );
+        db.prepare('UPDATE owner_applications SET property_email=? WHERE id=?').run(ownerApplication.property_email, applicationId);
+        saveAudit(db, id, 'إرسال طلب تسجيل صاحب قاعة وبانتظار موافقة الإدارة');
+        notifyAdmins(db, 'طلب انضمام صاحب قاعة جديد', ownerApplication.venue_name_ar);
+        return jsonResponse(res, 201, { pending_approval: true, user: asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id)), verified: true });
+      }
+      if (body.role === 'provider' && providerApplication) {
+        db.prepare(`INSERT INTO provider_applications(
+          id,user_id,provider_full_name,phone,service_type,bank_name,bank_account_number,bank_alias,bank_iban,
+          account_holder_english,has_commercial_record,commercial_record_number,status,created_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          randomId(), id, providerApplication.full_name, providerApplication.phone, providerApplication.service_type,
+          providerApplication.bank_name, providerApplication.bank_account_number, providerApplication.bank_alias,
+          providerApplication.bank_iban, providerApplication.account_holder_english,
+          providerApplication.has_commercial_record ? 1 : 0, providerApplication.commercial_record_number,
+          'pending', created,
+        );
+        saveAudit(db, id, 'إرسال طلب تسجيل مقدم خدمة وبانتظار موافقة الإدارة');
+        notifyAdmins(db, 'طلب انضمام مقدم خدمة جديد', providerApplication.full_name);
+        return jsonResponse(res, 201, { pending_approval: true, user: asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id)), verified: true });
       }
       db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
       saveAudit(db, id, `إنشاء حساب ${body.role} عبر ${channel}`);
@@ -2006,14 +2382,20 @@ export async function createRiwaqApp({
       const name = validateText(body.name, 'الاسم', { min: 2, max: 80 });
       const email = normalizeEmail(body.email);
       httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254, 400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
-      validatePassword(body.password);
+      const phone = body.phone === undefined || body.phone === '' ? '' : normalizePhone(body.phone);
+      if (body.phone !== undefined && body.phone !== '' && !/^\+968\d{8}$/.test(phone)) {
+        httpErrorIf(true, 400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
+      }
+      validatePassword(body.password, loadPlatformSettings(db).password_min_length);
       httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
       httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
+      if (phone) httpErrorIf(db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone), 409, 'يوجد حساب بهذا الرقم بالفعل.', 'phone_exists');
       const id = randomId();
       const secret = await passwordHash(body.password);
       const created = getNow().toISOString();
       try {
-        db.prepare('INSERT INTO users(id,name,email,password_hash,role,created_at) VALUES(?,?,?,?,?,?)').run(id, name, email, secret, body.role, created);
+        db.prepare('INSERT INTO users(id,name,email,password_hash,role,phone,email_verified,phone_verified,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+          .run(id, name, email, secret, body.role, phone, 1, 0, created);
       } catch (error) {
         if (String(error.message).includes('UNIQUE constraint failed')) throw new HttpError(409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
         throw error;
@@ -2031,8 +2413,18 @@ export async function createRiwaqApp({
       const time = Date.now();
       const attempts = (loginAttempts.get(key) || []).filter((entry) => time - entry < 15 * 60 * 1000);
       httpErrorIf(attempts.length >= 8, 429, 'محاولات دخول كثيرة. انتظر قليلًا ثم أعد المحاولة.', 'rate_limited');
+      const inactiveUser = EMAIL_PATTERN.test(email)
+        ? db.prepare('SELECT id,role,active,email FROM users WHERE email=? AND active=0').get(email)
+        : null;
+      if (inactiveUser && !adminPanel) {
+        throw new HttpError(403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
+      }
       const user = EMAIL_PATTERN.test(email) ? db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(email) : null;
       const valid = user ? await passwordMatches(String(body.password || ''), user.password_hash) : false;
+      if (valid && !adminPanel && body.role) {
+        httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
+        httpErrorIf(user.role !== body.role, 403, 'نوع الحساب لا يطابق حسابك المسجل.', 'role_mismatch');
+      }
       // Wrong-panel accounts get the same error as bad credentials on the admin panel.
       if (!valid || (adminPanel && user.role !== 'admin')) {
         attempts.push(time);
@@ -2062,6 +2454,9 @@ export async function createRiwaqApp({
       const body = await readJson(req);
       httpErrorIf(body.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
       httpErrorIf(!['owner', 'customer', 'provider'].includes(body.role), 400, 'اختر أحد أدوار التجربة المتاحة.', 'invalid_demo_role');
+      httpErrorIf(process.env.NODE_ENV === 'production'
+        && process.env.RIWAQ_ALLOW_DEMO_ACCOUNTS !== 'true',
+        403, 'حسابات التجربة غير مفعّلة في هذا الموقع.', 'demo_accounts_disabled');
       const localProviderDemo = process.env.NODE_ENV !== 'production'
         && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
       const productionProviderDemo = process.env.NODE_ENV === 'production'
@@ -2085,7 +2480,17 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { user: asPublicUser(user), csrf: session.csrf }, { 'Set-Cookie': session.cookies });
     }
 
-    const { user, session, scope } = authenticate(db, req);
+    const guestRequested = req.headers['x-ons-guest'] === '1';
+    const guestReadAllowed = method === 'GET' && (
+      ['/api/bootstrap', '/api/availability', '/api/service-availability'].includes(pathname)
+      || /^\/api\/venues\/[A-Za-z0-9_-]+\/(?:availability|reviews)$/.test(pathname)
+      || /^\/api\/services\/[A-Za-z0-9_-]+\/availability$/.test(pathname)
+    );
+    httpErrorIf(guestRequested && !guestReadAllowed, 403, 'سجّل الدخول أو أنشئ حسابًا لإكمال هذا الإجراء.', 'registration_required');
+    const { user, session, scope } = guestRequested
+      ? { user: { id: null, name: 'ضيف', email: '', role: 'customer', is_guest: true }, session: null, scope: 'public' }
+      : authenticate(db, req);
+    if (!guestRequested && user.id === demoAccounts.customer) user.is_demo = true;
     if (method !== 'GET' && method !== 'HEAD') verifyCsrf(req, session, scope);
 
     if (pathname.startsWith('/api/enterprise/')) {
@@ -2180,7 +2585,7 @@ export async function createRiwaqApp({
         ['cancellation_window_days', 0, 365, true],
         ['session_days', 1, 90, true],
         ['login_attempt_limit', 3, 30, true],
-        ['password_min_length', 12, 32, true],
+        ['password_min_length', 8, 32, true],
         ['max_provider_portfolio_images', 1, 100, true],
         ['max_provider_upload_mb', 1, 100, true],
       ]) {
@@ -2250,6 +2655,64 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { ok: true });
     }
 
+    const providerApplicationMatch = pathname.match(/^\/api\/admin\/provider-applications\/([A-Za-z0-9_-]+)\/(approve|reject)$/);
+    if (providerApplicationMatch) {
+      requireRole(user, ['admin']);
+      const [, applicationId, decision] = providerApplicationMatch;
+      const application = db.prepare(`SELECT a.*,u.email,u.name,u.role,u.active FROM provider_applications a JOIN users u ON u.id=a.user_id WHERE a.id=?`).get(applicationId);
+      httpErrorIf(!application, 404, 'طلب مقدم الخدمة غير موجود.', 'provider_application_not_found');
+      httpErrorIf(application.status !== 'pending', 409, 'تمت مراجعة هذا الطلب مسبقًا.', 'provider_application_reviewed');
+      if (decision === 'reject') {
+        const body = await readJson(req);
+        const reason = validateText(body.reason || '', 'سبب رفض الطلب', { min: 3, max: 500 });
+        db.prepare(`UPDATE provider_applications SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?`)
+          .run(reason, getNow().toISOString(), applicationId);
+        db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
+        createNotification(db, application.user_id, 'تم رفض طلب انضمام مقدم الخدمة', reason);
+        saveAudit(db, user.id, `رفض طلب مقدم الخدمة ${application.provider_full_name}`);
+        return jsonResponse(res, 200, { ok: true, status: 'rejected' });
+      }
+      dbTransaction(db, () => {
+        db.prepare(`UPDATE provider_applications SET status='approved',rejection_reason='',reviewed_at=? WHERE id=?`)
+          .run(getNow().toISOString(), applicationId);
+        db.prepare('UPDATE users SET active=1,name=? WHERE id=?').run(application.provider_full_name, application.user_id);
+        db.prepare('INSERT OR IGNORE INTO provider_categories(user_id,category) VALUES(?,?)')
+          .run(application.user_id, application.service_type);
+        db.prepare(`INSERT OR IGNORE INTO provider_commissions(provider_id,rate) VALUES(?,10)`)
+          .run(application.user_id);
+        createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن إضافة خدماتك وإدارة طلباتها.');
+        saveAudit(db, user.id, `وافق على طلب مقدم الخدمة ${application.provider_full_name}`);
+      });
+      return jsonResponse(res, 200, { ok: true, status: 'approved' });
+    }
+
+    const ownerApplicationMatch = pathname.match(/^\/api\/admin\/owner-applications\/([A-Za-z0-9_-]+)\/(approve|reject)$/);
+    if (ownerApplicationMatch) {
+      requireRole(user, ['admin']);
+      const [, applicationId, decision] = ownerApplicationMatch;
+      const application = db.prepare(`SELECT a.*,u.email,u.name,u.role,u.active FROM owner_applications a JOIN users u ON u.id=a.user_id WHERE a.id=?`).get(applicationId);
+      httpErrorIf(!application, 404, 'طلب المالك غير موجود.', 'owner_application_not_found');
+      httpErrorIf(application.status !== 'pending', 409, 'تمت مراجعة هذا الطلب مسبقًا.', 'owner_application_reviewed');
+      if (decision === 'reject') {
+        const body = await readJson(req);
+        const reason = validateText(body.reason || '', 'سبب رفض الطلب', { min: 3, max: 500 });
+        db.prepare(`UPDATE owner_applications SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?`)
+          .run(reason, getNow().toISOString(), applicationId);
+        db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
+        createNotification(db, application.user_id, 'تم رفض طلب انضمام صاحب القاعة', reason);
+        saveAudit(db, user.id, `رفض طلب صاحب القاعة ${application.venue_name_ar}`);
+        return jsonResponse(res, 200, { ok: true, status: 'rejected' });
+      }
+      dbTransaction(db, () => {
+        db.prepare(`UPDATE owner_applications SET status='approved',rejection_reason='',reviewed_at=? WHERE id=?`)
+          .run(getNow().toISOString(), applicationId);
+        db.prepare('UPDATE users SET active=1,name=? WHERE id=?').run(application.owner_full_name, application.user_id);
+        createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن استكمال بيانات القاعة وإرسالها للنشر.');
+        saveAudit(db, user.id, `وافق على طلب صاحب القاعة ${application.owner_full_name}`);
+      });
+      return jsonResponse(res, 200, { ok: true, status: 'approved' });
+    }
+
     if (method === 'POST' && pathname === '/api/admin/users') {
       requireRole(user, ['admin']);
       const body = await readJson(req);
@@ -2257,7 +2720,7 @@ export async function createRiwaqApp({
       const email = normalizeEmail(body.email);
       httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254, 400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
       httpErrorIf(!['customer', 'owner', 'provider', 'admin'].includes(body.role), 400, 'اختر دورًا صالحًا للحساب.', 'invalid_role');
-      validatePassword(body.password);
+      validatePassword(body.password, loadPlatformSettings(db).password_min_length);
       httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
       const id = randomId();
       const passwordHashValue = await passwordHash(body.password);
@@ -2299,6 +2762,25 @@ export async function createRiwaqApp({
           .run(name, email, phone, role, active ? 1 : 0, emailVerified ? 1 : 0, phoneVerified ? 1 : 0, target.id);
         if (!active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
         saveAudit(db, user.id, `تحديث حساب ${email}`);
+      });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    if (method === 'DELETE' && adminUserMatch) {
+      requireRole(user, ['admin']);
+      const target = db.prepare('SELECT id,name,email,role FROM users WHERE id=?').get(adminUserMatch[1]);
+      httpErrorIf(!target, 404, 'الحساب غير موجود.', 'user_not_found');
+      httpErrorIf(target.id === user.id, 400, 'لا يمكن حذف حساب المدير الحالي.', 'cannot_delete_self');
+      httpErrorIf(target.role === 'admin', 400, 'لا يمكن حذف حساب مدير آخر من هذه الصفحة.', 'cannot_delete_admin');
+      dbTransaction(db, () => {
+        db.prepare('DELETE FROM favorites WHERE customer_id=?').run(target.id);
+        db.prepare('DELETE FROM notifications WHERE user_id=?').run(target.id);
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+        db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0 WHERE id=?`)
+          .run(`deleted+${target.id}@invalid.local`, randomId(64), target.id);
+        db.prepare(`UPDATE venues SET status='inactive' WHERE owner_id=?`).run(target.id);
+        db.prepare(`UPDATE provider_services SET active=0 WHERE provider_id=?`).run(target.id);
+        saveAudit(db, user.id, `حذف حساب ${target.email}`);
       });
       return jsonResponse(res, 200, { ok: true });
     }
@@ -2508,7 +2990,7 @@ export async function createRiwaqApp({
         url.searchParams.get('to') || '',
         todayInTimeZone('Asia/Muscat'),
       );
-      const unavailableProviderIds = db.prepare(`SELECT provider_id,COUNT(*) AS unavailable_days FROM (
+      let unavailableProviderIds = db.prepare(`SELECT provider_id,COUNT(*) AS unavailable_days FROM (
         SELECT provider_id,date FROM provider_unavailable_dates WHERE date>=? AND date<=?
         UNION
         SELECT provider_id,date FROM service_bookings WHERE date>=? AND date<=?
@@ -2516,6 +2998,14 @@ export async function createRiwaqApp({
       ) GROUP BY provider_id`).all(range.start, range.end, range.start, range.end)
         .filter((row) => row.unavailable_days >= range.days)
         .map((row) => row.provider_id);
+      if (user.is_guest) {
+        const visibleProviders = new Set(db.prepare(`SELECT DISTINCT s.provider_id FROM provider_services s
+          JOIN users u ON u.id=s.provider_id
+          JOIN provider_commissions c ON c.provider_id=s.provider_id
+          JOIN provider_categories pc ON pc.user_id=s.provider_id AND pc.category=s.category
+          WHERE s.active=1 AND u.active=1`).all().map((row) => row.provider_id));
+        unavailableProviderIds = unavailableProviderIds.filter((id) => visibleProviders.has(id));
+      }
       return jsonResponse(res, 200, { unavailableProviderIds });
     }
 
@@ -2538,6 +3028,7 @@ export async function createRiwaqApp({
 
     if (method === 'POST' && pathname === '/api/service-bookings') {
       requireRole(user, ['customer']);
+      httpErrorIf(user.id === demoAccounts.customer, 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
       httpErrorIf(!(payment instanceof TestPaymentProvider), 409, 'حجز الخدمات متاح بالدفع التجريبي فقط.', 'simulation_only');
       const body = await readJson(req);
       httpErrorIf(typeof body.service_id !== 'string' || typeof body.date !== 'string' || !isIsoDate(body.date)
@@ -2760,7 +3251,7 @@ export async function createRiwaqApp({
       const newPassword = body.new_password;
       httpErrorIf(typeof currentPassword !== 'string' || currentPassword.length < 1 || currentPassword.length > 200,
         400, 'أدخل كلمة المرور الحالية.', 'invalid_current_password');
-      validatePassword(newPassword);
+      validatePassword(newPassword, loadPlatformSettings(db).password_min_length);
       httpErrorIf(currentPassword === newPassword, 400, 'اختر كلمة مرور جديدة مختلفة عن الحالية.', 'password_unchanged');
       const account = db.prepare('SELECT password_hash FROM users WHERE id=? AND active=1').get(user.id);
       httpErrorIf(!account || !(await passwordMatches(currentPassword, account.password_hash)),
@@ -2781,7 +3272,7 @@ export async function createRiwaqApp({
       httpErrorIf(!target, 404, 'الحساب غير موجود.', 'user_not_found');
       httpErrorIf(target.id === user.id, 400, 'استخدم خيار تغيير كلمة المرور لحسابك.', 'cannot_reset_own_password');
       const body = await readJson(req);
-      validatePassword(body.new_password);
+      validatePassword(body.new_password, loadPlatformSettings(db).password_min_length);
       const passwordHashValue = await passwordHash(body.new_password);
       dbTransaction(db, () => {
         db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(passwordHashValue, target.id);
@@ -3136,9 +3627,13 @@ export async function createRiwaqApp({
         if (!datesByVenue.has(row.venue_id)) datesByVenue.set(row.venue_id, new Set());
         datesByVenue.get(row.venue_id).add(row.date);
       }
-      const unavailableVenueIds = [...datesByVenue]
+      let unavailableVenueIds = [...datesByVenue]
         .filter(([, unavailable]) => unavailable.size >= range.days)
         .map(([venueId]) => venueId);
+      if (user.is_guest) {
+        const visibleVenues = new Set(db.prepare("SELECT id FROM venues WHERE status='active'").all().map((row) => row.id));
+        unavailableVenueIds = unavailableVenueIds.filter((id) => visibleVenues.has(id));
+      }
       return jsonResponse(res, 200, { unavailableVenueIds });
     }
 
@@ -3147,6 +3642,15 @@ export async function createRiwaqApp({
       requireRole(user, ['customer']);
       const venue = findVenue(db, venueAvailabilityMatch[1]);
       httpErrorIf(!venue || venue.status !== 'active', 404, 'القاعة غير متاحة.', 'not_found');
+      const date = url.searchParams.get('date') || '';
+      if (date) {
+        const market = db.prepare('SELECT * FROM markets WHERE code=? AND active=1').get(venue.market_code);
+        httpErrorIf(!market || !isIsoDate(date) || date <= todayInTimeZone(market.time_zone),
+          400, 'اختر تاريخًا مستقبليًا صالحًا.', 'invalid_date');
+        const available = !isVenueDateBlocked(db, venue.id, date)
+          && !bookingsConflict(db, venue.id, date, venue.booking_start, venue.booking_end);
+        return jsonResponse(res, 200, { venue_id: venue.id, date, available });
+      }
       const month = url.searchParams.get('month') || '';
       httpErrorIf(!/^\d{4}-\d{2}$/.test(month) || !isIsoDate(`${month}-01`), 400, 'اختر شهرًا صالحًا.', 'invalid_month');
       const [year, monthNumber] = month.split('-').map(Number);
@@ -3469,7 +3973,7 @@ export async function createRiwaqApp({
       httpErrorIf(!parsed, 400, 'اختر صورة JPEG أو PNG أو WebP صالحة.', 'invalid_image');
       const mimeExtension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]];
       const content = Buffer.from(parsed[2], 'base64');
-      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'يجب ألا يتجاوز حجم الصورة ٢٥ ميغابايت.', 'image_too_large');
+      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'حجم الصورة يتجاوز الحد المسموح للرفع.', 'image_too_large');
       const signatures = {
         jpg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
         png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -3500,18 +4004,18 @@ export async function createRiwaqApp({
       const mimeType = parsed[1];
       const kind = body.kind;
       const mimeExtension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' }[mimeType];
-      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'يجب ألا يتجاوز حجم كل ملف ٢٥ ميغابايت.', 'media_too_large');
+      httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'حجم الملف يتجاوز الحد المسموح للرفع.', 'media_too_large');
       httpErrorIf(
         (kind === 'image' && !mimeType.startsWith('image/'))
-          || (kind === 'attachment' && mimeType !== 'application/pdf')
+          || (kind === 'attachment' && !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(mimeType))
           || !['image', 'attachment'].includes(kind),
         400,
         'نوع المرفق لا يتوافق مع الملف المحدد.',
         'invalid_media_kind',
       );
       const mediaCount = db.prepare('SELECT COUNT(*) AS n FROM venue_media WHERE venue_id=? AND kind=?').get(venue.id, kind).n;
-      httpErrorIf(kind === 'image' && mediaCount >= 20, 400, 'الحد الأقصى هو 20 صورة إضافية للقاعة.', 'media_limit');
-      httpErrorIf(kind === 'attachment' && mediaCount >= 10, 400, 'الحد الأقصى هو 10 مرفقات PDF للقاعة.', 'media_limit');
+      httpErrorIf(kind === 'image' && mediaCount >= 30, 400, 'الحد الأقصى هو 30 صورة إضافية للقاعة.', 'media_limit');
+      httpErrorIf(kind === 'attachment' && mediaCount >= 30, 400, 'الحد الأقصى هو 30 مرفقًا للقاعة.', 'media_limit');
       const signatures = {
         'image/jpeg': content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
         'image/png': content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -3617,6 +4121,7 @@ export async function createRiwaqApp({
 
     if (method === 'POST' && pathname === '/api/bookings') {
       requireRole(user, ['customer']);
+      httpErrorIf(user.id === demoAccounts.customer, 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
       const body = await readJson(req);
       const venue = findVenue(db, validateText(body.venue_id, 'القاعة', { max: 80 }));
       httpErrorIf(!venue || venue.status !== 'active', 404, 'القاعة غير متاحة للحجز.', 'venue_unavailable');
@@ -3983,7 +4488,7 @@ export async function createRiwaqApp({
       throw new HttpError(404, 'الصفحة غير موجودة.', 'not_found');
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500;
-      if (status >= 500) console.error('Ons request failed:', error.message);
+      if (status >= 500) console.error('Ons request failed:', error.stack || error.message);
       if (!res.headersSent) jsonResponse(res, status, {
         error: status === 500 ? 'حدث خطأ داخلي. أعد المحاولة.' : error.message,
         code: error instanceof HttpError ? error.code : 'internal_error',

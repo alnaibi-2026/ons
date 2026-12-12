@@ -49,6 +49,122 @@ test('customer overview appears in My Bookings instead of Discover', async () =>
   assert.doesNotMatch(discoverPage, /customer-overview/);
 });
 
+test('login page keeps email-only login without Google or Apple', async () => {
+  const context = await customerApp();
+  context.location = { hostname: 'localhost', protocol: 'http:' };
+  context.localStorage = { getItem: () => 'ar' };
+  context.window.onsI18n.getLanguage = () => 'ar';
+  const elements = {};
+  context.document.getElementById = (id) => elements[id] ||= { innerHTML: '', textContent: '', value: '' };
+  vm.runInContext(`
+    state.authMode = 'login';
+    state.authMethod = 'email';
+    state.phoneLoginEnabled = true;
+  `, context);
+
+  vm.runInContext('renderAuth()', context);
+  const html = elements['page-content'].innerHTML;
+  assert.match(html, /data-auth-method="email"/);
+  assert.doesNotMatch(html, /data-auth-method="phone"/);
+  assert.match(html, /مستخدم عادي/);
+  assert.match(html, /الدخول كضيف/);
+  assert.doesNotMatch(html, /Google|Apple|oauth-google|oauth-apple|auth-social/);
+});
+
+test('guest booking actions prompt for an account instead of opening a booking form', async () => {
+  const context = await customerApp();
+  vm.runInContext(`
+    state.user = { id: null, role: 'customer', is_guest: true };
+    openDialog = (options) => { globalThis.guestDialog = options; };
+    createBooking({});
+  `, context);
+  assert.equal(context.guestDialog.title, 'الحجز يتطلب حسابًا');
+  assert.ok(context.guestDialog.buttons.some((button) => button.action === 'guest-register'));
+  vm.runInContext('guestDialog = null; openServiceBooking({})', context);
+  assert.equal(context.guestDialog.title, 'الحجز يتطلب حسابًا');
+});
+
+test('guest favorites persist on the device and stay separate from account favorites', async () => {
+  const context = await customerApp();
+  const local = new Map();
+  const session = new Map();
+  context.localStorage = { getItem: (key) => local.get(key) ?? null, setItem: (key, value) => local.set(key, value) };
+  context.sessionStorage = { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, value) };
+  vm.runInContext(`
+    state.user = { id: null, role: 'customer', is_guest: true };
+    state.data = { venues: [{ id: 'venue-1', status: 'active' }], favorites: [], bookings: [] };
+    render = () => {};
+    toast = () => {};
+    venueCard = () => '';
+    syncOneSignalIdentity = () => {};
+    api = async () => ({ venues: [{ id: 'venue-1', status: 'active' }], favorites: [], bookings: [] });
+  `, context);
+
+  await vm.runInContext("handleVenueAction({ dataset: { action: 'favorite', id: 'venue-1' } })", context);
+  assert.equal(local.get('riwaq.customer.guest.favorites'), 'venue-1');
+  await vm.runInContext('loadData()', context);
+  assert.equal(vm.runInContext("state.data.favorites.includes('venue-1')", context), true);
+  assert.match(vm.runInContext('renderSavedVenues()', context), /هذا الجهاز فقط/);
+  await vm.runInContext("handleVenueAction({ dataset: { action: 'favorite', id: 'venue-1' } })", context);
+  assert.equal(local.get('riwaq.customer.guest.favorites'), '');
+
+  vm.runInContext(`
+    state.user = { id: 'customer-1', role: 'customer' };
+    api = async () => ({ venues: [{ id: 'venue-1', status: 'active' }], favorites: ['venue-1'], bookings: [] });
+  `, context);
+  await vm.runInContext('loadData()', context);
+  assert.equal(vm.runInContext("state.data.favorites.includes('venue-1')", context), true);
+});
+
+test('guest account-only actions explain their limitation without a registration prompt', async () => {
+  const context = await customerApp();
+  vm.runInContext(`
+    state.user = { id: null, role: 'customer', is_guest: true };
+    state.data = { notifications: [] };
+    state.oneSignalConfigured = true;
+    openDialog = (options) => { globalThis.guestDialog = options; };
+  `, context);
+  for (const action of ['openProfileEditor()', 'openChangePassword()', 'openContactForm()']) {
+    vm.runInContext(action, context);
+    assert.doesNotMatch(context.guestDialog.body, /التسجيل|تسجيل الدخول/);
+    assert.ok(context.guestDialog.buttons.every((button) => button.action === 'close'));
+  }
+  vm.runInContext('openNotifications()', context);
+  assert.doesNotMatch(context.guestDialog.body, /enable-push/);
+  assert.match(vm.runInContext('renderCustomerBookings()', context), /لا توجد حجوزات في وضع الضيف/);
+});
+
+test('email registration requires a phone number field', async () => {
+  const context = await customerApp();
+  context.location = { hostname: 'localhost', protocol: 'http:' };
+  context.localStorage = { getItem: () => 'ar' };
+  context.window.onsI18n.getLanguage = () => 'ar';
+  const elements = {};
+  context.document.getElementById = (id) => elements[id] ||= { innerHTML: '', textContent: '', value: '' };
+  vm.runInContext(`
+    state.authMode = 'register';
+    state.authMethod = 'email';
+  `, context);
+
+  vm.runInContext('renderAuth()', context);
+  const html = elements['page-content'].innerHTML;
+  assert.match(html, /name="email"/);
+  assert.match(html, /name="phone"/);
+  assert.match(html, /رقم الهاتف/);
+  assert.match(html, /رقم IBAN \(اختياري\)/);
+  assert.match(html, /name="country"/);
+  assert.match(html, /name="governorate"/);
+  assert.match(html, /name="city"/);
+  assert.match(html, /بنك مسقط/);
+  assert.match(html, /name="provider_service_type"/);
+  assert.match(html, /name="provider_full_name"/);
+  assert.match(html, /name="has_commercial_record"/);
+  assert.match(html, /name="provider_bank_account_number"/);
+  assert.match(html, /مستخدم عادي/);
+  assert.match(html, /مقدم خدمة/);
+  assert.match(html, /صاحب قاعة/);
+});
+
 test('customer settings include the password change action', async () => {
   const context = await customerApp();
   context.localStorage = { getItem: () => null };

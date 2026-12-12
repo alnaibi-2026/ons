@@ -374,7 +374,9 @@ test('a newly submitted venue request offers the linked service directory', asyn
   context.captureDialog = (dialog) => { context.dialog = dialog; };
   context.close = () => {};
   context.update = async () => {};
-  context.fakeApi = async () => ({ booking: { id: 'new-booking', customer_id: 'customer', date: '2040-06-02', status: 'pending' } });
+  context.fakeApi = async (url) => url.includes('/availability?date=')
+    ? { available: true }
+    : { booking: { id: 'new-booking', customer_id: 'customer', date: '2040-06-02', status: 'pending', total: 100, currency: 'OMR' } };
   context.document.getElementById = () => ({ insertAdjacentHTML() {} });
   vm.runInContext('openDialog = captureDialog; closeDialog = close; refresh = update; api = fakeApi; initializeBookingCalendar = () => {}', context);
   vm.runInContext('createBooking(venue)', context);

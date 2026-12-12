@@ -1,6 +1,7 @@
 import 'dart:convert';
+import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -31,8 +32,8 @@ class OnsApi {
     final setCookie = response.headers['set-cookie'];
     if (setCookie != null) {
       _sessionCookie = setCookie.split(';').first;
-      final csrfMatch = RegExp(r'riwaq_(?:public|admin)_csrf=([^;]+)')
-          .firstMatch(setCookie);
+      final csrfMatch =
+          RegExp(r'riwaq_(?:public|admin)_csrf=([^;]+)').firstMatch(setCookie);
       if (csrfMatch != null) _csrf = Uri.decodeComponent(csrfMatch.group(1)!);
       final preferences = await SharedPreferences.getInstance();
       await preferences.setString('ons_session_cookie', _sessionCookie!);
@@ -52,15 +53,15 @@ class OnsApi {
     if (method != 'GET' && _csrf != null) headers['X-CSRF-Token'] = _csrf!;
     final response = switch (method) {
       'POST' => await http.post(
-        uri,
-        headers: headers,
-        body: body == null ? null : jsonEncode(body),
-      ),
+          uri,
+          headers: headers,
+          body: body == null ? null : jsonEncode(body),
+        ),
       'PUT' => await http.put(
-        uri,
-        headers: headers,
-        body: body == null ? null : jsonEncode(body),
-      ),
+          uri,
+          headers: headers,
+          body: body == null ? null : jsonEncode(body),
+        ),
       'DELETE' => await http.delete(uri, headers: headers),
       _ => await http.get(uri, headers: headers),
     };
@@ -122,12 +123,17 @@ class _LoginPageState extends State<LoginPage> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
   bool loading = false;
+  bool showWelcome = true;
+  String accountRole = 'customer';
   String? error;
 
   @override
   void initState() {
     super.initState();
     _restore();
+    Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() => showWelcome = false);
+    });
   }
 
   Future<void> _restore() async {
@@ -160,6 +166,7 @@ class _LoginPageState extends State<LoginPage> {
           body: {
             'email': emailController.text.trim(),
             'password': passwordController.text,
+            'role': accountRole,
           },
         );
       }
@@ -176,6 +183,28 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (showWelcome) {
+      return const Scaffold(
+        backgroundColor: Color(0xFF350B1B),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.favorite, size: 86, color: Colors.white),
+              SizedBox(height: 16),
+              Text('أنس',
+                  style: TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white)),
+              SizedBox(height: 8),
+              Text('لكل مناسبة، مكان يليق بها',
+                  style: TextStyle(color: Colors.white70)),
+            ],
+          ),
+        ),
+      );
+    }
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -221,6 +250,29 @@ class _LoginPageState extends State<LoginPage> {
                       border: OutlineInputBorder(),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: accountRole,
+                    decoration: const InputDecoration(
+                      labelText: 'نوع الحساب',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'customer', child: Text('مستخدم عادي')),
+                      DropdownMenuItem(
+                          value: 'provider', child: Text('مقدم خدمة')),
+                      DropdownMenuItem(
+                          value: 'owner', child: Text('صاحب قاعة')),
+                    ],
+                    onChanged: loading
+                        ? null
+                        : (value) {
+                            if (value != null) {
+                              setState(() => accountRole = value);
+                            }
+                          },
+                  ),
                   if (error != null) ...[
                     const SizedBox(height: 12),
                     Text(
@@ -244,8 +296,18 @@ class _LoginPageState extends State<LoginPage> {
                   OutlinedButton(
                     onPressed: loading
                         ? null
-                        : () => _login(demo: true, role: 'customer'),
-                    child: const Text('دخول عميل تجريبي'),
+                        : accountRole == 'customer'
+                            ? () async {
+                                await api.clearSession();
+                                if (!context.mounted) return;
+                                Navigator.of(context).pushReplacement(
+                                  MaterialPageRoute(
+                                    builder: (_) => HomePage(api: api),
+                                  ),
+                                );
+                              }
+                            : null,
+                    child: const Text('الدخول كضيف'),
                   ),
                 ],
               ),
@@ -447,7 +509,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 16),
                     if (packages.isNotEmpty)
                       DropdownButtonFormField<String>(
-                        initialValue: selectedPackage,
+                        value: selectedPackage,
                         decoration: const InputDecoration(
                           labelText: 'الباقة',
                           border: OutlineInputBorder(),
@@ -488,24 +550,23 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<int>(
-                      initialValue: guests,
+                      value: guests,
                       decoration: const InputDecoration(
                         labelText: 'عدد الضيوف',
                         border: OutlineInputBorder(),
                       ),
-                      items:
-                          List.generate(
-                                (venue['capacity'] as num).toInt(),
-                                (index) => index + 1,
-                              )
-                              .take(20)
-                              .map(
-                                (value) => DropdownMenuItem(
-                                  value: value,
-                                  child: Text('$value'),
-                                ),
-                              )
-                              .toList(),
+                      items: List.generate(
+                        (venue['capacity'] as num).toInt(),
+                        (index) => index + 1,
+                      )
+                          .take(20)
+                          .map(
+                            (value) => DropdownMenuItem(
+                              value: value,
+                              child: Text('$value'),
+                            ),
+                          )
+                          .toList(),
                       onChanged: (value) {
                         if (value != null) setSheetState(() => guests = value);
                       },
@@ -602,81 +663,81 @@ class _HomePageState extends State<HomePage> {
       body: loading
           ? const Center(child: CircularProgressIndicator())
           : error != null
-          ? Center(child: Text(error!, textAlign: TextAlign.center))
-          : index == 0
-          ? RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text(
-                    'مرحبًا ${user?['name'] ?? ''}',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  if (venues.isEmpty)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Text('لا توجد قاعات متاحة حاليًا'),
+              ? Center(child: Text(error!, textAlign: TextAlign.center))
+              : index == 0
+                  ? RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          Text(
+                            'مرحبًا ${user?['name'] ?? ''}',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 12),
+                          if (venues.isEmpty)
+                            const Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(20),
+                                child: Text('لا توجد قاعات متاحة حاليًا'),
+                              ),
+                            ),
+                          for (final venue in venues)
+                            Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: ListTile(
+                                title: Text(venue['name'].toString()),
+                                subtitle: Text(
+                                  '${venue['city']} · حتى ${venue['capacity']} ضيف',
+                                ),
+                                trailing: Text(
+                                  '${venue['price']} ر.ع.',
+                                  textDirection: TextDirection.ltr,
+                                ),
+                                onTap: () => _openVenue(
+                                  venue is Map<String, dynamic>
+                                      ? venue
+                                      : Map<String, dynamic>.from(venue),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          if (bookings.isEmpty)
+                            const Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(20),
+                                child: Text('لا توجد حجوزات بعد'),
+                              ),
+                            ),
+                          for (final booking in bookings)
+                            Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: ListTile(
+                                title: Text(booking['venue'].toString()),
+                                subtitle: Text(
+                                  '${booking['date']} · ${booking['status']}',
+                                ),
+                                trailing: Text(
+                                  '${booking['total']} ر.ع.',
+                                  textDirection: TextDirection.ltr,
+                                ),
+                                onTap: () => _openBooking(
+                                  booking is Map<String, dynamic>
+                                      ? booking
+                                      : Map<String, dynamic>.from(booking),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  for (final venue in venues)
-                    Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        title: Text(venue['name'].toString()),
-                        subtitle: Text(
-                          '${venue['city']} · حتى ${venue['capacity']} ضيف',
-                        ),
-                        trailing: Text(
-                          '${venue['price']} ر.ع.',
-                          textDirection: TextDirection.ltr,
-                        ),
-                        onTap: () => _openVenue(
-                          venue is Map<String, dynamic>
-                              ? venue
-                              : Map<String, dynamic>.from(venue),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (bookings.isEmpty)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(20),
-                        child: Text('لا توجد حجوزات بعد'),
-                      ),
-                    ),
-                  for (final booking in bookings)
-                    Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        title: Text(booking['venue'].toString()),
-                        subtitle: Text(
-                          '${booking['date']} · ${booking['status']}',
-                        ),
-                        trailing: Text(
-                          '${booking['total']} ر.ع.',
-                          textDirection: TextDirection.ltr,
-                        ),
-                        onTap: () => _openBooking(
-                          booking is Map<String, dynamic>
-                              ? booking
-                              : Map<String, dynamic>.from(booking),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         onDestinationSelected: (value) => setState(() => index = value),

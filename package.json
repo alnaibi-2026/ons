@@ -9,5 +9,10 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "hostinger-mail-api-sdk": "^1.22.2",
+    "nodemailer": "^10.6.6",
+    "write-excel-file": "4.1.1"
   }
 }

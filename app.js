@@ -16,8 +16,12 @@ const state = {
   authMode: 'login',
   authMethod: 'email',
   authEmail: '',
+  authAccountRole: 'customer',
+  registrationRole: 'customer',
   oneSignalConfigured: false,
+  demoAccountsEnabled: true,
   demoProviderEnabled: false,
+  phoneLoginEnabled: false,
   compareVenueIds: [],
   comparisonUserId: '',
   discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', sortPrice: '', dateFrom: '', dateTo: '' },
@@ -26,6 +30,20 @@ const state = {
   serviceSearchResultIds: null,
   serviceVenueBookingId: '',
   customerEvent: null,
+};
+
+const OMAN_REGISTRATION_LOCATIONS = {
+  'محافظة مسقط': ['مسقط', 'مطرح', 'العامرات', 'بوشر', 'السيب', 'قريات'],
+  'محافظة ظفار': ['صلالة', 'طاقة', 'مرباط', 'رخيوت', 'ثمريت', 'ضلكوت', 'المزيونة', 'مقشن', 'شليم وجزر الحلانيات', 'سدح'],
+  'محافظة مسندم': ['خصب', 'دبا', 'بخا', 'مدحاء'],
+  'محافظة البريمي': ['البريمي', 'محضة', 'السنينة'],
+  'محافظة الداخلية': ['نزوى', 'بهلاء', 'منح', 'الحمراء', 'أدم', 'إزكي', 'سمائل', 'بدبد', 'الجبل الأخضر'],
+  'محافظة شمال الباطنة': ['صحار', 'شناص', 'لوى', 'صحم', 'الخابورة', 'السويق'],
+  'محافظة جنوب الباطنة': ['الرستاق', 'العوابي', 'المصنعة', 'بركاء', 'نخل', 'وادي المعاول'],
+  'محافظة شمال الشرقية': ['إبراء', 'المضيبي', 'بدية', 'القابل', 'وادي بني خالد', 'دماء والطائيين', 'سناو'],
+  'محافظة جنوب الشرقية': ['صور', 'الكامل والوافي', 'جعلان بني بوحسن', 'جعلان بني بوعلي', 'مصيرة'],
+  'محافظة الظاهرة': ['عبري', 'ينقل', 'ضنك'],
+  'محافظة الوسطى': ['هيماء', 'محوت', 'الدقم', 'الجازر'],
 };
 
 const REVIEW_CATEGORIES = [
@@ -217,13 +235,15 @@ function governorateForVenue(venue, marketCode) {
 }
 
 function governorateOptions(marketCode, selected = '') {
-  const market = state.data.markets.find((item) => item.code === marketCode);
-  return `<option value="">اختر المحافظة</option>${Object.keys(market?.governorates || {}).map((name) => `<option value="${h(name)}" ${selected === name ? 'selected' : ''}>${h(name)}</option>`).join('')}`;
+  const market = state.data?.markets?.find((item) => item.code === marketCode);
+  const governorates = market?.governorates || (marketCode === 'OM' ? OMAN_REGISTRATION_LOCATIONS : {});
+  return `<option value="">اختر المحافظة</option>${Object.keys(governorates).map((name) => `<option value="${h(name)}" ${selected === name ? 'selected' : ''}>${h(name)}</option>`).join('')}`;
 }
 
 function wilayaOptions(marketCode, governorate = '', selected = '', allLabel = 'اختر الولاية') {
-  const market = state.data.markets.find((item) => item.code === marketCode);
-  const wilayas = governorate ? market?.governorates?.[governorate] || [] : market?.cities || [];
+  const market = state.data?.markets?.find((item) => item.code === marketCode);
+  const governorates = market?.governorates || (marketCode === 'OM' ? OMAN_REGISTRATION_LOCATIONS : {});
+  const wilayas = governorate ? governorates[governorate] || [] : market?.cities || [];
   return `<option value="">${h(allLabel)}</option>${wilayas.map((name) => `<option value="${h(name)}" ${selected === name ? 'selected' : ''}>${h(name)}</option>`).join('')}`;
 }
 
@@ -265,6 +285,7 @@ async function api(url, { method = 'GET', body, binary = false } = {}) {
     throw new Error('لا يمكن تسجيل الدخول من فتح الملف مباشرة. شغّل التطبيق عبر npm start ثم افتح http://localhost:4173.');
   }
   const headers = {};
+  if (state.user?.is_guest) headers['X-Ons-Guest'] = '1';
   const options = { method, headers, credentials: 'same-origin' };
   if (body !== undefined) {
     if (binary) {
@@ -284,7 +305,7 @@ async function api(url, { method = 'GET', body, binary = false } = {}) {
     response = await fetch(url, options);
   } catch (error) {
     console.error('تعذر الاتصال بخادم أنس.', error);
-    throw new Error('تعذر الاتصال بالخادم المحلي. تأكد من تشغيل npm start ثم أعد المحاولة.');
+    throw new Error('تعذر الاتصال بخادم أنس. تحقق من اتصال الإنترنت أو افتح الموقع من https://alaq.site ثم أعد المحاولة.');
   }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -353,6 +374,11 @@ function saveComparisons() {
 
 async function loadData({ keepPage = true } = {}) {
   state.data = await api('/api/bootstrap');
+  if (state.user.is_guest) {
+    const storedFavorites = localStorage.getItem(`${customerPreferenceKey()}favorites`) || '';
+    state.data.favorites = storedFavorites.split('|').filter((id) =>
+      state.data.venues.some((venue) => venue.id === id && venue.status === 'active'));
+  }
   if (state.user.role !== 'customer' || !customerActiveVenueBookings().some((booking) => booking.id === state.serviceVenueBookingId)) {
     state.serviceVenueBookingId = '';
   }
@@ -361,11 +387,12 @@ async function loadData({ keepPage = true } = {}) {
       .filter((category) => category.active)
       .map((category) => [category.key, category.name]);
   }
-  if (state.comparisonUserId !== state.user.id) {
+  const comparisonUserId = state.user.is_guest ? 'guest' : state.user.id;
+  if (state.comparisonUserId !== comparisonUserId) {
     state.compareVenueIds = state.user.role === 'customer'
-      ? (sessionStorage.getItem(comparisonStorageKey(state.user.id)) || '').split('|').filter(Boolean).slice(0, 3)
+      ? (sessionStorage.getItem(comparisonStorageKey(comparisonUserId)) || '').split('|').filter(Boolean).slice(0, 3)
       : [];
-    state.comparisonUserId = state.user.id;
+    state.comparisonUserId = comparisonUserId;
   }
   state.compareVenueIds = state.compareVenueIds.filter((id) => state.data.venues.some((venue) => venue.id === id && venue.status === 'active'));
   saveComparisons();
@@ -443,7 +470,7 @@ function renderHeader() {
   if (languageSelect) languageSelect.value = appLanguage();
   document.getElementById('sidebar-user-name').textContent = state.user.name;
   document.getElementById('topbar-user-name').textContent = state.user.name;
-  document.getElementById('user-role-label').textContent = role.label;
+  document.getElementById('user-role-label').textContent = state.user.is_guest ? 'تصفح كضيف' : role.label;
   document.getElementById('sidebar-avatar').textContent = state.user.name.slice(0, 1);
   document.getElementById('topbar-avatar').textContent = state.user.name.slice(0, 1);
   document.getElementById('today-label').textContent = new Intl.DateTimeFormat(window.onsI18n.getLocale(), {
@@ -463,11 +490,16 @@ function renderHeader() {
 
   const unread = state.data.notifications.filter((item) => !item.read).length;
   const notificationButton = document.getElementById('notification-button');
+  notificationButton.hidden = false;
   notificationButton.setAttribute('aria-label', unread ? `الإشعارات، ${unread} غير مقروءة` : 'الإشعارات');
   notificationButton.innerHTML = `<span>${icon('bell')}</span>${unread ? '<i></i>' : ''}`;
+  document.getElementById('change-password-button').hidden = false;
   document.getElementById('change-password-button').innerHTML = icon('key');
   document.querySelector('.market-icon').innerHTML = icon('globe');
-  document.querySelector('button[data-action="logout"]').innerHTML = icon('logout');
+  const logoutButton = document.querySelector('button[data-action="logout"]');
+  logoutButton.innerHTML = icon('logout');
+  logoutButton.setAttribute('aria-label', state.user.is_guest ? 'تسجيل الدخول أو إنشاء حساب' : 'تسجيل الخروج');
+  logoutButton.title = state.user.is_guest ? 'تسجيل الدخول أو إنشاء حساب' : 'تسجيل الخروج';
   document.getElementById('mobile-menu').innerHTML = icon('menu');
   document.getElementById('mobile-menu-close').innerHTML = icon('close');
 }
@@ -540,6 +572,132 @@ function serviceOptionDetails(service) {
   return details.join(' · ');
 }
 
+const OMAN_BANKS = [
+  'بنك مسقط',
+  'البنك الوطني العُماني',
+  'بنك صحار',
+  'بنك ظفار',
+  'بنك العز الإسلامي',
+  'بنك عُمان العربي',
+  'بنك عُمان الإسلامي',
+  'بنك نزوى',
+  'الأهلي بنك',
+  'بنك المشرق',
+  'بنك ستاندرد تشارترد',
+  'بنك HSBC عُمان',
+  'بنك ملي إيران',
+  'بنك صادرات إيران',
+  'بنك ستيت بنك أوف إنديا',
+  'بنك بيروت',
+  'بنك أبوظبي الأول',
+  'بنك الخليج الدولي',
+  'بنك قطر الوطني',
+  'بنك الإسكان العُماني',
+  'بنك عُمان للاستثمار',
+  'ميثاق للصيرفة الإسلامية',
+  'مزّن للتمويل الإسلامي',
+  'ظفار الإسلامي',
+  'صحار الإسلامي',
+  'الأهلي الإسلامي',
+];
+
+function setupOwnerLocationFields(prefix) {
+  if (typeof document.getElementById !== 'function') return;
+  const countrySelect = document.getElementById(`${prefix}-country`);
+  const governorateSelect = document.getElementById(`${prefix}-governorate`);
+  const citySelect = document.getElementById(`${prefix}-city`);
+  if (!countrySelect || !governorateSelect || !citySelect) return;
+
+  const syncGovernorates = () => {
+    const selectedOption = countrySelect.selectedOptions?.[0] || countrySelect.options?.[countrySelect.selectedIndex];
+    const marketCode = selectedOption?.dataset?.marketCode
+      || (selectedOption?.getAttribute?.('data-market-code'))
+      || 'OM';
+    governorateSelect.innerHTML = governorateOptions(marketCode);
+    updateWilayaSelect(citySelect, marketCode, '');
+  };
+
+  countrySelect.addEventListener?.('change', syncGovernorates);
+  governorateSelect.addEventListener?.('change', () => {
+    const selectedOption = countrySelect.selectedOptions?.[0] || countrySelect.options?.[countrySelect.selectedIndex];
+    const marketCode = selectedOption?.dataset?.marketCode
+      || (selectedOption?.getAttribute?.('data-market-code'))
+      || 'OM';
+    updateWilayaSelect(citySelect, marketCode, governorateSelect.value);
+  });
+  syncGovernorates();
+}
+
+function providerRegistrationFields(prefix = '') {
+  const id = (name) => prefix ? `${prefix}-${name}` : name;
+  const categories = PROVIDER_CATEGORIES.map(([key, label]) =>
+    `<option value="${h(key)}">${h(label)}</option>`
+  ).join('');
+  return `<section class="provider-registration-fields form-grid full" id="${id('provider-registration-fields')}" data-provider-fields hidden>
+      <h3 class="form-field full">بيانات مقدم الخدمة</h3>
+      <label class="form-field"><span>نوع الخدمة <b>*</b></span><select name="provider_service_type" required><option value="">اختر نوع الخدمة</option>${categories}</select></label>
+      ${renderFormField('اسم مقدم الخدمة الثلاثي', 'provider_full_name', '', { required: true })}
+      <label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="provider_phone" type="tel" maxlength="8" inputmode="numeric" autocomplete="tel" pattern="[0-9]{8}" placeholder="00000000" required /></div></label>
+      <h3 class="form-field full">معلومات البنك</h3>
+      <label class="form-field"><span>اختر البنك <b>*</b></span><select name="provider_bank_name" required><option value="">اختر البنك</option>${OMAN_BANKS.map((bank) => `<option value="${h(bank)}">${h(bank)}</option>`).join('')}</select></label>
+      ${renderFormField('رقم الحساب البنكي', 'provider_bank_account_number', '', { required: true })}
+      ${renderFormField('الاسم المستعار', 'provider_bank_alias', '', { required: true })}
+      ${renderFormField('رقم IBAN (اختياري)', 'provider_bank_iban', '', { required: false })}
+      ${renderFormField('اسم صاحب الحساب بالإنجليزية', 'provider_account_holder_english', '', { required: true })}
+      <label class="form-field full"><span>تمتلك سجلًا تجاريًا؟ <b>*</b></span><select name="has_commercial_record" id="${id('has-commercial-record')}" required><option value="">اختر الإجابة</option><option value="yes">نعم</option><option value="no">لا</option></select></label>
+      ${renderFormField('رقم السجل التجاري', 'commercial_record_number', '', { required: false, type: 'text' })}
+    </section>`;
+}
+
+function ownerRegistrationFields(prefix = '') {
+  const id = (name) => prefix ? `${prefix}-${name}` : name;
+  const markets = (state.data?.markets || []).filter((market) => market.active);
+  const defaultMarket = markets.find((market) => market.code === 'OM') || markets[0];
+  const availableMarkets = markets.length
+    ? markets
+    : [{ code: 'OM', name: 'سلطنة عُمان', active: true }];
+  const defaultMarketCode = defaultMarket?.code || availableMarkets[0].code;
+  const countryOptions = availableMarkets.map((market) =>
+    `<option value="${h(market.name)}" data-market-code="${h(market.code)}">${h(market.name)}</option>`
+  ).join('');
+  const governorateMarkup = governorateOptions(defaultMarketCode);
+  const initialGovernorate = Object.keys(defaultMarket?.governorates || {})[0] || '';
+  const cityMarkup = wilayaOptions(defaultMarketCode, initialGovernorate);
+  return `<section class="owner-registration-fields form-grid full" id="${id('owner-registration-fields')}" data-owner-fields hidden>
+      <h3 class="form-field full">بيانات المالك والعقار</h3>
+      <label class="form-field"><span>نوع المالك <b>*</b></span><select name="owner_type" required><option value="">اختر النوع</option><option value="company">شركة</option><option value="individual">فرد</option></select></label>
+      ${renderFormField('اسم المالك الثلاثي', 'owner_full_name', '', { required: true })}
+      <label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="owner_phone" type="tel" maxlength="8" inputmode="numeric" autocomplete="tel" pattern="[0-9]{8}" placeholder="00000000" required /></div><small class="help-text">أدخل 8 أرقام فقط؛ يضاف رمز عُمان +968 تلقائياً.</small></label>
+      <h3 class="form-field full">معلومات البنك</h3>
+      <label class="form-field"><span>اختر البنك <b>*</b></span><select name="bank_name" required><option value="">اختر البنك</option>${OMAN_BANKS.map((bank) => `<option value="${h(bank)}">${h(bank)}</option>`).join('')}</select></label>
+      ${renderFormField('رقم الحساب البنكي', 'bank_account_number', '', { required: true })}
+      ${renderFormField('الاسم المستعار', 'bank_alias', '', { required: true })}
+      ${renderFormField('رقم IBAN (اختياري)', 'bank_iban', '', { required: false })}
+      ${renderFormField('اسم صاحب الحساب بالإنجليزية', 'account_holder_english', '', { required: true })}
+      <h3 class="form-field full">معلومات العقار</h3>
+      ${renderFormField('اسم القاعة بالعربية', 'venue_name_ar', '', { required: true })}
+      ${renderFormField('اسم القاعة بالإنجليزية', 'venue_name_en', '', { required: true })}
+      <label class="form-field full"><span>وصف القاعة بالعربية (اختياري)</span><textarea name="venue_description_ar" maxlength="2000"></textarea></label>
+      <label class="form-field full"><span>وصف القاعة بالإنجليزية (اختياري)</span><textarea name="venue_description_en" maxlength="2000"></textarea></label>
+      ${renderFormField('البريد الإلكتروني', 'property_email', '', { type: 'email', required: true })}
+      ${renderFormField('رقم الترخيص', 'license_number', '', { required: true })}
+      ${renderFormField('رقم هاتف التواصل 1', 'contact_phone_1', '', { type: 'tel', required: true })}
+      ${renderFormField('رقم هاتف التواصل 2 (اختياري)', 'contact_phone_2', '', { type: 'tel', required: false })}
+      <label class="form-field"><span>نوع العقار <b>*</b></span><select name="property_type" required><option value="">اختر النوع</option><option value="قاعة مناسبات">قاعة مناسبات</option><option value="قصر أفراح">قصر أفراح</option><option value="حديقة مناسبات">حديقة مناسبات</option><option value="استراحة">استراحة</option></select></label>
+      <h3 class="form-field full">الموقع</h3>
+      <label class="form-field"><span>الدولة <b>*</b></span><select name="country" id="${id('country')}" required>${countryOptions}</select></label>
+      <label class="form-field"><span>المحافظة <b>*</b></span><select name="governorate" id="${id('governorate')}" required>${governorateMarkup}</select></label>
+      <label class="form-field"><span>المدينة / الولاية <b>*</b></span><select name="city" id="${id('city')}" required>${cityMarkup}</select></label>
+      ${renderFormField('القرية', 'village', '', { required: true })}
+      ${renderFormField('الموقع على الخريطة', 'map_url', '', { type: 'url', required: true })}
+      <h3 class="form-field full">مرافق القاعة</h3>
+      ${renderFormField('مساحة القاعة بالمتر المربع', 'venue_area', '', { type: 'number', min: 1, required: true })}
+      ${renderFormField('عدد الغرف', 'rooms', '', { type: 'number', min: 0, required: true })}
+      ${renderFormField('عدد دورات المياه', 'bathrooms', '', { type: 'number', min: 1, required: true })}
+      ${renderFormField('مرافق أخرى', 'amenities', '', { required: true })}
+    </section>`;
+}
+
 function renderAuth() {
   document.getElementById('navigation').innerHTML = '';
   document.getElementById('breadcrumb-current').textContent = 'تسجيل الدخول';
@@ -551,23 +709,77 @@ function renderAuth() {
       <label class="language-switch-wrap auth-language"><span class="visually-hidden">اللغة</span><select class="language-switch" id="app-language-auth" aria-label="اللغة"><option value="ar">العربية</option><option value="en">English</option></select></label>
       <div class="auth-brand"><img class="brand-mark" src="ons-logo.jpg" alt="" /><div><strong>مرحبًا بك في أنس</strong><small>لكل مناسبة، مكان يليق بها</small></div></div>
       <p class="auth-description">${state.authMode === 'login' ? 'سجّل الدخول لمتابعة حجوزاتك وإدارة قاعاتك.' : 'أنشئ حسابًا جديدًا وابدأ رحلتك مع أنس.'}</p>
-      <div class="auth-method-tabs" role="tablist" aria-label="طريقة التسجيل"><button type="button" class="${state.authMethod === 'email' ? 'active' : ''}" data-auth-method="email">البريد</button><button type="button" class="${state.authMethod === 'phone' ? 'active' : ''}" data-auth-method="phone">الهاتف</button></div>
-      <div class="auth-social"><button type="button" class="auth-social-button" data-action="oauth-google"><span>G</span> المتابعة عبر Google</button><button type="button" class="auth-social-button" data-action="oauth-apple"><span>●</span> المتابعة عبر Apple</button></div>
-      <div class="auth-divider"><span>أو</span></div>
+      ${state.authMode === 'login' ? `<label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" id="login-account-role" required><option value="customer" ${state.authAccountRole === 'customer' ? 'selected' : ''}>مستخدم عادي</option><option value="provider" ${state.authAccountRole === 'provider' ? 'selected' : ''}>مقدم خدمة</option><option value="owner" ${state.authAccountRole === 'owner' ? 'selected' : ''}>صاحب قاعة</option></select></label>` : ''}
+      <div class="auth-method-tabs" role="tablist" aria-label="طريقة التسجيل"><button type="button" class="active" data-auth-method="email">البريد الإلكتروني</button></div>
       <form id="auth-form" class="auth-form">
         ${state.authMode === 'register' ? `<label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label>` : ''}
-        ${state.authMethod === 'email' ? `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="username" maxlength="254" required placeholder="${state.authMode === 'login' ? 'البريد المسجل' : 'name@example.com'}" value="${h(rememberedEmail)}" /></label>` : `<label class="form-field"><span>رقم الهاتف <b>*</b></span><input name="phone" type="tel" autocomplete="tel" maxlength="20" required placeholder="+968 00000000" /></label>`}
-        ${state.authMethod === 'email' ? `<label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" minlength="12" maxlength="200" required placeholder="12 حرفًا على الأقل" /></label>` : `<p class="help-text">سيُرسل رمز تحقق مؤقت إلى رقم الهاتف.</p>`}
-        ${state.authMode === 'register' ? `<label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" required><option value="customer">عميل — اكتشاف القاعات والحجز</option><option value="owner">صاحب قاعه — إدارة القاعات والطلبات</option><option value="provider">مقدم خدمات المناسبات — تصوير أو ضيافة أو سيارات أفراح</option></select></label><p class="help-text">يمكن لمقدم الخدمات اختيار نوع أو أكثر بعد التسجيل.</p>` : ''}
+        <label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="username" maxlength="254" required placeholder="${state.authMode === 'login' ? 'البريد المسجل' : 'name@example.com'}" value="${h(rememberedEmail)}" /></label>
+        ${state.authMode === 'register' ? `<label class="form-field"><span>رقم الهاتف العُماني (اختياري)</span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[0-9]{8}" placeholder="00000000" /></div></label>` : ''}
+        <label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" minlength="12" maxlength="200" required placeholder="12 حرفًا على الأقل" /></label>
+        ${state.authMode === 'register' ? `<fieldset class="registration-role-picker"><legend>اختر نوع الحساب <b>*</b></legend><div class="registration-role-options">
+          <label class="registration-role-option ${state.registrationRole === 'customer' ? 'active' : ''}"><input type="radio" name="role" value="customer" ${state.registrationRole === 'customer' ? 'checked' : ''}/><strong>مستخدم عادي</strong><small>استكشف القاعات واحجز مناسباتك</small></label>
+          <label class="registration-role-option ${state.registrationRole === 'provider' ? 'active' : ''}"><input type="radio" name="role" value="provider" ${state.registrationRole === 'provider' ? 'checked' : ''}/><strong>مقدم خدمة</strong><small>التصوير أو الضيافة أو تأجير السيارات</small></label>
+          <label class="registration-role-option ${state.registrationRole === 'owner' ? 'active' : ''}"><input type="radio" name="role" value="owner" ${state.registrationRole === 'owner' ? 'checked' : ''}/><strong>صاحب قاعة</strong><small>أدر قاعتك وطلبات الحجوزات</small></label>
+        </div></fieldset><p class="help-text">يخضع حساب صاحب القاعة ومقدم الخدمة لموافقة الإدارة.</p>` : ''}
+        ${state.authMode === 'register' ? ownerRegistrationFields('auth') : ''}
+        ${state.authMode === 'register' ? providerRegistrationFields('auth') : ''}
         <p id="auth-error" class="auth-error" role="alert" hidden></p>
         <button class="button button-primary button-block" type="submit" ${requestInFlight ? 'disabled' : ''}>${state.authMethod === 'phone' ? 'إرسال رمز التحقق' : state.authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
       </form>
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
-      ${state.authMode === 'login' ? `<section class="demo-login-panel" aria-label="دخول سريع للتجربة"><strong>دخول سريع للتجربة</strong><span>اختر الدور لفتح لوحة تجريبية مباشرة:</span><div class="demo-login-actions"><button class="demo-login-button" type="button" data-action="demo-login" data-role="customer" ${requestInFlight ? 'disabled' : ''}><span>♙</span>العميل</button><button class="demo-login-button" type="button" data-action="demo-login" data-role="owner" ${requestInFlight ? 'disabled' : ''}><span>⌂</span>صاحب قاعه</button>${state.demoProviderEnabled || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? `<button class="demo-login-button" type="button" data-action="demo-login" data-role="provider" ${requestInFlight ? 'disabled' : ''}><span>☆</span>مقدم الخدمات</button>` : ''}</div><small>حسابات مشتركة للتجربة؛ يستطيع أي شخص لديه الرابط استخدامها. لا تضف بيانات شخصية.</small></section>` : ''}
-      <p class="auth-note">للدخول بحسابك الشخصي، أدخل البريد وكلمة المرور. أو اختر أحد الأدوار أعلاه للتجربة السريعة.</p>
+      ${state.authMode === 'login' && state.authAccountRole === 'customer' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
+      <p class="auth-note">اختر نوع الحساب، ثم أدخل بياناتك للدخول.</p>
       <p class="auth-policy-links">بالمتابعة، اطلع على <button type="button" data-action="privacy-policy">سياسة الخصوصية</button> و<button type="button" data-action="terms">الشروط والأحكام للمستخدم</button>.</p>
     </div><div class="auth-art"><span class="eyebrow">لكل مناسبة، مكان يليق بها</span><h1>حيث تبدأ حكاية الفرح</h1><p>اكتشف قاعات عُمان، احجز بثقة، وكن جزءًا من أجمل الذكريات.</p><span class="auth-art-mark">أنس</span></div></section>`;
   document.getElementById('app-language-auth').value = appLanguage();
+  const loginRoleSelect = document.getElementById('login-account-role');
+  if (loginRoleSelect) {
+    loginRoleSelect.addEventListener?.('change', () => {
+      state.authAccountRole = loginRoleSelect.value;
+      renderAuth();
+    });
+  }
+  const roleOptions = typeof document.querySelectorAll === 'function'
+    ? document.querySelectorAll('.registration-role-option input[name="role"]')
+    : [];
+  if (roleOptions.length) {
+    const syncOwnerFields = () => {
+      if (typeof document.querySelector !== 'function') return;
+      const selectedRole = document.querySelector('.registration-role-option input[name="role"]:checked')?.value || state.registrationRole;
+      state.registrationRole = selectedRole;
+      const fields = document.querySelector('#auth-owner-registration-fields');
+      if (fields) {
+        fields.hidden = selectedRole !== 'owner';
+        fields.querySelectorAll('input,select,textarea').forEach((field) => {
+          field.disabled = selectedRole !== 'owner';
+        });
+      }
+      const providerFields = document.querySelector('#auth-provider-registration-fields');
+      if (providerFields) {
+        providerFields.hidden = selectedRole !== 'provider';
+        providerFields.querySelectorAll('input,select,textarea').forEach((field) => {
+          field.disabled = selectedRole !== 'provider';
+        });
+      }
+      document.querySelectorAll('.registration-role-option').forEach((option) => {
+        option.classList.toggle('active', option.querySelector('input')?.checked);
+      });
+    };
+    roleOptions.forEach((option) => option.addEventListener('change', syncOwnerFields));
+    syncOwnerFields();
+  }
+  const commercialSelect = document.getElementById('auth-has-commercial-record');
+  if (commercialSelect) {
+    const syncCommercialRecord = () => {
+      const field = document.querySelector('#auth-provider-registration-fields [name="commercial_record_number"]');
+      if (!field) return;
+      const required = commercialSelect.value === 'yes';
+      field.required = required;
+      field.closest('.form-field')?.classList.toggle('is-required', required);
+    };
+    commercialSelect.addEventListener?.('change', syncCommercialRecord);
+  }
+  setupOwnerLocationFields('auth');
 }
 
 function heading(kicker, title, description, actions = '') {
@@ -720,6 +932,7 @@ function showVenueServices(id) {
 }
 
 function openServiceBooking(service) {
+  if (state.user?.is_guest) return openGuestRegistration();
   if (state.data.servicePricingVersion !== 1) return toast('حدّث خادم التطبيق ثم أعد تحميل الصفحة لإكمال الحجز.', true);
   const venueBookings = customerActiveVenueBookings();
   const selectedBooking = venueBookings.find((booking) => booking.id === state.serviceVenueBookingId);
@@ -1300,6 +1513,9 @@ function renderCustomerDiscovery() {
 }
 
 function renderCustomerBookings() {
+  if (state.user.is_guest) {
+    return `${heading('حجوزاتي', 'حجوزاتي', 'لا توجد حجوزات في وضع الضيف.', '<button class="button button-primary" data-page="discover">⌕ اكتشاف القاعات</button>')}<article class="panel empty-state"><span>▤</span><strong>لا توجد حجوزات بعد</strong><p>يمكنك تصفح القاعات والخدمات واختيار ما يناسبك.</p></article>`;
+  }
   return `${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع التجريبي بعد موافقة القاعة.', customerOnly: true })}`;
 }
 
@@ -1343,7 +1559,8 @@ function renderCustomerEvent() {
 
 function renderSavedVenues() {
   const venues = state.data.venues.filter((venue) => state.data.favorites.includes(venue.id) && venue.status === 'active');
-  return `${heading('اختياراتك', 'القاعات المفضلة', 'تُحفظ قائمة المفضلة في حسابك.', '<button class="button button-soft" data-page="discover">⌕ اكتشاف المزيد</button>')}${venues.length ? `<section class="customer-discovery-grid">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</section>` : '<article class="panel empty-state"><span>♡</span><strong>لم تحفظ قاعة بعد</strong><p>اضغط القلب لإضافتها إلى قائمتك.</p></article>'}`;
+  const description = state.user.is_guest ? 'تُحفظ المفضلة على هذا الجهاز فقط ولا تُنقل تلقائيًا إلى الحساب.' : 'تُحفظ قائمة المفضلة في حسابك.';
+  return `${heading('اختياراتك', 'القاعات المفضلة', description, '<button class="button button-soft" data-page="discover">⌕ اكتشاف المزيد</button>')}${venues.length ? `<section class="customer-discovery-grid">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</section>` : '<article class="panel empty-state"><span>♡</span><strong>لم تحفظ قاعة بعد</strong><p>اضغط القلب لإضافتها إلى قائمتك.</p></article>'}`;
 }
 
 function renderCustomerOffers() {
@@ -1382,7 +1599,7 @@ function renderCustomerSettings() {
       <button class="settings-row" data-action="terms"><span><strong>الشروط والأحكام للمستخدم</strong><small>استخدام أنس والحجوزات</small></span><b>←</b></button>
       <button class="settings-row danger-row" data-action="delete-account"><span><strong>حذف حسابي</strong><small>تعطيل الدخول وإخفاء بيانات الملف</small></span><b>←</b></button>
     </article><article class="panel settings-panel"><h2>التطبيق</h2>
-      <button class="settings-row" data-action="quick-login"><span><strong>الدخول السريع للتجربة</strong><small>فتح حساب العميل التجريبي على هذا الجهاز</small></span><b>←</b></button>
+      <button class="settings-row" data-action="quick-login"><span><strong>${state.user.is_guest ? 'تسجيل الدخول' : 'الدخول السريع للتجربة'}</strong><small>${state.user.is_guest ? 'الانتقال إلى صفحة الدخول' : 'التصفح كضيف على هذا الجهاز'}</small></span><b>←</b></button>
       <div class="settings-row settings-row-static"><span><strong>الإشعارات داخل التطبيق</strong><small>إظهار التنبيهات عند استخدام أنس</small></span><label class="switch-control"><input type="checkbox" id="customer-notifications" ${preferences.notifications ? 'checked' : ''}><span></span></label></div>
       <button class="settings-row" data-action="notifications"><span><strong>عرض الإشعارات</strong><small>${number(state.data.notifications.filter((item) => !item.read).length)} غير مقروءة</small></span><b>←</b></button>
       <label class="settings-row settings-row-select"><span><strong>اللغة</strong><small>اختر لغة التطبيق</small></span><select id="customer-language"><option value="ar" ${preferences.language === 'ar' ? 'selected' : ''}>العربية</option><option value="en" ${preferences.language === 'en' ? 'selected' : ''}>English</option></select></label>
@@ -1728,7 +1945,19 @@ function openVenueCommissionEditor(venue) {
 
 function renderCustomers() {
   const users = state.data.users;
-  return `${heading('حسابات النظام', 'حسابات المستخدمين', 'إدارة حسابات العملاء وأصحاب القاعات والمديرين.') }<article class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>نوع الحساب</th><th>تاريخ الإنشاء</th><th>الحالة</th><th>كلمة المرور</th></tr></thead><tbody>${users.map((user) => `<tr><td>${h(user.name)}</td><td>${h(user.email)}</td><td>${roles[user.role].label}</td><td>${dateLabel(user.created_at.slice(0, 10))}</td><td>${pill(user.active ? 'active' : 'inactive')}</td><td>${user.active && user.id !== state.user.id ? `<button class="button button-soft button-small" data-action="reset-user-password" data-id="${h(user.id)}">إعادة التعيين</button>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><strong>لا توجد حسابات مسجلة بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
+  const applications = state.data.ownerApplications || [];
+  const providerApplications = state.data.providerApplications || [];
+  const pending = applications.filter((application) => application.status === 'pending');
+  const applicationRows = pending.map((application) => `<tr><td><strong>${h(application.owner_full_name)}</strong><small>${h(application.owner_type === 'company' ? 'شركة' : 'فرد')}</small></td><td>${h(application.venue_name_ar)}<small>${h(application.venue_name_en)}</small></td><td>${h(application.account_email)}</td><td>${h(application.bank_name)} · <span dir="ltr">${h(application.bank_account_number)}</span></td><td>${h(application.governorate)} · ${h(application.city)}</td><td><button class="button button-primary button-small" data-action="approve-owner-application" data-id="${h(application.id)}">موافقة</button><button class="button button-danger button-small" data-action="reject-owner-application" data-id="${h(application.id)}">رفض</button></td></tr>`).join('');
+  const pendingProviders = providerApplications.filter((application) => application.status === 'pending');
+  const providerRows = pendingProviders.map((application) => {
+    const category = PROVIDER_CATEGORIES.find(([key]) => key === application.service_type)?.[1] || application.service_type;
+    const registry = application.has_commercial_record
+      ? `نعم · ${h(application.commercial_record_number)}`
+      : 'لا';
+    return `<tr><td><strong>${h(application.provider_full_name)}</strong></td><td>${h(category)}</td><td>${h(application.account_email)}<small>${h(application.phone)}</small></td><td>${h(application.bank_name)} · <span dir="ltr">${h(application.bank_account_number)}</span></td><td>${registry}</td><td><button class="button button-primary button-small" data-action="approve-provider-application" data-id="${h(application.id)}">موافقة</button><button class="button button-danger button-small" data-action="reject-provider-application" data-id="${h(application.id)}">رفض</button></td></tr>`;
+  }).join('');
+  return `${heading('حسابات النظام', 'حسابات المستخدمين', 'إدارة حسابات العملاء وأصحاب القاعات ومقدمي الخدمات والمديرين.')}<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>طلبات أصحاب القاعات</h2><p>الحساب والقائمة بانتظار موافقة المدير حتى اعتماد الطلب.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>المالك</th><th>القاعة</th><th>البريد</th><th>البنك والحساب</th><th>الموقع</th><th>الإجراء</th></tr></thead><tbody>${applicationRows || '<tr><td colspan="6"><div class="empty-state"><strong>لا توجد طلبات بانتظار المراجعة</strong></div></td></tr>'}</tbody></table></div></article><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>طلبات مقدمي الخدمات</h2><p>لا تظهر الخدمات للحساب حتى موافقة المدير وتفعيل مقدم الخدمة.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>المقدم</th><th>نوع الخدمة</th><th>التواصل</th><th>البنك والحساب</th><th>السجل التجاري</th><th>الإجراء</th></tr></thead><tbody>${providerRows || '<tr><td colspan="6"><div class="empty-state"><strong>لا توجد طلبات مقدمي خدمات بانتظار المراجعة</strong></div></td></tr>'}</tbody></table></div></article><article class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>نوع الحساب</th><th>تاريخ الإنشاء</th><th>الحالة</th><th>كلمة المرور</th></tr></thead><tbody>${users.map((user) => `<tr><td>${h(user.name)}</td><td>${h(user.email)}</td><td>${roles[user.role].label}</td><td>${dateLabel(user.created_at.slice(0, 10))}</td><td>${pill(user.active ? 'active' : 'inactive')}</td><td>${user.active && user.id !== state.user.id ? `<button class="button button-soft button-small" data-action="reset-user-password" data-id="${h(user.id)}">إعادة التعيين</button>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><strong>لا توجد حسابات مسجلة بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
 }
 
 function renderMarkets() {
@@ -1861,6 +2090,36 @@ function closeDialog() {
   activeDialog = null;
 }
 
+function openGuestRegistration() {
+  openDialog({
+    title: 'الحجز يتطلب حسابًا',
+    eyebrow: 'التصفح كضيف',
+    body: '<p>يجب التسجيل أو تسجيل الدخول لإجراء الحجز.</p>',
+    buttons: [
+      { label: 'متابعة التصفح', action: 'close' },
+      { label: 'تسجيل الدخول', action: 'guest-login' },
+      { label: 'إنشاء حساب', className: 'button-primary', action: 'guest-register' },
+    ],
+  });
+}
+
+function guestAccountNotice(title, message) {
+  openDialog({
+    title, eyebrow: 'التصفح كضيف', body: `<p>${h(message)}</p>`,
+    buttons: [{ label: 'إغلاق', action: 'close' }],
+  });
+}
+
+function leaveGuestMode() {
+  sessionStorage.removeItem('riwaq.guest');
+  state.user = null;
+  state.data = null;
+  state.csrf = '';
+  state.comparisonUserId = '';
+  state.authMode = 'login';
+  render();
+}
+
 async function run(action) {
   if (requestInFlight) return;
   requestInFlight = true;
@@ -1869,6 +2128,18 @@ async function run(action) {
     await action();
   } catch (error) {
     console.error('تعذر إتمام الإجراء.', error);
+    const dialog = document.getElementById('app-dialog');
+    if (dialog?.open) {
+      const dialogToastRegion = document.getElementById('dialog-toast-region');
+      if (dialogToastRegion) {
+        dialogToastRegion.innerHTML = '';
+        const item = document.createElement('div');
+        item.className = 'toast error';
+        item.setAttribute('role', 'alert');
+        item.textContent = error.message;
+        dialogToastRegion.append(item);
+      }
+    }
     const authError = document.getElementById('auth-error');
     if (authError && !state.user) {
       authError.textContent = error.message;
@@ -2073,6 +2344,7 @@ function packageServiceSuggestion(item) {
 }
 
 function createBooking(venue) {
+  if (state.user?.is_guest) return openGuestRegistration();
   const market = state.data.markets.find((item) => item.code === venue.market_code);
   const bookingDateMin = state.discoveryFilters.dateFrom || localFutureDate(1);
   const bookingDateMax = state.discoveryFilters.dateTo
@@ -2094,6 +2366,9 @@ function createBooking(venue) {
       const dialog = activeDialog;
       const userId = state.user.id;
       const request = Object.fromEntries(form.entries());
+      if (!request.date) throw new Error('اختر تاريخًا متاحًا من تقويم القاعة.');
+      const availability = await api(`/api/venues/${encodeURIComponent(venue.id)}/availability?date=${encodeURIComponent(request.date)}`);
+      if (!availability.available) throw new Error('القاعة غير متاحة في هذا التاريخ. اختر يومًا آخر.');
       const result = await api('/api/bookings', { method: 'POST', body: {
         ...request, venue_id: venue.id, guests: Number(request.guests), deposit: Number(venue.deposit || 0),
         cancellation_policy: venue.cancellation_policy, cancellation_days: venue.cancellation_days,
@@ -2108,7 +2383,7 @@ function createBooking(venue) {
         }
         openDialog({
           title: 'أُرسل طلب حجز القاعة',
-          body: '<p>يمكنك الآن اختيار خدمة مرتبطة بتاريخ حجز القاعة أو حجز خدمة مستقلة. كل طلب ينتظر الموافقة بشكل منفصل.</p>',
+          body: `<div class="booking-confirmation-summary"><p><strong>${h(venue.name)}</strong></p><dl><div><dt>التاريخ</dt><dd>${dateLabel(request.date)}</dd></div><div><dt>الضيوف</dt><dd>${number(request.guests)} ضيف</dd></div><div><dt>الباقة</dt><dd>${h(request.package)}</dd></div><div><dt>الإجمالي التقديري</dt><dd>${money(result.booking.total, result.booking.currency)}</dd></div></dl><p>يمكنك الآن اختيار خدمة مرتبطة بتاريخ حجز القاعة أو حجز خدمة مستقلة. كل طلب ينتظر الموافقة بشكل منفصل.</p></div>`,
           buttons: [{ label: 'لاحقًا', action: 'close' }, { label: 'تفاصيل المناسبة', action: `customer-event:${result.booking.id}` }, { label: 'حجز خدمة للمناسبة', className: 'button-primary', action: `venue-services:${result.booking.id}` }],
         });
       }
@@ -2685,7 +2960,10 @@ function addOrEditVenue(venue = null) {
   const adminFields = state.user.role === 'admin'
     ? `<div class="form-field"><span>رقم القاعة الإلكتروني</span><strong dir="ltr">${h(venue?.venue_number || 'يُنشأ تلقائيًا عند الحفظ')}</strong></div>${renderFormField('رقم الترخيص', 'license_number', venue?.license_number || '', { required: false })}<label class="form-field full"><span>سياسة تعديل الحجز</span><textarea name="change_policy" maxlength="1000">${h(venue?.change_policy || '')}</textarea></label><label class="form-field full"><span>معلومات التقسيط (للعرض فقط)</span><textarea name="installment_details" maxlength="500" placeholder="تظهر للعميل كمعلومة، ولا تفعّل تقسيطًا داخل النظام.">${h(venue?.installment_details || '')}</textarea></label>`
     : '';
-  const body = `<div class="form-grid">${renderFormField('اسم القاعة', 'name', venue?.name || '')}<label class="form-field"><span>المحافظة <b>*</b></span><select name="governorate" id="venue-governorate" required>${governorateOptions(marketCode, governorate)}</select></label><label class="form-field"><span>الولاية <b>*</b></span><select name="city" id="venue-city" required>${wilayaOptions(marketCode, governorate, venue?.city || '')}</select></label>${renderFormField('المنطقة / الحي', 'area', venue?.area || '')}${renderFormField('السعة (ضيف)', 'capacity', venue?.capacity || 200, { type: 'number', min: 1, max: 20000 })}${renderFormField('سعر الباقة الأساسية', 'price', venue?.price || 250, { type: 'number', min: 1, max: 1000000, step: 0.01 })}<label class="form-field"><span>نوع القاعة</span><select name="type" required>${venueTypes.map((type, index) => { const hidden = configuredTypes.some((item) => item.name === type && !item.active); return `<option value="${h(type)}" ${venue?.type === type || (!venue && index === 0) ? 'selected' : ''}>${h(type)}${hidden ? ' (مخفي)' : ''}</option>`; }).join('')}</select></label><label class="form-field"><span>السوق</span><select name="market_code" id="venue-market">${markets.map((market) => `<option value="${h(market.code)}" ${marketCode === market.code ? 'selected' : ''}>${h(market.name)}</option>`).join('')}</select></label><label class="form-field full"><span>المرافق والتجهيزات (افصل بينها بفاصلة)</span><input name="features" value="${h(venue?.features.join('، ') || '')}" /></label>${policyFields}${adminFields}<label class="form-field full"><span>عنوان العرض (اختياري)</span><input name="offer_title" maxlength="120" value="${h(venue?.offer_title || '')}" placeholder="مثال: خصم الحجوزات المبكرة" /></label><label class="form-field full"><span>تفاصيل العرض</span><textarea name="offer_description" maxlength="500" placeholder="اكتب شروط العرض باختصار.">${h(venue?.offer_description || '')}</textarea></label>${renderFormField('تاريخ انتهاء العرض (اختياري)', 'offer_expires_at', venue?.offer_expires_at || '', { type: 'date', min: expiryMinimum, required: false })}${renderFormField('اسم البنك', 'bank_name', venue?.bank_name || '', { required: false })}${renderFormField('اسم صاحب الحساب', 'bank_account_name', venue?.bank_account_name || '', { required: false })}${renderFormField('IBAN', 'bank_iban', venue?.bank_iban || '', { required: false })}${state.user.role === 'admin' ? `<label class="form-field full"><span>مالك القاعة (معرّف الحساب اختياري)</span><input name="owner_id" value="${h(venue?.owner_id || '')}" placeholder="اتركه فارغًا لإدارة المنصة" /></label>` : ''}<label class="form-field full"><span>صورة الغلاف (JPEG/PNG/WebP · حتى ١٠ م.ب.)</span><input type="file" name="image" accept="image/jpeg,image/png,image/webp" /></label><label class="form-field full"><span>صور إضافية (حتى ٨ صور · ١٠ م.ب. لكل صورة)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label><label class="form-field full"><span>مرفقات القاعة (ملفات PDF · حتى ٥ ملفات، ١٠ م.ب. لكل ملف)</span><input type="file" name="attachments" accept="application/pdf,.pdf" multiple /></label>${edit ? '' : '<p class="help-text form-field full">ستكون القاعة الجديدة بانتظار مراجعة الإدارة قبل النشر. وبيانات البنك مطلوبة لصاحب القاعه عند إنشاء القاعة.</p>'}</div>`;
+  const municipalLicenseField = state.user.role === 'owner'
+    ? '<label class="form-field full"><span>ملف الترخيص البلدي <b>*</b></span><input type="file" name="municipal_license" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label>'
+    : '';
+  const body = `<div class="form-grid">${renderFormField('اسم القاعة', 'name', venue?.name || '')}<label class="form-field"><span>المحافظة <b>*</b></span><select name="governorate" id="venue-governorate" required>${governorateOptions(marketCode, governorate)}</select></label><label class="form-field"><span>الولاية <b>*</b></span><select name="city" id="venue-city" required>${wilayaOptions(marketCode, governorate, venue?.city || '')}</select></label>${renderFormField('المنطقة / الحي', 'area', venue?.area || '')}${renderFormField('السعة (ضيف)', 'capacity', venue?.capacity || 200, { type: 'number', min: 1, max: 20000 })}${renderFormField('سعر الباقة الأساسية', 'price', venue?.price || 250, { type: 'number', min: 1, max: 1000000, step: 0.01 })}<label class="form-field"><span>نوع القاعة</span><select name="type" required>${venueTypes.map((type, index) => { const hidden = configuredTypes.some((item) => item.name === type && !item.active); return `<option value="${h(type)}" ${venue?.type === type || (!venue && index === 0) ? 'selected' : ''}>${h(type)}${hidden ? ' (مخفي)' : ''}</option>`; }).join('')}</select></label><label class="form-field"><span>السوق</span><select name="market_code" id="venue-market">${markets.map((market) => `<option value="${h(market.code)}" ${marketCode === market.code ? 'selected' : ''}>${h(market.name)}</option>`).join('')}</select></label><label class="form-field full"><span>المرافق والتجهيزات (افصل بينها بفاصلة)</span><input name="features" value="${h(venue?.features.join('، ') || '')}" /></label>${policyFields}${adminFields}<label class="form-field full"><span>عنوان العرض (اختياري)</span><input name="offer_title" maxlength="120" value="${h(venue?.offer_title || '')}" placeholder="مثال: خصم الحجوزات المبكرة" /></label><label class="form-field full"><span>تفاصيل العرض</span><textarea name="offer_description" maxlength="500" placeholder="اكتب شروط العرض باختصار.">${h(venue?.offer_description || '')}</textarea></label>${renderFormField('تاريخ انتهاء العرض (اختياري)', 'offer_expires_at', venue?.offer_expires_at || '', { type: 'date', min: expiryMinimum, required: false })}${renderFormField('اسم البنك', 'bank_name', venue?.bank_name || '', { required: false })}${renderFormField('اسم صاحب الحساب', 'bank_account_name', venue?.bank_account_name || '', { required: false })}${renderFormField('IBAN', 'bank_iban', venue?.bank_iban || '', { required: false })}${state.user.role === 'admin' ? `<label class="form-field full"><span>مالك القاعة (معرّف الحساب اختياري)</span><input name="owner_id" value="${h(venue?.owner_id || '')}" placeholder="اتركه فارغًا لإدارة المنصة" /></label>` : ''}${municipalLicenseField}<label class="form-field full"><span>صورة الغلاف (JPEG/PNG/WebP)</span><input type="file" name="image" accept="image/jpeg,image/png,image/webp" /></label><label class="form-field full"><span>صور إضافية (حتى 30 صورة)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label><label class="form-field full"><span>مرفقات القاعة (حتى 30 مرفقًا: PDF أو صور)</span><input type="file" name="attachments" accept="application/pdf,image/jpeg,image/png,image/webp" multiple /></label>${edit ? '' : '<p class="help-text form-field full">ستكون القاعة الجديدة بانتظار مراجعة الإدارة قبل النشر. وبيانات البنك مطلوبة لصاحب القاعه عند إنشاء القاعة.</p>'}</div>`;
   openDialog({
     title: edit ? 'تعديل بيانات القاعة' : 'إضافة قاعة',
     eyebrow: 'ملف القاعة · البيانات محفوظة على الخادم',
@@ -2693,23 +2971,22 @@ function addOrEditVenue(venue = null) {
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: edit ? 'حفظ التعديلات' : 'إضافة القاعة', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const image = form.get('image');
-      if (image instanceof File && image.size > 10 * 1024 * 1024) {
-        toast('يجب ألا يتجاوز حجم الصورة ١٠ ميغابايت.', true);
-        return;
-      }
       const galleryFiles = form.getAll('gallery').filter((file) => file instanceof File && file.size);
       const attachmentFiles = form.getAll('attachments').filter((file) => file instanceof File && file.size);
-      if (galleryFiles.length > 8 || attachmentFiles.length > 5) {
-        toast('الحد الأقصى ٨ صور إضافية و٥ مرفقات PDF لكل مرة.', true);
+      const municipalLicense = form.get('municipal_license');
+      if (state.user.role === 'owner' && (!(municipalLicense instanceof File) || !municipalLicense.size)) {
+        toast('ملف الترخيص البلدي إلزامي لصاحب القاعة.', true);
         return;
       }
-      if ([...galleryFiles, ...attachmentFiles].some((file) => file.size > 10 * 1024 * 1024)) {
-        toast('يجب ألا يتجاوز حجم كل صورة أو مرفق ١٠ ميغابايت.', true);
+      if (galleryFiles.length > 30 || attachmentFiles.length > 30) {
+        toast('الحد الأقصى 30 صورة إضافية و30 مرفقًا لكل مرة.', true);
         return;
       }
       if (galleryFiles.some((file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))
-        || attachmentFiles.some((file) => file.type !== 'application/pdf')) {
-        toast('الصور JPEG أو PNG أو WebP، والمرفقات PDF فقط.', true);
+        || attachmentFiles.some((file) => !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type))
+        || (municipalLicense instanceof File && municipalLicense.size
+          && !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(municipalLicense.type))) {
+        toast('الصور JPEG أو PNG أو WebP، ومرفقات الترخيص والقاعة PDF أو صور فقط.', true);
         return;
       }
       const imageDataUrl = image instanceof File && image.size ? await fileToDataUrl(image) : '';
@@ -2751,11 +3028,20 @@ function addOrEditVenue(venue = null) {
       const result = edit
         ? await api(`/api/venues/${encodeURIComponent(venue.id)}`, { method: 'PATCH', body: data })
         : await api('/api/venues', { method: 'POST', body: data });
-      if (imageDataUrl || galleryFiles.length || attachmentFiles.length) {
+      if (imageDataUrl || galleryFiles.length || attachmentFiles.length
+        || (municipalLicense instanceof File && municipalLicense.size)) {
         let currentFile = 'صورة الغلاف';
         try {
           if (imageDataUrl) {
             await api(`/api/venues/${encodeURIComponent(result.venue.id)}/image`, { method: 'POST', body: { data_url: imageDataUrl } });
+          }
+          if (municipalLicense instanceof File && municipalLicense.size) {
+            currentFile = municipalLicense.name;
+            const dataUrl = await fileToDataUrl(municipalLicense);
+            await api(`/api/venues/${encodeURIComponent(result.venue.id)}/media`, {
+              method: 'POST',
+              body: { name: municipalLicense.name, kind: 'attachment', data_url: dataUrl },
+            });
           }
           for (const file of [...galleryFiles, ...attachmentFiles]) {
             currentFile = file.name;
@@ -2840,13 +3126,13 @@ function editMarket(market) {
 
 function openNotifications() {
   const notifications = state.data.notifications;
-  const pushSetup = state.oneSignalConfigured
+  const pushSetup = state.oneSignalConfigured && !state.user.is_guest
     ? '<p class="help-text">فعّل إشعارات المتصفح لتصلك تحديثات أنس حتى عند إغلاق الصفحة.</p><button class="button button-primary button-small" type="button" data-action="enable-push">تفعيل إشعارات المتصفح</button>'
     : '';
   const content = `${pushSetup}${notifications.length
     ? `<div class="activity-list">${notifications.map((item) => `<div class="activity-item"><span class="activity-icon">♧</span><span class="activity-text"><strong>${h(item.title)}</strong><small>${h(item.detail)}</small></span><span class="activity-time">${dateLabel(item.created_at.slice(0, 10))}</span></div>`).join('')}</div>`
     : '<div class="empty-state"><span>♧</span><strong>لا توجد إشعارات بعد</strong><p>سيُبلغك أنس عند وجود تحديث جديد.</p></div>'}`;
-  openDialog({ title: 'الإشعارات', eyebrow: 'تنبيهات حسابك من الخادم', body: content, buttons: [{ label: 'إغلاق', action: 'close' }] });
+  openDialog({ title: 'الإشعارات', eyebrow: state.user.is_guest ? 'التصفح كضيف' : 'تنبيهات حسابك من الخادم', body: content, buttons: [{ label: 'إغلاق', action: 'close' }] });
   if (notifications.some((item) => !item.read)) {
     api('/api/notifications/read', { method: 'POST', body: {} })
       .then(() => { state.data.notifications.forEach((item) => { item.read = true; }); renderHeader(); })
@@ -2855,6 +3141,7 @@ function openNotifications() {
 }
 
 function openProfileEditor() {
+  if (state.user.is_guest) return guestAccountNotice('المعلومات الشخصية', 'لا يوجد ملف شخصي مرتبط بوضع الضيف.');
   openDialog({
     title: 'المعلومات الشخصية',
     eyebrow: 'تحديث ملفك في أنس',
@@ -2870,6 +3157,7 @@ function openProfileEditor() {
 }
 
 function openChangePassword() {
+  if (state.user.is_guest) return guestAccountNotice('تغيير كلمة المرور', 'لا توجد كلمة مرور مرتبطة بوضع الضيف.');
   openDialog({
     title: 'تغيير كلمة المرور',
     eyebrow: 'حماية حسابك',
@@ -2885,6 +3173,50 @@ function openChangePassword() {
       });
       closeDialog();
       toast('تم تغيير كلمة المرور.');
+    },
+  });
+}
+
+async function reviewOwnerApplication(applicationId, decision) {
+  if (decision === 'approve') {
+    await api(`/api/admin/owner-applications/${encodeURIComponent(applicationId)}/approve`, { method: 'POST', body: {} });
+    await refresh({ keepPage: true, message: 'تمت موافقة طلب المالك وتفعيل حسابه.' });
+    return;
+  }
+  openDialog({
+    title: 'رفض طلب المالك',
+    eyebrow: 'يُزال تفعيل الحساب وينتظر أي إشعار مبرر',
+    body: `<label class="form-field"><span>سبب الرفض <b>*</b></span><textarea name="reason" minlength="3" maxlength="500" required></textarea></label>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'رفض الطلب', className: 'button-danger', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      await api(`/api/admin/owner-applications/${encodeURIComponent(applicationId)}/reject`, {
+        method: 'POST',
+        body: { reason: String(form.get('reason') || '').trim() },
+      });
+      closeDialog();
+      await refresh({ keepPage: true, message: 'تم رفض طلب المالك وإشعاره.' });
+    },
+  });
+}
+
+async function reviewProviderApplication(applicationId, decision) {
+  if (decision === 'approve') {
+    await api(`/api/admin/provider-applications/${encodeURIComponent(applicationId)}/approve`, { method: 'POST', body: {} });
+    await refresh({ keepPage: true, message: 'تمت موافقة طلب مقدم الخدمة وتفعيل حسابه.' });
+    return;
+  }
+  openDialog({
+    title: 'رفض طلب مقدم الخدمة',
+    eyebrow: 'يُزال تفعيل الحساب وينتظر إشعار الرفض',
+    body: `<label class="form-field"><span>سبب الرفض <b>*</b></span><textarea name="reason" minlength="3" maxlength="500" required></textarea></label>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'رفض الطلب', className: 'button-danger', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      await api(`/api/admin/provider-applications/${encodeURIComponent(applicationId)}/reject`, {
+        method: 'POST',
+        body: { reason: String(form.get('reason') || '').trim() },
+      });
+      closeDialog();
+      await refresh({ keepPage: true, message: 'تم رفض طلب مقدم الخدمة وإشعاره.' });
     },
   });
 }
@@ -2934,6 +3266,7 @@ function openSavedCards() {
 }
 
 function openContactForm() {
+  if (state.user.is_guest) return guestAccountNotice('التواصل مع أنس', 'التواصل مع فريق الدعم متاح للحسابات المسجلة فقط.');
   openDialog({
     title: 'التواصل مع أنس',
     eyebrow: 'يراجع فريق الإدارة رسالتك',
@@ -3102,7 +3435,7 @@ function openQuickLogin() {
   openDialog({
     title: 'الدخول السريع للتجربة',
     eyebrow: 'حساب محلي تجريبي',
-    body: '<p class="help-text" style="font-size:11px;line-height:2">سيتم استبدال جلستك الحالية بحساب العميل التجريبي على هذا الجهاز. بيانات الحساب التجريبي منفصلة عن حسابك الشخصي.</p><button class="button button-primary" type="button" data-action="demo-login" data-role="customer">الدخول بحساب العميل التجريبي</button>',
+    body: '<p class="help-text" style="font-size:11px;line-height:2">سيتم تسجيل خروجك من حسابك الحالي للتصفح كضيف. يتطلب الحجز التسجيل أو تسجيل الدخول.</p><button class="button button-primary" type="button" data-action="demo-login" data-role="customer">التصفح كضيف</button>',
     buttons: [{ label: 'إلغاء', action: 'close' }],
   });
 }
@@ -3302,6 +3635,18 @@ async function handleVenueAction(button) {
     case 'reset-user-password':
       openUserPasswordReset(button.dataset.id);
       break;
+    case 'approve-owner-application':
+      void reviewOwnerApplication(button.dataset.id, 'approve');
+      break;
+    case 'reject-owner-application':
+      void reviewOwnerApplication(button.dataset.id, 'reject');
+      break;
+    case 'approve-provider-application':
+      void reviewProviderApplication(button.dataset.id, 'approve');
+      break;
+    case 'reject-provider-application':
+      void reviewProviderApplication(button.dataset.id, 'reject');
+      break;
     case 'edit-venue-commission':
       if (state.user.role !== 'admin' || !venue) return toast('إدارة نسب العمولة متاحة لمدير الموقع فقط.', true);
       openVenueCommissionEditor(venue);
@@ -3345,6 +3690,16 @@ async function handleVenueAction(button) {
       break;
     case 'favorite':
       if (!venue) return toast('القاعة غير موجودة.', true);
+      if (state.user.is_guest) {
+        const favorites = state.data.favorites.includes(venue.id)
+          ? state.data.favorites.filter((id) => id !== venue.id)
+          : [...state.data.favorites, venue.id];
+        localStorage.setItem(`${customerPreferenceKey()}favorites`, favorites.join('|'));
+        state.data.favorites = favorites;
+        render();
+        toast('حُدّثت المفضلة على هذا الجهاز.');
+        break;
+      }
       await api(`/api/venues/${encodeURIComponent(venue.id)}/favorite`, { method: 'POST', body: {} });
       await refresh({ message: 'حُفظت قائمة المفضلة في حسابك.' });
       break;
@@ -3522,12 +3877,21 @@ async function handleVenueAction(button) {
       break;
     }
     case 'quick-login':
+      if (state.user?.is_guest) {
+        leaveGuestMode();
+        break;
+      }
       openQuickLogin();
       break;
     case 'delete-account':
+      if (state.user?.is_guest) return guestAccountNotice('حذف حسابي', 'لا يوجد حساب مرتبط بوضع الضيف لحذفه.');
       deleteCustomerAccount();
       break;
     case 'logout':
+      if (state.user?.is_guest) {
+        leaveGuestMode();
+        break;
+      }
       await api('/api/auth/logout', { method: 'POST', body: {} });
       state.user = null;
       state.data = null;
@@ -3545,12 +3909,6 @@ async function handleVenueAction(button) {
     case 'demo-login':
       closeDialog();
       await startDemoLogin(button.dataset.role);
-      break;
-    case 'oauth-google':
-      window.location.assign('/api/auth/oauth/google');
-      break;
-    case 'oauth-apple':
-      window.location.assign('/api/auth/oauth/apple');
       break;
     default:
       break;
@@ -3575,6 +3933,21 @@ async function startDemoLogin(role) {
   if (!['admin', 'owner', 'customer', 'provider'].includes(role)) {
     throw new Error('دور التجربة غير صالح.');
   }
+  if (role === 'customer') {
+    if (state.user && !state.user.is_guest) await api('/api/auth/logout', { method: 'POST', body: {} });
+    state.user = { id: null, name: 'ضيف', role: 'customer', is_guest: true };
+    state.csrf = '';
+    try {
+      await loadData({ keepPage: false });
+      sessionStorage.setItem('riwaq.guest', '1');
+    } catch (error) {
+      state.user = null;
+      state.data = null;
+      render();
+      throw error;
+    }
+    return;
+  }
   const result = await api('/api/auth/demo-login', { method: 'POST', body: { role } });
   state.authEmail = result.user.email;
   state.user = result.user;
@@ -3586,24 +3959,25 @@ async function startDemoLogin(role) {
 async function requestOtp(channel, identifier, purpose, pendingData = null) {
   const request = await api('/api/auth/otp/request', {
     method: 'POST',
-    body: { channel, identifier, purpose },
+    body: { channel, identifier, purpose, role: pendingData?.role || '' },
   });
+  const otpReceipt = request.otp_receipt || '';
   openDialog({
     title: 'رمز التحقق',
     eyebrow: channel === 'email' ? 'تحقق من البريد الإلكتروني' : 'تحقق من رقم الهاتف',
-    body: `<p class="help-text" style="font-size:11px;line-height:2">${request.sent ? 'أُرسل رمز مكوّن من 6 أرقام إلى' : 'رمز تحقق تجريبي للرقم'} ${h(identifier)}.${request.dev_code ? `<br><strong>رمز التجربة: ${h(request.dev_code)}</strong>` : ''}</p><label class="form-field"><span>رمز التحقق <b>*</b></span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" /></label>`,
+    body: `<p class="help-text" style="font-size:11px;line-height:2">${request.sent ? `أُرسل رمز مكوّن من 6 أرقام إلى ${h(identifier)}.` : `تم إنشاء رمز تحقق تجريبي، وقد لا تصل الرسالة إلى ${h(identifier)} لأن إرسال البريد غير مفعّل.`}${request.dev_code ? `<br><strong>رمز التجربة: ${h(request.dev_code)}</strong>` : ''}</p><label class="form-field"><span>رمز التحقق <b>*</b></span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" /></label>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تحقق ودخول', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const code = String(form.get('code') || '').trim();
       if (purpose === 'register' || pendingData) {
-        await registerWithOtp(channel, identifier, code, pendingData);
+        await registerWithOtp(channel, identifier, code, { ...pendingData, otp_receipt: otpReceipt });
       } else {
         const result = await api('/api/auth/otp/verify', {
           method: 'POST',
-          body: { channel, identifier, code },
+          body: { channel, identifier, code, role: pendingData?.role || '', otp_receipt: otpReceipt },
         });
         if (result.new_account) {
-          openOtpRegistration(channel, identifier, code);
+          openOtpRegistration(channel, identifier, code, otpReceipt);
           return;
         }
         if (!result.verified) {
@@ -3619,15 +3993,41 @@ async function requestOtp(channel, identifier, purpose, pendingData = null) {
   });
 }
 
-function openOtpRegistration(channel, identifier, code) {
+function openOtpRegistration(channel, identifier, code, otpReceipt = '') {
   openDialog({
     title: 'إكمال إنشاء الحساب',
-    eyebrow: 'تم التحقق من رقم الهاتف',
-    body: `<p class="help-text">لا يوجد حساب مرتبط بهذا الرقم. أكمل بياناتك لإنشاء حساب جديد.</p><label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label><label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" required><option value="customer">عميل — اكتشاف القاعات والحجز</option><option value="owner">صاحب قاعه — إدارة القاعات والطلبات</option></select></label>`,
+    eyebrow: 'تم التحقق من البريد الإلكتروني',
+    body: `<p class="help-text">لا يوجد حساب مرتبط بهذا البريد. أكمل بياناتك لإنشاء حساب جديد.</p><label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label><label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" id="otp-registration-role" required><option value="customer">عميل — اكتشاف القاعات والحجز</option><option value="owner">صاحب قاعه — إدارة القاعات والطلبات</option><option value="provider">مقدم خدمات المناسبات — تصوير أو ضيافة أو سيارات أفراح</option></select></label>${ownerRegistrationFields('otp')}${providerRegistrationFields('otp')}`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إنشاء الحساب', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
-      await registerWithOtp(channel, identifier, code, Object.fromEntries(form.entries()));
+      await registerWithOtp(channel, identifier, code, { ...Object.fromEntries(form.entries()), otp_receipt: otpReceipt });
     },
+  });
+  window.setTimeout(() => {
+    const roleSelect = document.getElementById('otp-registration-role');
+    const fields = document.querySelector('#otp-owner-registration-fields');
+    const providerFields = document.querySelector('#otp-provider-registration-fields');
+    if (!roleSelect) return;
+    const sync = () => {
+      if (fields) {
+        fields.hidden = roleSelect.value !== 'owner';
+        fields.querySelectorAll('input,select,textarea').forEach((field) => { field.disabled = roleSelect.value !== 'owner'; });
+      }
+      if (providerFields) {
+        providerFields.hidden = roleSelect.value !== 'provider';
+        providerFields.querySelectorAll('input,select,textarea').forEach((field) => { field.disabled = roleSelect.value !== 'provider'; });
+      }
+    };
+    roleSelect.addEventListener('change', sync);
+    sync();
+    setupOwnerLocationFields('otp');
+    const commercialSelect = document.getElementById('otp-has-commercial-record');
+    if (commercialSelect) {
+      commercialSelect.addEventListener?.('change', () => {
+        const field = document.querySelector('#otp-provider-registration-fields [name="commercial_record_number"]');
+        if (field) field.required = commercialSelect.value === 'yes';
+      });
+    }
   });
 }
 
@@ -3638,11 +4038,20 @@ async function registerWithOtp(channel, identifier, code, pendingData = {}) {
       channel,
       identifier,
       code,
+      otp_receipt: pendingData.otp_receipt || '',
+      phone: pendingData.phone || undefined,
+      phone_code: pendingData.phone_code || undefined,
       name: pendingData.name || '',
       role: pendingData.role || 'customer',
       password: pendingData.password || undefined,
+      application: pendingData.role === 'owner' || pendingData.role === 'provider' ? pendingData : undefined,
     },
   });
+  if (result.pending_approval) {
+    closeDialog();
+    toast('تم إرسال بياناتك إلى الإدارة. الحساب والقاعة بانتظار الموافقة.');
+    return;
+  }
   state.user = result.user;
   state.csrf = result.csrf;
   closeDialog();
@@ -3656,11 +4065,8 @@ async function submitAuth(event) {
   state.authEmail = String(data.email || '');
   requestInFlight = true;
   try {
-    if (state.authMethod === 'phone') {
-      await requestOtp('phone', String(data.phone || '').trim(), state.authMode, state.authMode === 'register' ? data : null);
-      return;
-    }
-    if (state.authMode === 'register' && state.authMethod === 'email') {
+    state.authMethod = 'email';
+    if (state.authMode === 'register') {
       await requestOtp('email', String(data.email || '').trim(), 'register', data);
       return;
     }
@@ -3683,9 +4089,17 @@ async function submitAuth(event) {
 async function bootstrap() {
   void initializeOneSignal().catch((error) => console.error('OneSignal initialization failed:', error));
   try {
+    if (sessionStorage.getItem('riwaq.guest') === '1') {
+      await startDemoLogin('customer');
+      return;
+    }
     state.csrf = readCookie('riwaq_csrf');
     const auth = await api('/api/auth/me');
     state.user = auth.user;
+    if (state.user.is_demo) {
+      await startDemoLogin('customer');
+      return;
+    }
     await loadData({ keepPage: false });
   } catch (error) {
     state.user = null;
@@ -3701,6 +4115,11 @@ async function initializeOneSignal() {
     if (!response.ok) throw new Error('تعذر تحميل إعدادات إشعارات المتصفح.');
     const config = await response.json();
     state.oneSignalConfigured = Boolean(config.oneSignalAppId);
+    state.demoAccountsEnabled = Boolean(config.demoAccountsEnabled);
+    state.phoneLoginEnabled = Boolean(config.phoneLoginEnabled);
+    if (!state.phoneLoginEnabled && state.authMethod === 'phone') {
+      state.authMethod = 'email';
+    }
     const demoProviderEnabled = Boolean(config.demoProviderEnabled);
     if (state.demoProviderEnabled !== demoProviderEnabled) {
       state.demoProviderEnabled = demoProviderEnabled;
@@ -3774,7 +4193,7 @@ document.getElementById('app-dialog').addEventListener('cancel', (event) => {
 document.addEventListener('click', (event) => {
   const authMethodButton = event.target.closest('[data-auth-method]');
   if (authMethodButton) {
-    state.authMethod = authMethodButton.dataset.authMethod;
+    state.authMethod = 'email';
     render();
     return;
   }
@@ -3823,6 +4242,15 @@ document.addEventListener('click', (event) => {
       return closeDialog();
     }
     if (action === 'submit') return;
+    if (action === 'guest-login' || action === 'guest-register') {
+      closeDialog();
+      sessionStorage.removeItem('riwaq.guest');
+      state.user = null;
+      state.data = null;
+      state.authMode = action === 'guest-register' ? 'register' : 'login';
+      render();
+      return;
+    }
     if (action === 'confirm') {
       const callback = state.confirmAction;
       state.confirmAction = null;

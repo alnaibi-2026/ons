@@ -445,7 +445,30 @@ function overview() {
   const d = state.data;
   const s = state.summary || {};
   const currency = (d.markets.find((m) => m.code === 'OM') || d.markets[0] || {}).currency_code || '';
-  const stat = (label, value) => `<div class="stat"><span>${h(label)}</span><strong>${h(value)}</strong></div>`;
+  const ownerApplications = (d.ownerApplications || []).filter((item) => item.status === 'pending').length;
+  const providerApplications = (d.providerApplications || []).filter((item) => item.status === 'pending').length;
+  const actionCenter = [
+    ['طلبات الملاك', ownerApplications, 'users', 'nav', 'users', 'rose'],
+    ['طلبات مقدمي الخدمات', providerApplications, 'providers', 'nav', 'providers', 'purple'],
+    ['قاعات للمراجعة', d.venues.filter((item) => item.status === 'review').length, 'venues', 'nav', 'venues', 'gold'],
+    ['حجوزات مطلوبة', d.bookings.filter((item) => item.status === 'pending').length, 'pending', 'nav', 'bookings', 'blue'],
+    ['إيصالات الدفع', d.bookings.filter((item) => item.payment_review_status === 'pending_review').length, 'payments', 'nav', 'payments', 'green'],
+  ].filter(([, count]) => count > 0);
+  const actionCenterMarkup = actionCenter.length
+    ? `<section class="panel action-center"><div class="action-center-head"><div><span class="eyebrow">مطلوب قرارك</span><h2>مركز الإجراءات اليوم</h2></div><span class="action-count">${actionCenter.reduce((sum, [, count]) => sum + count, 0)} مهمة</span></div><div class="action-card-grid">${actionCenter.map(([label, count, icon, action, page, tone]) => `
+      <button type="button" class="action-card ${tone}" data-action="${action}" data-page="${page}">
+        <span class="action-card-badge" aria-label="${count} طلب">${count}</span>
+        <span class="action-card-icon">${icon === 'users' ? '♙' : icon === 'providers' ? '☆' : icon === 'venues' ? '⌂' : icon === 'pending' ? '▤' : '◉'}</span>
+        <span class="action-card-copy"><strong>${h(label)}</strong><small>بانتظار المراجعة</small></span>
+      </button>`).join('')}</div></section>`
+    : '<section class="panel action-center clear"><div class="action-center-head"><div><span class="eyebrow">كل شيء على المسار</span><h2>لا توجد مهام عاجلة</h2></div><span class="action-count ok">مكتمل</span></div></section>';
+  const ringStat = (label, value, tone = 'rose', displayValue = null) => `
+    <article class="stat ring-stat ${tone}">
+      <div class="metric-ring" aria-label="${h(label)}: ${h(displayValue ?? value)}">
+        <strong>${h(displayValue ?? value)}</strong>
+      </div>
+      <span>${h(label)}</span>
+    </article>`;
   const reviewing = d.venues.filter((v) => v.status === 'review');
   const pendingBookings = d.bookings.filter((b) => b.status === 'pending');
   const receipts = d.bookings.filter((b) => b.payment_review_status === 'pending_review');
@@ -453,16 +476,32 @@ function overview() {
   const venueStatusCounts = Object.fromEntries(Object.keys(VENUE_STATUS).map((key) => [key, d.venues.filter((v) => v.status === key).length]));
   const maxBookingCount = Math.max(1, ...Object.values(bookingStatusCounts));
   const maxVenueCount = Math.max(1, ...Object.values(venueStatusCounts));
-  const chart = (title, items) => `<section class="panel chart-panel"><h2>${h(title)}</h2><div class="bar-chart">${items.map(([label, value, max, tone]) =>
-    `<div class="bar-row"><span>${h(label)}</span><div class="bar-track"><i class="${tone}" style="width:${Math.round((value / max) * 100)}%"></i></div><strong>${value}</strong></div>`).join('')}</div></section>`;
-  return `${head('نظرة عامة')}<div class="grid">
-    ${stat('المستخدمون', d.counts?.users || 0)}${stat('طلبات الدعم المفتوحة', d.counts?.open_support || 0)}
-    ${stat('إجمالي الحجوزات', s.bookings || 0)}${stat('بانتظار الموافقة', s.pending || 0)}
-    ${stat('بانتظار الدفع', s.awaiting_payment || 0)}${stat('حجوزات مؤكدة', s.confirmed || 0)}
-    ${stat('إجمالي المدفوعات', money(s.paid_total, currency))}${stat('القاعات', d.venues.length)}</div>
+  const donut = (title, items) => {
+    const total = items.reduce((sum, [, value]) => sum + value, 0);
+    const palette = ['#59172e', '#c89b68', '#36816a', '#7b9fc7', '#b15a53', '#9b84b5'];
+    let cursor = 0;
+    const segments = items.map(([, value], index) => {
+      const start = total ? (cursor / total) * 100 : 0;
+      cursor += value;
+      const end = total ? (cursor / total) * 100 : 0;
+      return `${palette[index % palette.length]} ${start}% ${end}%`;
+    }).join(', ');
+    const legend = items.map(([label, value, , tone], index) =>
+      `<div class="donut-legend-row"><i class="donut-dot" style="background:${palette[index % palette.length]}"></i><span>${h(label)}</span><strong>${value}</strong></div>`).join('');
+    return `<section class="panel chart-panel donut-panel"><h2>${h(title)}</h2><div class="donut-layout"><div class="donut-chart" style="background:conic-gradient(${segments || '#eee3e1 0 100%'})"><div class="donut-center"><strong>${total}</strong><span>الإجمالي</span></div></div><div class="donut-legend">${legend}</div></div></section>`;
+  };
+  return `${head('نظرة عامة')}${actionCenterMarkup}<div class="grid">
+    ${ringStat('المستخدمون', d.counts?.users || 0, 'rose')}
+    ${ringStat('طلبات الدعم المفتوحة', d.counts?.open_support || 0, 'red')}
+    ${ringStat('إجمالي الحجوزات', s.bookings || 0, 'gold')}
+    ${ringStat('بانتظار الموافقة', s.pending || 0, 'orange')}
+    ${ringStat('بانتظار الدفع', s.awaiting_payment || 0, 'blue')}
+    ${ringStat('حجوزات مؤكدة', s.confirmed || 0, 'green')}
+    ${ringStat('إجمالي المدفوعات', s.paid_total || 0, 'purple', money(s.paid_total, currency))}
+    ${ringStat('القاعات', d.venues.length, 'rose')}</div>
     <div class="charts-grid">
-      ${chart('حالة الحجوزات', Object.entries(BOOKING_STATUS).map(([key,[label]]) => [label, bookingStatusCounts[key] || 0, maxBookingCount, key]))}
-      ${chart('حالة القاعات', Object.entries(VENUE_STATUS).map(([key,[label]]) => [label, venueStatusCounts[key] || 0, maxVenueCount, key]))}
+      ${donut('حالة الحجوزات', Object.entries(BOOKING_STATUS).map(([key,[label]]) => [label, bookingStatusCounts[key] || 0, maxBookingCount, key]))}
+      ${donut('حالة القاعات', Object.entries(VENUE_STATUS).map(([key,[label]]) => [label, venueStatusCounts[key] || 0, maxVenueCount, key]))}
     </div>
     ${panel(`قاعات بانتظار المراجعة (${reviewing.length})`, table(['القاعة', 'المدينة', 'الإجراء'], reviewing.map((v) =>
       `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td class="actions">${btn('اعتماد', 'publish-venue', { id: v.id }, 'primary')}${btn('تعديل', 'edit-venue', { id: v.id })}</td></tr>`), 'لا توجد قاعات بانتظار المراجعة.'))}
@@ -527,25 +566,22 @@ function bookings() {
 
 function users() {
   const d = state.data;
-  const q = String(state.filters.accounts || '').trim().toLowerCase();
   const roleFilter = state.filters.accountRole || '';
   const statusFilter = state.filters.accountStatus || '';
-  const filtered = d.users.filter((u) =>
-    (!q || `${u.name} ${u.email} ${u.role}`.toLowerCase().includes(q))
-    && (!roleFilter || u.role === roleFilter)
-    && (!statusFilter || (statusFilter === 'active' ? u.active : !u.active)));
+  const filtered = filteredAccountRows();
   const counts = {
     customer: d.users.filter((u) => u.role === 'customer').length,
     owner: d.users.filter((u) => u.role === 'owner').length,
     provider: d.users.filter((u) => u.role === 'provider').length,
     admin: d.users.filter((u) => u.role === 'admin').length,
   };
-  return `${head('الحسابات والصلاحيات', '<button class="btn primary" type="button" data-action="new-user">إضافة حساب</button>')}
+  const exportActions = `<div class="account-export-actions"><button class="btn" type="button" data-action="export-users-excel">تصدير Excel</button><button class="btn" type="button" data-action="export-users-pdf">تصدير PDF</button><button class="btn primary" type="button" data-action="new-user">إضافة حساب</button></div>`;
+  return `${head('الحسابات والصلاحيات', exportActions)}
     <div class="grid account-summary">
       ${['customer','owner','provider','admin'].map((role) => `<div class="stat"><span>${h(ROLES[role])}</span><strong>${counts[role]}</strong></div>`).join('')}
     </div>
     <div class="panel account-toolbar">
-      <label class="field"><span>البحث في الحسابات</span><input type="search" data-account-search value="${h(state.filters.accounts || '')}" placeholder="الاسم أو البريد أو الدور" /></label>
+      <label class="field"><span>البحث في الحسابات</span><input type="search" data-account-search value="${h(state.filters.accounts || '')}" placeholder="الاسم أو البريد أو الهاتف أو الدور" /></label>
       <label class="field"><span>الدور</span><select data-account-role><option value="">كل الأدوار</option>${Object.entries(ROLES).map(([v,l]) => `<option value="${v}" ${roleFilter === v ? 'selected' : ''}>${h(l)}</option>`).join('')}</select></label>
       <label class="field"><span>الحالة</span><select data-account-status><option value="">جميع الحالات</option><option value="active" ${statusFilter === 'active' ? 'selected' : ''}>نشط</option><option value="inactive" ${statusFilter === 'inactive' ? 'selected' : ''}>غير نشط</option></select></label>
     </div>
@@ -557,6 +593,7 @@ function users() {
        <td>${u.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
        <td class="actions">${u.id === state.user.id ? '' : btn('تعديل', 'edit-user', { id: u.id })}${u.id === state.user.id ? '' : btn(u.active ? 'تعطيل' : 'تفعيل', 'toggle-user', { id: u.id, active: u.active ? '0' : '1' }, u.active ? 'danger' : 'primary')}
        ${u.id === state.user.id ? '' : btn('إعادة تعيين كلمة المرور', 'reset-password', { id: u.id, name: u.name })}
+        ${u.id === state.user.id || u.role === 'admin' ? '' : btn('حذف', 'delete-user', { id: u.id, name: u.name }, 'danger')}
        ${u.id === state.user.id || !u.session_count ? '' : btn('إنهاء الجلسات', 'revoke-user-sessions', { id: u.id }, 'danger')}</td></tr>`), 'لا توجد حسابات مطابقة للفلاتر.'))}`;
 }
 
@@ -669,7 +706,7 @@ function legal() {
 
 function settings() {
   const s = state.data.platformSettings || {};
-  const settingField = (label, name, value, type = 'text') => field({ name, label, type, value: String(value ?? ''), required: true });
+  const settingField = (label, name, value, type = 'text', extra = {}) => field({ name, label, type, value: String(value ?? ''), required: true, ...extra });
   const toggle = (label, name, checked) => `<label class="settings-toggle"><input type="checkbox" name="${h(name)}" ${checked ? 'checked' : ''}/><span><strong>${h(label)}</strong></span></label>`;
   return `${head('إعدادات النظام')}
     <form class="settings-form" data-settings-form novalidate>
@@ -687,7 +724,7 @@ function settings() {
       </div><div class="row">
         ${settingField('مدة الجلسة بالأيام', 'session_days', s.session_days, 'number')}
         ${settingField('حد محاولات تسجيل الدخول', 'login_attempt_limit', s.login_attempt_limit, 'number')}
-        ${settingField('أقل طول لكلمة المرور', 'password_min_length', s.password_min_length, 'number')}
+        ${settingField('أقل طول لكلمة المرور', 'password_min_length', s.password_min_length, 'number', { min: 8, max: 32, step: 1 })}
       </div></section>
       <section class="panel"><h2>الحجوزات والخدمات</h2><div class="settings-toggle-grid">
         ${toggle('اعتماد القاعات المنشأة تلقائيًا', 'auto_approve_venues', s.auto_approve_venues)}
@@ -916,7 +953,71 @@ const confirmDialog = (message, onConfirm, label = 'تأكيد') => openDialog({
 
 const post = (path, body = {}) => api(path, { method: 'POST', body });
 
+function filteredAccountRows() {
+  const d = state.data;
+  const q = String(state.filters.accounts || '').trim().toLowerCase();
+  const roleFilter = state.filters.accountRole || '';
+  const statusFilter = state.filters.accountStatus || '';
+  return d.users.filter((u) =>
+    (!q || `${u.name} ${u.email} ${u.phone || ''} ${u.role}`.toLowerCase().includes(q))
+    && (!roleFilter || u.role === roleFilter)
+    && (!statusFilter || (statusFilter === 'active' ? u.active : !u.active)));
+}
+
+function accountExportRows() {
+  return filteredAccountRows().map((u) => ({
+    'الاسم': u.name || '',
+    'البريد الإلكتروني': u.email || '',
+    'رقم الهاتف': u.phone || '',
+    'الفئة': ROLES[u.role] || u.role || '',
+    'الدور البرمجي': u.role || '',
+    'الحالة': u.active ? 'نشط' : 'غير نشط',
+    'توثيق البريد': u.email_verified ? 'موثق' : 'غير موثق',
+    'توثيق الهاتف': u.phone_verified ? 'موثق' : 'غير موثق',
+    'عدد الجلسات': u.session_count || 0,
+    'تاريخ إنشاء الحساب': String(u.created_at || '').slice(0, 10),
+  }));
+}
+
+async function downloadAccountWorkbook(filename, rows) {
+  if (!rows.length) throw new Error('لا توجد حسابات مطابقة للتصدير.');
+  if (!window.writeXlsxFile) throw new Error('تعذر تحميل مكتبة Excel. أعد تحميل الصفحة وحاول مجددًا.');
+  const headers = Object.keys(rows[0]);
+  const data = [
+    headers.map((header) => ({ value: header, fontWeight: 'bold' })),
+    ...rows.map((row) => headers.map((header) => {
+      const value = row[header];
+      return typeof value === 'number' ? { value, type: Number } : { value: String(value ?? ''), type: String };
+    })),
+  ];
+  const blob = await window.writeXlsxFile(data, {
+    sheet: 'المستخدمون', rightToLeft: true, columns: headers.map(() => ({ width: 22 })),
+  }).toBlob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const handlers = {
+  'export-users-excel': async () => {
+    await downloadAccountWorkbook(`ons-users-${new Date().toISOString().slice(0, 10)}.xlsx`, accountExportRows());
+    toast('تم تصدير بيانات الحسابات بصيغة Excel.');
+  },
+  'export-users-pdf': () => {
+    const rows = accountExportRows();
+    if (!rows.length) throw new Error('لا توجد حسابات مطابقة للتصدير.');
+    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
+    if (!printWindow) throw new Error('يمنع المتصفح فتح نافذة PDF. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.');
+    const headers = Object.keys(rows[0]);
+    const tableRows = rows.map((row) => `<tr>${headers.map((header) => `<td>${h(row[header])}</td>`).join('')}</tr>`).join('');
+    printWindow.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بيانات مستخدمي أنس</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial,sans-serif;color:#222}h1{font-size:20px}table{width:100%;border-collapse:collapse;font-size:10px}th,td{border:1px solid #bbb;padding:5px;text-align:right}th{background:#f0ece8}p{color:#666;font-size:11px}</style></head><body><h1>بيانات مستخدمي منصة أنس</h1><p>تاريخ التصدير: ${h(new Date().toLocaleDateString('ar-OM'))} · عدد السجلات: ${rows.length}</p><table><thead><tr>${headers.map((header) => `<th>${h(header)}</th>`).join('')}</tr></thead><tbody>${tableRows}</tbody></table><script>window.onload=()=>window.print()<\\/script></body></html>`);
+    printWindow.document.close();
+  },
   nav: async ({ page }) => {
     const thawani = page === 'payments' ? await api('/api/admin/thawani/sandbox') : null;
     state.page = page;
@@ -1037,7 +1138,7 @@ const handlers = {
       ${field({ name: 'name', label: 'اسم مقدم الخدمة', required: true })}
       ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', required: true })}
       ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}
-      ${field({ name: 'phone', label: 'رقم الهاتف', placeholder: '+968XXXXXXXX' })}
+      ${field({ name: 'phone', label: 'رقم الهاتف العُماني', placeholder: '00000000' })}
       </div><div class="field"><span>التخصصات</span><div class="settings-toggle-grid">
       ${Object.entries(PROVIDER_CATEGORY_LABELS).map(([key,label]) => `<label class="settings-toggle"><input type="checkbox" name="categories" value="${key}"/><span><strong>${h(label)}</strong></span></label>`).join('')}
       </div></div><label class="check"><input type="checkbox" name="active" checked/> الحساب نشط</label>`,
@@ -1228,6 +1329,8 @@ const handlers = {
     () => api(`/api/admin/users/${id}`, { method: 'PATCH', body: { active: active === '1' } }),
     active === '1' ? 'تم تفعيل الحساب.' : 'تم تعطيل الحساب وإنهاء جلساته.'
   ),
+  'delete-user': ({ id, name }) => confirmDialog(`حذف حساب «${name}» نهائياً؟`, () =>
+    api(`/api/admin/users/${id}`, { method: 'DELETE' }), 'حذف الحساب'),
   'revoke-user-sessions': ({ id }) => confirmDialog('إنهاء جميع جلسات هذا الحساب؟', () =>
     api(`/api/admin/users/${id}/sessions`, { method: 'DELETE' }), 'إنهاء الجلسات'),
   'new-venue': () => venueDialog(null),
@@ -1333,6 +1436,9 @@ document.addEventListener('submit', async (event) => {
     for (const key of booleanKeys) body[key] = form.has(key);
     for (const key of ['cancellation_window_days','session_days','login_attempt_limit','password_min_length','max_provider_portfolio_images','max_provider_upload_mb']) {
       body[key] = Number(form.get(key));
+    }
+    if (!Number.isInteger(body.password_min_length) || body.password_min_length < 8 || body.password_min_length > 32) {
+      throw new Error('يجب أن يكون أقل طول لكلمة المرور من 8 إلى 32 حرفًا.');
     }
     try {
       await api('/api/admin/settings', { method: 'PUT', body });
