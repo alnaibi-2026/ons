@@ -204,6 +204,12 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .bar-track i.bad { background: var(--status-bad); }
 .bar-track i.mute { background: var(--status-mute); }
 .list-search { max-width: 420px; }
+.period-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.period-head .list-note { margin: 0; }
+.period-head h2 { margin-bottom: 4px; }
+.period-report h3 { margin: 18px 0 10px; color: var(--ink); font-size: var(--fs-md); }
+.period-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 14px; }
+.period-form .field { flex: 0 1 190px; margin: 0; }
 .list-note { margin: 0 0 12px; color: var(--muted); font-size: var(--fs-sm); }
 .pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding-top: 14px; color: var(--muted); font-size: var(--fs-sm); }
 .provider-toolbar { display: flex; gap: 10px; align-items: end; margin-bottom: 14px; }

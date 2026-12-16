@@ -4,13 +4,21 @@ const HOUR_MS = 60 * 60 * 1000;
 const RETRY_MINUTES = [1, 5, 30, 120];
 const SEND_TIMEOUT_MS = 30_000;
 const REMINDER_HOUR = '09';
+/** After an event, owners may object to the deposit and customers to the booking for this long. */
+export const SETTLEMENT_HOURS = 48;
+const LAST_CALL_HOURS = 24;
+const DISPUTE_COLUMNS = [['dispute_status', "TEXT NOT NULL DEFAULT ''"], ['dispute_reason', "TEXT NOT NULL DEFAULT ''"],
+  ['dispute_resolution', "TEXT NOT NULL DEFAULT ''"], ['disputed_at', "TEXT NOT NULL DEFAULT ''"]];
 
 export function ensureBookingLifecycleSchema(db) {
   for (const [table, definitions] of [
-    ['bookings', [['deadline', "TEXT NOT NULL DEFAULT ''"], ['reminded', 'INTEGER NOT NULL DEFAULT 0']]],
+    ['bookings', [['deadline', "TEXT NOT NULL DEFAULT ''"], ['reminded', 'INTEGER NOT NULL DEFAULT 0'],
+      // deposit_notice: 0 = owner not told yet, 1 = told the event ended, 2 = told the last day started.
+      ['deposit_notice', 'INTEGER NOT NULL DEFAULT 0'], ['deposit_notice_at', "TEXT NOT NULL DEFAULT ''"],
+      ['refund_auto', 'INTEGER NOT NULL DEFAULT 0'], ...DISPUTE_COLUMNS]],
     ['service_bookings', [['deadline', "TEXT NOT NULL DEFAULT ''"], ['reminded', 'INTEGER NOT NULL DEFAULT 0'],
       ['cancellation_reason', "TEXT NOT NULL DEFAULT ''"], ['refund_status', "TEXT NOT NULL DEFAULT ''"],
-      ['refund_reference', "TEXT NOT NULL DEFAULT ''"]]],
+      ['refund_reference', "TEXT NOT NULL DEFAULT ''"], ...DISPUTE_COLUMNS]],
   ]) {
     const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
     for (const [name, definition] of definitions) {
@@ -127,6 +135,49 @@ export function createBookingLifecycle({
     });
   }
 
+  /** Tells owners their time to object started and is about to end, then releases deposits nobody objected to. */
+  function settleDeposits() {
+    const current = getNow();
+    const hasEnded = (row, hoursAgo) => localDateTime(row.time_zone, new Date(current.getTime() - hoursAgo * HOUR_MS)) >= `${row.date}T${row.end}:00`;
+    const rows = db.prepare(`SELECT b.id,b.date,b.end,b.customer_id,b.currency,b.deposit,b.rental_refund,b.deposit_notice,b.deposit_notice_at,v.name,v.owner_id,m.time_zone
+      FROM bookings b JOIN venues v ON v.id=b.venue_id JOIN markets m ON m.code=v.market_code
+      WHERE b.status='confirmed' AND b.payment_status='paid' AND b.deposit>0 AND b.deposit_status='awaiting_owner'`).all()
+      .filter((row) => hasEnded(row, 0));
+    if (!rows.length) return;
+    const timestamp = current.toISOString();
+    const tellOwner = (row, title, detail) => {
+      if (row.owner_id) notify(db, row.owner_id, title, detail, 'notify_owner_booking', { email: true });
+      else notifyAdmins(db, title, detail, '', { email: true });
+    };
+    const advance = db.prepare("UPDATE bookings SET deposit_notice=?,deposit_notice_at=? WHERE id=? AND deposit_notice=? AND deposit_status='awaiting_owner'");
+    for (const row of rows) {
+      const detail = `${row.name} · ${row.date} · ${row.id}`;
+      transaction(db, () => {
+        if (row.deposit_notice < 2 && hasEnded(row, SETTLEMENT_HOURS - LAST_CALL_HOURS)) {
+          if (advance.run(2, timestamp, row.id, row.deposit_notice).changes) {
+            tellOwner(row, `بقيت ${LAST_CALL_HOURS} ساعة للاعتراض على التأمين`, `${detail} · بعدها يعود التأمين للعميل`);
+          }
+        } else if (row.deposit_notice === 0) {
+          if (advance.run(1, timestamp, row.id, 0).changes) {
+            tellOwner(row, 'انتهت المناسبة: عاين القاعة', `${detail} · لديك ${SETTLEMENT_HOURS} ساعة للاعتراض على التأمين`);
+          }
+        } else if (row.deposit_notice === 2 && hasEnded(row, SETTLEMENT_HOURS)
+          // The host may have been asleep: the owner always gets the full last day after its alert.
+          && current.getTime() - Date.parse(row.deposit_notice_at) >= LAST_CALL_HOURS * HOUR_MS) {
+          const due = Math.round((row.deposit + row.rental_refund) * 100) / 100;
+          const released = db.prepare(`UPDATE bookings SET deposit_status='refund_due',refund_due=?,refund_status='due',refund_auto=1,updated_at=?
+            WHERE id=? AND deposit_status='awaiting_owner' AND status='confirmed' AND payment_status='paid'`).run(due, timestamp, row.id);
+          if (!released.changes) return;
+          const amount = `${row.id} · ${due} ${row.currency}`;
+          notify(db, row.customer_id, 'تقرر إرجاع التأمين', `${amount} · لم يعترض صاحب القاعة خلال المهلة`, 'notify_customer_status', { email: true });
+          tellOwner(row, 'انتهت مهلة الاعتراض على التأمين', `${amount} · يعود المبلغ للعميل`);
+          if (!loadSettings(db).auto_deposit_refund) notifyAdmins(db, 'التأمين بانتظار الإرجاع', amount, '', { email: true });
+          audit(db, null, `انتهاء مهلة الاعتراض على تأمين ${row.id}؛ المستحق إرجاعه ${due}`);
+        }
+      });
+    }
+  }
+
   function queueEmail(userId, subject, detail) {
     if (!sendEmail || !loadSettings(db).notify_email) return;
     const timestamp = getNow().toISOString();
@@ -183,6 +234,7 @@ export function createBookingLifecycle({
   async function runDueWork() {
     expire();
     remind();
+    settleDeposits();
     await drainEmails();
   }
 

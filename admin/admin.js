@@ -6,6 +6,49 @@
 
 const LANGUAGE_KEY = 'ons.language';
 const ENGLISH = {
+  'تصدير Excel': 'Export Excel', 'تصدير PDF': 'Export PDF', 'التقرير': 'Report', 'يومي': 'Daily', 'شهري': 'Monthly', 'مدة محددة': 'Custom period', 'اليوم': 'Day', 'الشهر': 'Month', 'من': 'From', 'إلى': 'To', 'عرض': 'Show',
+  'المبالغ المعادة': 'Amounts returned', 'المدفوعات': 'Payments', 'حجوزات القاعات': 'Venue bookings', 'التحويلات للملاك والمقدمين': 'Transfers to owners & providers',
+  'اعتراضات العملاء': 'Customer objections', 'حسابات جديدة': 'New accounts', 'طلبات الدعم': 'Support requests', 'مدفوعات تجريبية': 'Simulated payments',
+  'مدفوعات تجريبية قديمة لا تدخل في المجموع': 'Old simulated payments, not included in the total', 'حسب اليوم': 'By day', 'حسب الشهر': 'By month', 'العمليات': 'Operations',
+  'لا توجد عمليات في هذه المدة.': 'No operations in this period.', 'التفاصيل': 'Details', 'الطرف': 'Party', 'مفتوح': 'Open', 'أُغلق': 'Closed',
+  'اختر تاريخ بداية ونهاية صالحين.': 'Choose a valid start and end date.', 'أقصى مدة للتقرير سنتان.': 'A report can cover at most two years.',
+  'موقوف مؤقتًا': 'On hold',
+  'المبلغ المستحق إرجاعه': 'Amount to be returned',
+  'المبلغ المعاد': 'Amount returned',
+  'قرار الإدارة': 'Administration decision',
+  'انتهت المناسبة: عاين القاعة': 'The event has ended: inspect the venue',
+  'بقيت 24 ساعة للاعتراض على التأمين': '24 hours left to object to the deposit',
+  'تقرر إرجاع التأمين': 'Your deposit will be returned',
+  'انتهت مهلة الاعتراض على التأمين': 'The time to object to the deposit has ended',
+  'التأمين بانتظار الإرجاع': 'Deposit awaiting return',
+  'اعتراض عميل ينتظر قرارك': 'A customer objection needs your decision',
+  'تعذر إرجاع التأمين تلقائيًا': 'The deposit could not be returned automatically',
+  'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.': 'Dues become payable 48 hours after the event ends unless the customer objects.',
+  'كشف التحويل (Excel)': 'Transfer statement (Excel)',
+  'الإرجاع التلقائي للتأمين': 'Automatic deposit return',
+  'يعود التأمين إلى بطاقة العميل تلقائيًا بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض أحد.': 'The deposit goes back to the customer’s card automatically 48 hours after the event if nobody objects.',
+  'بعد 48 ساعة من انتهاء المناسبة دون اعتراض يصلك تنبيه، وتعيد التأمين بنفسك من صفحة الحجز.': 'After 48 hours without an objection you are notified and return the deposit yourself from the booking.',
+  'إيقاف الإرجاع التلقائي': 'Turn off automatic return',
+  'تفعيل الإرجاع التلقائي': 'Turn on automatic return',
+  'توقف الإرجاع التلقائي للتأمين.': 'Automatic deposit return is off.',
+  'بعد التفعيل يعود التأمين إلى بطاقات العملاء تلقائيًا دون مراجعتك. فعّله بعد نجاح إرجاع حقيقي واحد على الأقل. هل تريد المتابعة؟': 'Once on, deposits return to customers’ cards without your review. Turn it on only after at least one real refund has worked. Continue?',
+  'الحساب البنكي': 'Bank account',
+  'المتاح للتحويل': 'Payable now',
+  'بيانات الحساب ناقصة': 'Bank details missing',
+  'بانتظار معاينة صاحب القاعة': 'Awaiting the owner’s inspection',
+  'اعترض صاحب القاعة': 'The owner objected',
+  'بانتظار الإرجاع': 'Awaiting return',
+  'اكتملت التسوية': 'Settled',
+  'اعتراض العميل': 'Customer objection',
+  'قرار الاعتراض': 'Decide objection',
+  'قرار اعتراض العميل': 'Decide customer objection',
+  'تسجيل إرجاع يدوي': 'Record manual refund',
+  'اكتب صفرًا لرفض الاعتراض وصرف المستحقات كاملة، أو المبلغ الذي يعود للعميل ويُخصم من المستحقات.': 'Enter zero to reject the objection and release the full dues, or the amount that goes back to the customer and is deducted from the dues.',
+  'قرار الإدارة (يظهر للطرفين)': 'Administration decision (shown to both sides)',
+  'قرار الإدارة (يظهر للطرفين) *': 'Administration decision (shown to both sides) *',
+  'تأكيد القرار': 'Confirm decision',
+  'سُجل قرار الاعتراض.': 'The decision was recorded.',
+  'أدخل المبلغ، أو صفرًا لرفض الاعتراض.': 'Enter an amount, or zero to reject the objection.',
   'إضافة وإدارة الخدمات': 'Add & manage services',
   'لا توجد خدمات مطابقة.': 'No matching services.',
   'الخدمات': 'Services',
@@ -109,7 +152,7 @@ const ENGLISH = {
   'عند التفعيل يدفع العميل حجوزات القاعات والخدمات بالبطاقة في صفحة ثواني، وتُخصم أموال حقيقية.': 'When enabled, customers pay venue and service bookings by card on Thawani’s page, and real money is charged.',
   'بعد التفعيل تُخصم أموال حقيقية من بطاقات العملاء. هل تريد المتابعة؟': 'Once enabled, real money is charged to customers’ cards. Continue?',
   'تفعيل الدفع الحقيقي': 'Enable real payments', 'تنبيه': 'Warning',
-  'حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها. لا تحوّل مستحقاتها:': 'Bookings paid earlier in simulation, with no money collected. Do not pay out their balances:',
+  'حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها، ولا تدخل في المستحقات:': 'Bookings paid earlier in simulation, with no money collected. Not included in dues:',
   'دفعات تحتاج إرجاعًا': 'Payments to return', 'السبب': 'Reason', 'وصلت بعد إغلاق الحجز': 'Arrived after the booking closed', 'لا تطابق مبلغ الحجز': 'Does not match the booking amount',
   'أُعيد المبلغ': 'Returned', 'الاسترداد قيد المعالجة': 'Refund in progress', 'إرجاع المبلغ': 'Return the money', 'إرجاع دفعة': 'Return a payment',
   'بانتظار إرجاع المبلغ': 'Waiting for refund', 'استرداد': 'Refund', 'استرداد حجز الخدمة': 'Refund service booking', 'إرجاع المبلغ المستحق': 'Return the amount due',
@@ -261,7 +304,7 @@ const ENGLISH = {
   'قاعة مميزة': 'Featured venue',
 };
 const state = {
-  user: null, data: null, thawani: null, summary: null, reports: {}, chartMonths: 6, listPages: {}, page: 'overview', filters: {},
+  user: null, data: null, thawani: null, summary: null, reports: {}, chartMonths: 6, report: null, period: { mode: 'month', day: '', month: '', from: '', to: '' }, listPages: {}, page: 'overview', filters: {},
   language: (() => { try { return localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'ar'; } catch { return 'ar'; } })(),
 };
 
@@ -287,7 +330,8 @@ function translateText(value) {
     [/^تحويل لمقدم الخدمة (.+)$/, 'Payout to service provider $1'],
     [/^ضريبة (.+)$/, 'Tax for $1'],
     [/^عمولة (.+)$/, 'Commission for $1'],
-    [/^المبلغ \(المتبقي (.+)\)$/, 'Amount (remaining $1)'],
+    [/^المبلغ \(المتاح (.+?)\)( \*)?$/, 'Amount (available $1)$2'],
+    [/^المبلغ المعاد للعميل \(الحد الأعلى (.+?)\)( \*)?$/, 'Amount returned to the customer (maximum $1)$2'],
     [/^قاعات بانتظار المراجعة \((.+)\)$/, 'Venues awaiting review ($1)'],
     [/^إيصالات تحويل للمراجعة \((.+)\)$/, 'Transfer receipts to review ($1)'],
     [/^طلبات حجز بانتظار الموافقة \((.+)\)$/, 'Bookings awaiting approval ($1)'],
@@ -438,11 +482,38 @@ function toast(message, error = false) {
   toast.timer = setTimeout(() => { el.hidden = true; }, 4500);
 }
 
-async function refresh() {
+/** A redraw would throw away anything the administrator is typing or choosing. */
+function pageIsBusy() {
+  return document.hidden || $('#dialog').open || state.page === 'settings'
+    || Boolean(document.activeElement?.matches('input, select, textarea, [contenteditable]'));
+}
+
+/** Shows payments, objections and new requests without reloading the page. */
+async function refreshIfChanged() {
+  const before = state.data;
+  if (refreshIfChanged.running || !state.user || !before || pageIsBusy()) return;
+  refreshIfChanged.running = true;
+  try {
+    const { version } = await api('/api/changes');
+    if (version === before.version || state.data !== before || pageIsBusy()) return;
+    const scroll = window.scrollY;
+    await refresh(() => state.data === before && !pageIsBusy());
+    window.scrollTo(0, scroll);
+  } catch (error) {
+    // The next check tries again; a lost connection must not interrupt the administrator.
+    console.warn('Automatic refresh failed.', error);
+  } finally {
+    refreshIfChanged.running = false;
+  }
+}
+
+async function refresh(stillWanted = () => true) {
   const [data, reports, thawani] = await Promise.all([
     api('/api/bootstrap'), api('/api/reports'),
     state.page === 'payments' ? api('/api/admin/thawani/credentials') : Promise.resolve(null),
+    state.page === 'overview' ? loadReport() : null,
   ]);
+  if (!stillWanted()) return;
   state.data = data;
   state.thawani = thawani;
   if (Array.isArray(data.providerCategoryTypes)) {
@@ -683,6 +754,95 @@ function chartsSection(reports, currency) {
     </div>`;
 }
 
+const REPORT_TYPES = {
+  venue_booking: 'حجوزات القاعات', service_booking: 'حجوزات الخدمات', payment: 'المدفوعات', refund: 'المبالغ المعادة',
+  payout: 'التحويلات للملاك والمقدمين', dispute: 'اعتراضات العملاء', account: 'حسابات جديدة', support: 'طلبات الدعم', simulated_payment: 'مدفوعات تجريبية',
+};
+const REPORT_CARDS = Object.keys(REPORT_TYPES).filter((type) => type !== 'simulated_payment');
+const REPORT_MODES = [['day', 'يومي'], ['month', 'شهري'], ['range', 'مدة محددة']];
+const BREAKDOWN_TYPES = ['venue_booking', 'service_booking', 'payment', 'refund', 'payout', 'account'];
+const omanToday = () => new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10);
+
+/** The chosen day, month or period as two Oman days. */
+function periodRange() {
+  const { period } = state;
+  const now = omanToday();
+  period.day ||= now;
+  period.month ||= now.slice(0, 7);
+  period.to ||= now;
+  period.from ||= new Date(Date.parse(now) - 29 * 86400000).toISOString().slice(0, 10);
+  if (period.mode === 'day') return [period.day, period.day];
+  if (period.mode === 'range') return [period.from, period.to];
+  const [year, month] = period.month.split('-').map(Number);
+  return [`${period.month}-01`, new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)];
+}
+
+async function loadReport() {
+  const [from, to] = periodRange();
+  state.report = await api(`/api/reports/period?from=${from}&to=${to}`);
+}
+
+/** Isolated so that dates keep their order inside Arabic text. */
+const isolated = (text) => `\u2066${text}\u2069`;
+const periodLabel = () => (state.report.from === state.report.to ? isolated(state.report.from) : `من ${isolated(state.report.from)} إلى ${isolated(state.report.to)}`);
+const amountsText = (entry) => Object.entries(entry?.amounts || {}).filter(([, amount]) => amount)
+  .map(([currency, amount]) => money(amount, currency)).join(' · ');
+const breakdownValue = (row, type) => (['payment', 'refund', 'payout'].includes(type) ? amountsText(row[type]) || 0 : row[type]?.count || 0);
+
+/** What a row says about itself: the booking's state, how it was paid, or the account's role. */
+function operationStatus(row) {
+  if (['venue_booking', 'service_booking'].includes(row.type)) return BOOKING_STATUS[row.status]?.[0] || row.status;
+  if (['payment', 'simulated_payment', 'refund'].includes(row.type)) return row.status === 'thawani' ? 'ثواني' : PAYMENT_METHODS[row.status] || row.status;
+  if (row.type === 'account') return ROLES[row.status] || row.status;
+  return { open: 'مفتوح', resolved: 'أُغلق' }[row.status] || '';
+}
+
+/** The same tables for Excel and PDF. */
+function reportSheets() {
+  const { totals, breakdown, operations, activity, grouping } = state.report;
+  return [
+    { sheet: 'الملخص', rows: Object.entries(REPORT_TYPES).filter(([type]) => REPORT_CARDS.includes(type) || totals[type])
+      .map(([type, label]) => ({ 'البند': label, 'العدد': totals[type]?.count || 0, 'المبلغ': amountsText(totals[type]) })) },
+    { sheet: grouping === 'month' ? 'حسب الشهر' : 'حسب اليوم', rows: breakdown.map((row) => ({
+      'التاريخ': row.key, ...Object.fromEntries(BREAKDOWN_TYPES.map((type) => [REPORT_TYPES[type], breakdownValue(row, type)])),
+    })) },
+    { sheet: 'العمليات', rows: operations.map((row) => ({
+      'التاريخ': row.day, 'الوقت': row.time, 'النوع': REPORT_TYPES[row.type], 'المرجع': row.reference, 'التفاصيل': row.subject,
+      'الطرف': row.party, 'المبلغ': row.amount ?? '', 'العملة': row.currency, 'الحالة': operationStatus(row),
+    })) },
+    { sheet: 'سجل النشاط', rows: activity.map((row) => ({ 'التاريخ': row.day, 'الوقت': row.time, 'الإجراء': row.action, 'المنفّذ': row.actor || 'النظام' })) },
+  ];
+}
+
+function periodReport() {
+  const { report, period } = state;
+  if (!report) return '';
+  const input = (name, label, type) => `<label class="field"><span>${label}</span><input type="${type}" data-period="${name}" value="${h(period[name])}" max="${type === 'month' ? omanToday().slice(0, 7) : omanToday()}" /></label>`;
+  const inputs = {
+    day: () => input('day', 'اليوم', 'date'), month: () => input('month', 'الشهر', 'month'), range: () => input('from', 'من', 'date') + input('to', 'إلى', 'date'),
+  }[period.mode]();
+  const card = (type) => statCard(REPORT_TYPES[type], report.totals[type]?.count || 0, amountsText(report.totals[type]) ? note('المبلغ', amountsText(report.totals[type])) : '');
+  const filter = report.totals[state.filters.report] ? state.filters.report : '';
+  const list = paginate('report', report.operations.filter((row) => !filter || row.type === filter));
+  // Quiet days are left out here; the exported files list every day.
+  const groups = [...report.breakdown].reverse().filter((row) => Object.keys(row).length > 1);
+  const breakdown = period.mode === 'day' ? '' : `<h3>${report.grouping === 'month' ? 'حسب الشهر' : 'حسب اليوم'}</h3>
+    ${table(['التاريخ', ...BREAKDOWN_TYPES.map((type) => REPORT_TYPES[type])], groups.map((row) =>
+      `<tr><td><bdi dir="ltr">${h(row.key)}</bdi></td>${BREAKDOWN_TYPES.map((type) => `<td>${h(breakdownValue(row, type))}</td>`).join('')}</tr>`), 'لا توجد عمليات في هذه المدة.')}`;
+  return `<section class="panel period-report"><div class="period-head"><div><h2>التقرير</h2><p class="list-note">${report.from === report.to ? `<bdi dir="ltr">${h(report.from)}</bdi>` : `<span>من</span> <bdi dir="ltr">${h(report.from)}</bdi> <span>إلى</span> <bdi dir="ltr">${h(report.to)}</bdi>`}</p></div>
+      <div class="account-export-actions">${btn('تصدير Excel', 'report-excel', {})}${btn('تصدير PDF', 'report-pdf', {})}</div></div>
+    ${chips(REPORT_MODES, period.mode, 'report-mode')}
+    <div class="period-form">${inputs}<button class="btn primary" type="button" data-action="report-show">عرض</button></div>
+    <div class="grid">${REPORT_CARDS.map(card).join('')}</div>
+    ${report.totals.simulated_payment ? `<p class="list-note"><span>مدفوعات تجريبية قديمة لا تدخل في المجموع</span>: ${report.totals.simulated_payment.count}</p>` : ''}
+    ${breakdown}
+    <h3>العمليات</h3>
+    ${chips([['', `الكل (${report.operations.length})`], ...Object.entries(REPORT_TYPES).filter(([type]) => report.totals[type])], filter, 'report-type')}
+    ${table(['التاريخ', 'النوع', 'التفاصيل', 'الطرف', 'المبلغ', 'الحالة'], list.items.map((row) =>
+      `<tr><td><bdi dir="ltr">${h(row.day)}</bdi><small>${h(row.time)}</small></td><td>${h(REPORT_TYPES[row.type])}</td><td>${h(row.subject)}<small><bdi>${h(row.reference)}</bdi></small></td><td>${h(row.party)}</td>
+       <td>${row.amount === null ? '—' : money(row.amount, row.currency)}</td><td>${h(operationStatus(row))}</td></tr>`), 'لا توجد عمليات في هذه المدة.')}${list.pager}</section>`;
+}
+
 function overview() {
   const d = state.data;
   const s = state.summary || {};
@@ -727,6 +887,7 @@ function overview() {
     ${statCard('القاعات المنشورة', venueCount('active'), `${note('قيد المراجعة', venueCount('review'))}${note('موقوفة', venueCount('inactive'))}`)}
     ${statCard('المستخدمون', d.counts?.users || 0)}
     ${statCard('طلبات الدعم المفتوحة', d.counts?.open_support || 0)}</div>
+    ${periodReport()}
     ${monthly.length ? chartsSection(reports, mainCurrency) : ''}
     ${reviewing.length ? panel(`قاعات بانتظار المراجعة (${reviewing.length})`, table(['القاعة', 'المدينة', 'الإجراء'], reviewing.map((v) =>
       `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td class="actions">${btn('اعتماد', 'publish-venue', { id: v.id }, 'primary')}${btn('تعديل', 'edit-venue', { id: v.id })}</td></tr>`))) : ''}
@@ -761,10 +922,13 @@ function venues() {
     ${panel('', table(['القاعة', 'المالك', 'السعة', 'السعر', 'العمولة', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}`;
 }
 
+const disputeNote = (b) => (b.dispute_status === 'open' ? '<small>اعتراض عميل ينتظر قرارك</small>' : '');
+
 function serviceRefundAction(b) {
   if (thawaniPayment(b.id)?.refund_status === 'processing') return pill('الاسترداد قيد المعالجة', 'warn');
-  const refundable = b.payment_status === 'paid' && (b.refund_status === 'due' || b.status === 'confirmed');
-  return refundable ? btn('استرداد', 'service-refund', { id: b.id }, 'danger') : '';
+  const refundable = b.payment_status === 'paid' && (b.refund_status === 'due' || (b.status === 'confirmed' && !b.refund_status));
+  return (b.dispute_status === 'open' ? btn('قرار الاعتراض', 'service-dispute', { id: b.id }, 'primary') : '')
+    + (refundable ? btn('استرداد', 'service-refund', { id: b.id }, 'danger') : '');
 }
 
 function bookings() {
@@ -777,10 +941,10 @@ function bookings() {
   const total = Number(state.summary?.bookings || 0);
   const rows = list.items.map((b) =>
     `<tr><td>${h(b.id)}</td><td>${h(b.venue)}<small>${h(b.customer)}</small></td><td>${h(b.date)}</td><td>${money(b.total, b.currency)}</td>
-     <td>${statusPill(BOOKING_STATUS, b.status)}${b.payment_review_status === 'pending_review' ? '<small>إيصال للمراجعة</small>' : ''}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`);
+     <td>${statusPill(BOOKING_STATUS, b.status)}${b.payment_review_status === 'pending_review' ? '<small>إيصال للمراجعة</small>' : ''}${disputeNote(b)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : ''}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`);
   const serviceRows = serviceList.items.map((b) =>
-    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}<small>${h(b.customer_name)}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}</td>
-     <td>${serviceRefundAction(b)}</td></tr>`);
+    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}<small>${h(b.customer_name)}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}${disputeNote(b)}</td>
+     <td class="actions">${serviceRefundAction(b)}</td></tr>`);
   return `${head('الحجوزات')}${chips([['', `الكل (${d.bookings.length})`], ...Object.entries(BOOKING_STATUS).map(([k, [label]]) => [k, `${label} (${d.bookings.filter((b) => b.status === k).length})`])], filter, 'filter-bookings')}
     ${searchBox('bookingSearch', 'البحث في الحجوزات', 'رقم الحجز أو القاعة أو العميل أو التاريخ')}
     ${total > d.bookings.length ? `<p class="list-note"><span>تعرض القائمة ويشمل البحث أحدث الحجوزات فقط:</span> <b dir="ltr">${d.bookings.length} / ${total}</b></p>` : ''}
@@ -953,21 +1117,43 @@ function ads() {
      <td>${a.status === 'active' ? pill('نشط', 'ok') : pill('متوقف', 'warn')}</td><td class="actions">${btn('تعديل', 'edit-ad', { id: a.id })}${btn('حذف', 'delete-ad', { id: a.id }, 'danger')}</td></tr>`), 'لا توجد إعلانات.'))}`;
 }
 
+const bankAccount = (b) => (b.bank_iban
+  ? `<bdi>${h(b.bank_iban)}</bdi><small>${h(b.bank_account_name)} · ${h(b.bank_name)}</small>` : pill('بيانات الحساب ناقصة', 'warn'));
+
+/** Everything that can be transferred today, one row per bank transfer. */
+const payoutStatementRows = () => [
+  ...state.data.payoutBalances.map((b) => ({ ...b, kind: 'قاعة', payee: b.venue })),
+  ...state.data.serviceBalances.map((b) => ({ ...b, kind: 'خدمة', payee: b.provider_name, currency: 'OMR' })),
+].filter((b) => b.remaining > 0).map((b) => ({
+  'النوع': b.kind,
+  'المستفيد': b.payee,
+  'صاحب الحساب': b.bank_account_name || '',
+  'البنك': b.bank_name || '',
+  'الآيبان': b.bank_iban || '',
+  'المبلغ': b.remaining,
+  'العملة': b.currency,
+}));
+
 function payouts() {
   const d = state.data;
   const owners = d.payoutBalances.map((b) =>
-    `<tr><td>${h(b.venue)}<small>${h(b.owner)}</small></td><td>${money(b.earned, b.currency)}</td><td>${money(b.transferred, b.currency)}</td><td>${money(b.remaining, b.currency)}</td>
+    `<tr><td>${h(b.venue)}<small>${h(b.owner)}</small></td><td>${bankAccount(b)}</td><td>${money(b.earned, b.currency)}</td><td>${money(b.held, b.currency)}</td><td>${money(b.transferred, b.currency)}</td><td>${money(b.remaining, b.currency)}</td>
      <td>${b.remaining > 0 ? btn('تسجيل تحويل', 'owner-payout', { id: b.venue_id }, 'primary') : ''}</td></tr>`);
   const providers = d.serviceBalances.map((b) =>
-    `<tr><td>${h(b.provider_name)}</td><td>${money(b.net, 'OMR')}</td><td>${money(b.transferred, 'OMR')}</td><td>${money(b.remaining, 'OMR')}</td>
+    `<tr><td>${h(b.provider_name)}</td><td>${bankAccount(b)}</td><td>${money(b.net, 'OMR')}</td><td>${money(b.held, 'OMR')}</td><td>${money(b.transferred, 'OMR')}</td><td>${money(b.remaining, 'OMR')}</td>
      <td>${b.remaining > 0 ? btn('تسجيل تحويل', 'service-payout', { id: b.provider_id }, 'primary') : ''}</td></tr>`);
   const recent = [
     ...d.ownerPayouts.map((p) => `<tr><td>${h(p.venue)}</td><td>${money(p.amount, p.currency)}</td><td>${h(p.transfer_date)}</td><td>${h(p.reference)}</td></tr>`),
     ...d.servicePayouts.map((p) => `<tr><td>${h(p.provider_name)}</td><td>${money(p.amount, 'OMR')}</td><td>${h(p.transfer_date)}</td><td>${h(p.reference)}</td></tr>`),
   ];
-  return `${head('التحويلات المالية')}
-    ${panel('أرصدة أصحاب القاعات', table(['القاعة والمالك', 'المستحق', 'المحوَّل', 'المتبقي', ''], owners, 'لا توجد أرصدة.'))}
-    ${panel('أرصدة مقدمي الخدمات', table(['المزوّد', 'الصافي', 'المحوَّل', 'المتبقي', ''], providers, 'لا توجد أرصدة.'))}
+  const payable = payoutStatementRows().length > 0;
+  return `${head('التحويلات المالية', payable ? '<button class="btn primary" type="button" data-action="export-payouts">كشف التحويل (Excel)</button>' : '')}
+    ${panel('الإرجاع التلقائي للتأمين', `<p>${d.platformSettings.auto_deposit_refund ? pill('مفعّل', 'ok') : pill('متوقف', 'warn')}</p>
+      <p>${d.platformSettings.auto_deposit_refund ? 'يعود التأمين إلى بطاقة العميل تلقائيًا بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض أحد.' : 'بعد 48 ساعة من انتهاء المناسبة دون اعتراض يصلك تنبيه، وتعيد التأمين بنفسك من صفحة الحجز.'}</p>
+      ${btn(d.platformSettings.auto_deposit_refund ? 'إيقاف الإرجاع التلقائي' : 'تفعيل الإرجاع التلقائي', 'toggle-auto-refund', { enable: d.platformSettings.auto_deposit_refund ? '0' : '1' })}`)}
+    <p class="list-note"><span>تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.</span></p>
+    ${panel('أرصدة أصحاب القاعات', table(['القاعة والمالك', 'الحساب البنكي', 'المستحق', 'موقوف مؤقتًا', 'المحوَّل', 'المتاح للتحويل', ''], owners, 'لا توجد أرصدة.'))}
+    ${panel('أرصدة مقدمي الخدمات', table(['المزوّد', 'الحساب البنكي', 'الصافي', 'موقوف مؤقتًا', 'المحوَّل', 'المتاح للتحويل', ''], providers, 'لا توجد أرصدة.'))}
     ${panel('آخر التحويلات', table(['الجهة', 'المبلغ', 'التاريخ', 'المرجع'], recent, 'لا توجد تحويلات.'))}`;
 }
 
@@ -1070,7 +1256,7 @@ function thawaniPanel() {
   return panel(live ? 'ثواني - دفع حقيقي' : 'ثواني - بيئة الاختبار', `<p>${configured ? pill('المفاتيح محفوظة', 'ok') : pill('المفاتيح غير محفوظة', 'warn')}</p>
       <p>${enabled ? pill('الدفع عبر ثواني مفعّل', 'ok') : pill('الدفع عبر ثواني متوقف', 'warn')}</p>
       <p>${live ? 'عند التفعيل يدفع العميل حجوزات القاعات والخدمات بالبطاقة في صفحة ثواني، وتُخصم أموال حقيقية.' : 'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجوزات القاعات والخدمات. لا تُحصَّل أموال حقيقية.'}</p>
-      ${simulated ? `<p>${pill('تنبيه', 'warn')} <span>حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها. لا تحوّل مستحقاتها:</span> <b>${h(simulated)}</b></p>` : ''}
+      ${simulated ? `<p>${pill('تنبيه', 'warn')} <span>حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها، ولا تدخل في المستحقات:</span> <b>${h(simulated)}</b></p>` : ''}
       <button class="btn" type="button" data-action="configure-thawani">إعداد مفاتيح ثواني</button>
       ${configured ? `${btn('اختبار الاتصال', 'test-thawani', {})}${btn(enabled ? 'إيقاف الدفع عبر ثواني' : 'تفعيل الدفع عبر ثواني', 'toggle-thawani', { enable: enabled ? '0' : '1' })}` : ''}`);
 }
@@ -1179,6 +1365,27 @@ function render() {
 
 // ---------- dialogs ----------
 
+const DEPOSIT_STATUS = {
+  awaiting_owner: 'بانتظار معاينة صاحب القاعة', disputed: 'اعترض صاحب القاعة', refund_due: 'بانتظار الإرجاع', settled: 'اكتملت التسوية',
+};
+
+/** The administrator grants the customer part of the rent or price, or nothing. */
+function disputeDialog(booking, max, currency, path) {
+  openDialog({
+    title: 'قرار اعتراض العميل',
+    body: `<p><span>سبب الاعتراض</span>: ${h(booking.dispute_reason)}</p>
+      <p>اكتب صفرًا لرفض الاعتراض وصرف المستحقات كاملة، أو المبلغ الذي يعود للعميل ويُخصم من المستحقات.</p>
+      ${field({ name: 'amount', label: `المبلغ المعاد للعميل (الحد الأعلى ${max} ${currency})`, type: 'number', step: '0.01', min: 0, required: true })}
+      ${field({ name: 'reason', label: 'قرار الإدارة (يظهر للطرفين)', type: 'textarea', required: true, rows: 3 })}`,
+    submit: 'تأكيد القرار',
+    onSubmit: async (form) => {
+      if (String(form.get('amount')).trim() === '') throw new Error('أدخل المبلغ، أو صفرًا لرفض الاعتراض.');
+      await post(path, { amount: Number(form.get('amount')), reason: String(form.get('reason')).trim() });
+      toast('سُجل قرار الاعتراض.');
+    },
+  });
+}
+
 function bookingDialog(id) {
   const b = state.data.bookings.find((item) => item.id === id);
   if (!b) return;
@@ -1190,18 +1397,22 @@ function bookingDialog(id) {
     ['حالة الدفع', b.payment_status === 'paid' ? 'مدفوع' : b.payment_status === 'refunded' ? 'مُسترد' : 'غير مدفوع'],
     ...(b.payment_method ? [['طريقة الدفع', PAYMENT_METHODS[b.payment_method] || b.payment_method]] : []),
     ...(b.rejection_reason ? [['سبب الرفض', b.rejection_reason]] : []), ...(b.cancellation_reason ? [['سبب الإلغاء', b.cancellation_reason]] : []),
-    ...(b.deposit_status ? [['حالة التأمين', b.deposit_status]] : []), ...(b.damage_claim > 0 ? [['مبلغ الاعتراض', money(b.damage_claim, b.currency)], ['سبب الاعتراض', b.damage_reason]] : []),
-    ...(b.refund_due > 0 ? [['مبلغ الإرجاع', money(b.refund_due, b.currency)]] : []), ...(b.rating ? [['تقييم العميل', `${b.rating}/5 ${b.review || ''}`]] : []),
+    ...(b.deposit_status ? [['حالة التأمين', DEPOSIT_STATUS[b.deposit_status] || b.deposit_status]] : []), ...(b.damage_claim > 0 ? [['مبلغ الاعتراض', money(b.damage_claim, b.currency)], ['سبب الاعتراض', b.damage_reason]] : []),
+    ...(b.refund_due > 0 ? [[b.refund_status === 'recorded' ? 'المبلغ المعاد' : 'المبلغ المستحق إرجاعه', money(b.refund_due, b.currency)]] : []),
+    ...(b.dispute_status ? [['اعتراض العميل', b.dispute_reason]] : []), ...(b.dispute_resolution ? [['قرار الإدارة', b.dispute_resolution]] : []), ...(b.rating ? [['تقييم العميل', `${b.rating}/5 ${b.review || ''}`]] : []),
   ];
   const actions = [];
   if (b.status === 'pending') actions.push(btn('قبول الطلب', 'b-approve', { id }, 'primary'), btn('رفض الطلب', 'b-reject', { id }));
   if (b.payment_method === 'bank_transfer' && b.payment_review_status === 'pending_review') actions.push(btn('قبول الإيصال', 'b-verify', { id }, 'primary'), btn('رفض الإيصال', 'b-reject-payment', { id }));
   if (b.status === 'confirmed' && b.deposit_status === 'awaiting_owner' && !owned) actions.push(btn('إرجاع التأمين كاملًا', 'b-deposit-approve', { id }), btn('اعتراض على التأمين', 'b-deposit-object', { id }));
   if (b.deposit_status === 'disputed') actions.push(btn('مراجعة اعتراض التأمين', 'b-deposit-review', { id }, 'primary'));
+  if (b.dispute_status === 'open') actions.push(btn('قرار اعتراض العميل', 'b-dispute', { id }, 'primary'));
   const online = thawaniPayment(id);
+  // Thawani refunds a payment once, so a later amount is returned by hand and recorded here.
+  const byHand = online?.refund_status === 'done';
   if (online?.refund_status === 'processing') actions.push(pill('الاسترداد قيد المعالجة', 'warn'));
-  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn(online ? 'إرجاع المبلغ إلى البطاقة' : 'تسجيل الإرجاع التجريبي', online ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
-  else if (b.payment_status === 'paid' && (!(b.deposit > 0) || (online && b.deposit_status === 'awaiting_owner'))) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
+  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn(byHand ? 'تسجيل إرجاع يدوي' : online ? 'إرجاع المبلغ إلى البطاقة' : 'تسجيل الإرجاع التجريبي', online && !byHand ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
+  else if (b.payment_status === 'paid' && !b.refund_status && (!(b.deposit > 0) || (online && b.deposit_status === 'awaiting_owner'))) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
   openDialog({
     title: `الحجز ${b.id}`,
     body: `<dl class="kv">${kv.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join('')}</dl>
@@ -1544,18 +1755,25 @@ function accountExportRows() {
 
 async function downloadAccountWorkbook(filename, rows) {
   if (!rows.length) throw new Error('لا توجد حسابات مطابقة للتصدير.');
+  return downloadWorkbook(filename, [{ sheet: 'المستخدمون', rows }]);
+}
+
+/** One sheet per table; an empty table gets none. */
+async function downloadWorkbook(filename, sheets) {
   if (!window.writeXlsxFile) throw new Error('تعذر تحميل مكتبة Excel. أعد تحميل الصفحة وحاول مجددًا.');
-  const headers = Object.keys(rows[0]);
-  const data = [
-    headers.map((header) => ({ value: header, fontWeight: 'bold' })),
-    ...rows.map((row) => headers.map((header) => {
-      const value = row[header];
-      return typeof value === 'number' ? { value, type: Number } : { value: String(value ?? ''), type: String };
-    })),
-  ];
-  const blob = await window.writeXlsxFile(data, {
-    sheet: 'المستخدمون', rightToLeft: true, columns: headers.map(() => ({ width: 22 })),
-  }).toBlob();
+  const blob = await window.writeXlsxFile(sheets.filter(({ rows }) => rows.length).map(({ sheet, rows }) => {
+    const headers = Object.keys(rows[0]);
+    return {
+      sheet, rightToLeft: true, columns: headers.map(() => ({ width: 22 })),
+      data: [
+        headers.map((header) => ({ value: header, fontWeight: 'bold' })),
+        ...rows.map((row) => headers.map((header) => {
+          const value = row[header];
+          return typeof value === 'number' ? { value, type: Number } : { value: String(value ?? ''), type: String };
+        })),
+      ],
+    };
+  })).toBlob();
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -1566,7 +1784,57 @@ async function downloadAccountWorkbook(filename, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** The browser's print dialog saves the PDF, which shapes Arabic correctly without shipping a PDF library. */
+function printDocument(title, subtitle, sections) {
+  $('#print-frame')?.remove();
+  const frame = document.createElement('iframe');
+  frame.id = 'print-frame';
+  frame.title = title;
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;top:0;inset-inline-start:0;width:0;height:0;border:0';
+  document.body.append(frame);
+  const markup = sections.filter(({ rows }) => rows.length).map(({ sheet, rows }) => {
+    const headers = Object.keys(rows[0]);
+    return `${sheet ? `<h2>${h(sheet)}</h2>` : ''}<table><thead><tr>${headers.map((header) => `<th>${h(header)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((row) => `<tr>${headers.map((header) => `<td>${h(row[header])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }).join('');
+  const page = frame.contentDocument;
+  page.open();
+  page.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${h(title)}</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial,sans-serif;color:#222}h1{font-size:20px}h2{margin:18px 0 6px;font-size:14px;break-after:avoid}table{width:100%;border-collapse:collapse;font-size:10px}thead{display:table-header-group}tr{break-inside:avoid}th,td{border:1px solid #bbb;padding:5px;text-align:right}th{background:#f0ece8}p{color:#666;font-size:11px}</style></head><body><h1>${h(title)}</h1><p>${h(subtitle)}</p>${markup}</body></html>`);
+  page.close();
+  // Browsers name the saved PDF after the page that asked for it.
+  const pageTitle = document.title;
+  document.title = title;
+  frame.contentWindow.addEventListener('afterprint', () => { document.title = pageTitle; }, { once: true });
+  frame.contentWindow.focus();
+  frame.contentWindow.print();
+}
+
 const handlers = {
+  'report-mode': async ({ key }) => {
+    state.period.mode = key;
+    state.listPages = {};
+    await loadReport();
+    render();
+  },
+  'report-show': async () => {
+    const chosen = { ...state.period };
+    for (const input of document.querySelectorAll('[data-period]')) if (input.value) chosen[input.dataset.period] = input.value;
+    const before = state.period;
+    state.period = chosen;
+    try {
+      await loadReport();
+    } catch (error) {
+      state.period = before;
+      throw error;
+    }
+    state.listPages = {};
+    render();
+  },
+  'report-type': ({ key }) => { state.filters.report = key; state.listPages = {}; render(); },
+  'report-excel': () => downloadWorkbook(`ons-report-${state.report.from}_${state.report.to}.xlsx`, reportSheets()),
+  'report-pdf': () => printDocument(`تقرير أنس ${periodLabel()}`, state.report.truncated
+    ? 'يعرض التقرير أحدث 10000 سجل فقط. اختر مدة أقصر لرؤية الباقي.' : 'كل الأوقات بتوقيت عُمان', reportSheets()),
   'export-users-excel': async () => {
     await downloadAccountWorkbook(`ons-users-${new Date().toISOString().slice(0, 10)}.xlsx`, accountExportRows());
     toast('تم تصدير بيانات الحسابات بصيغة Excel.');
@@ -1574,15 +1842,11 @@ const handlers = {
   'export-users-pdf': () => {
     const rows = accountExportRows();
     if (!rows.length) throw new Error('لا توجد حسابات مطابقة للتصدير.');
-    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
-    if (!printWindow) throw new Error('يمنع المتصفح فتح نافذة PDF. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.');
-    const headers = Object.keys(rows[0]);
-    const tableRows = rows.map((row) => `<tr>${headers.map((header) => `<td>${h(row[header])}</td>`).join('')}</tr>`).join('');
-    printWindow.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بيانات مستخدمي أنس</title><style>@page{size:A4 landscape;margin:10mm}body{font-family:Tahoma,Arial,sans-serif;color:#222}h1{font-size:20px}table{width:100%;border-collapse:collapse;font-size:10px}th,td{border:1px solid #bbb;padding:5px;text-align:right}th{background:#f0ece8}p{color:#666;font-size:11px}</style></head><body><h1>بيانات مستخدمي منصة أنس</h1><p>تاريخ التصدير: ${h(new Date().toLocaleDateString('ar-OM'))} · عدد السجلات: ${rows.length}</p><table><thead><tr>${headers.map((header) => `<th>${h(header)}</th>`).join('')}</tr></thead><tbody>${tableRows}</tbody></table><script>window.onload=()=>window.print()<\\/script></body></html>`);
-    printWindow.document.close();
+    printDocument('بيانات مستخدمي منصة أنس', `تاريخ التصدير: ${new Date().toLocaleDateString('ar-OM')} · عدد السجلات: ${rows.length}`, [{ rows }]);
   },
   nav: async ({ page }) => {
     const thawani = page === 'payments' ? await api('/api/admin/thawani/credentials') : null;
+    if (page === 'overview') await loadReport();
     state.page = page;
     state.listPages = {};
     state.thawani = thawani;
@@ -1974,7 +2238,7 @@ const handlers = {
   },
   'service-refund': ({ id }) => {
     const b = state.data.serviceBookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id) });
+    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.status === 'confirmed' && b.refund_status === 'due' ? b.refund_amount : b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id) });
   },
   'refund-unapplied': ({ id }) => {
     const item = state.data.thawaniPayments.find((payment) => payment.session_id === id);
@@ -1983,7 +2247,21 @@ const handlers = {
   'b-deposit-approve': ({ id }) => confirmDialog('الموافقة على إرجاع التأمين كاملًا للعميل؟', () => post(`/api/bookings/${id}/deposit-owner`, { decision: 'approve' })),
   'b-deposit-object': ({ id }) => amountReasonDialog('اعتراض على التأمين', 'مبلغ الضرر', (amount, reason) => post(`/api/bookings/${id}/deposit-owner`, { decision: 'object', amount, reason })),
   'b-deposit-review': ({ id }) => amountReasonDialog('قرار الإدارة في الاعتراض', 'المبلغ المخصوم', (amount, reason) => post(`/api/bookings/${id}/deposit-review`, { amount, reason })),
-  'b-record-refund': ({ id }) => simpleDialog('تسجيل الإرجاع التجريبي', [{ name: 'reference', label: 'مرجع التسجيل', required: true }], (v) => post(`/api/bookings/${id}/record-refund`, { reference: v.reference })),
+  'b-dispute': ({ id }) => {
+    const b = state.data.bookings.find((item) => item.id === id);
+    disputeDialog(b, Number((b.total - b.deposit).toFixed(2)), b.currency, `/api/bookings/${id}/resolve-dispute`);
+  },
+  'service-dispute': ({ id }) => {
+    const b = state.data.serviceBookings.find((item) => item.id === id);
+    disputeDialog(b, b.price, 'OMR', `/api/service-bookings/${id}/resolve-dispute`);
+  },
+  'export-payouts': () => downloadWorkbook(`ons-payouts-${today()}.xlsx`, [{ sheet: 'التحويلات', rows: payoutStatementRows() }]),
+  'toggle-auto-refund': ({ enable }) => {
+    const save = () => api('/api/admin/settings', { method: 'PUT', body: { auto_deposit_refund: enable === '1' } });
+    if (enable === '1') return confirmDialog('بعد التفعيل يعود التأمين إلى بطاقات العملاء تلقائيًا دون مراجعتك. فعّله بعد نجاح إرجاع حقيقي واحد على الأقل. هل تريد المتابعة؟', save, 'تفعيل الإرجاع التلقائي');
+    return act(save, 'توقف الإرجاع التلقائي للتأمين.');
+  },
+  'b-record-refund': ({ id }) => simpleDialog(thawaniPayment(id) ? 'تسجيل إرجاع يدوي' : 'تسجيل الإرجاع التجريبي', [{ name: 'reference', label: 'مرجع التسجيل', required: true }], (v) => post(`/api/bookings/${id}/record-refund`, { reference: v.reference })),
   'reset-password': ({ id, name }) => simpleDialog(`إعادة تعيين كلمة مرور ${name}`, [{ name: 'password', label: `كلمة المرور الجديدة (${state.data.platformSettings.password_min_length} حرفًا على الأقل)`, type: 'password', required: true }], (v) => post(`/api/admin/users/${id}/password`, { new_password: v.password })),
   'resolve-support': ({ id }) => act(() => post(`/api/support/${id}/resolve`), 'تمت المعالجة.'),
   'new-ad': () => adDialog(null),
@@ -1992,14 +2270,14 @@ const handlers = {
   'owner-payout': ({ id }) => {
     const b = state.data.payoutBalances.find((x) => x.venue_id === id);
     simpleDialog(`تحويل لمالك ${b.venue}`, [
-      { name: 'amount', label: `المبلغ (المتبقي ${b.remaining})`, type: 'number', step: '0.01', required: true },
+      { name: 'amount', label: `المبلغ (المتاح ${b.remaining})`, type: 'number', step: '0.01', required: true },
       { name: 'transfer_date', label: 'تاريخ التحويل', type: 'date', value: today(), required: true }, { name: 'reference', label: 'مرجع التحويل', required: true },
     ], (v) => post('/api/owner-payouts', { venue_id: id, amount: Number(v.amount), transfer_date: v.transfer_date, reference: v.reference }), 'تسجيل');
   },
   'service-payout': ({ id }) => {
     const b = state.data.serviceBalances.find((x) => x.provider_id === id);
     simpleDialog(`تحويل لمقدم الخدمة ${b.provider_name}`, [
-      { name: 'amount', label: `المبلغ (المتبقي ${b.remaining})`, type: 'number', step: '0.01', required: true }, { name: 'reference', label: 'مرجع التحويل', required: true },
+      { name: 'amount', label: `المبلغ (المتاح ${b.remaining})`, type: 'number', step: '0.01', required: true }, { name: 'reference', label: 'مرجع التحويل', required: true },
     ], (v) => post('/api/service-payouts', { provider_id: id, amount: Number(v.amount), reference: v.reference }), 'تسجيل');
   },
   'new-type': () => simpleDialog('نوع جديد', [{ name: 'name', label: 'اسم النوع', required: true }], (v) => post('/api/venue-types', { name: v.name })),
@@ -2125,6 +2403,9 @@ document.addEventListener('submit', async (event) => {
     error.hidden = false;
   }
 });
+
+setInterval(refreshIfChanged, 20_000);
+document.addEventListener('visibilitychange', refreshIfChanged);
 
 (async () => {
   document.documentElement.lang = state.language;

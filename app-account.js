@@ -52,7 +52,7 @@ function receiptMarkup(booking) {
       ${booking.deposit > 0 ? row('التأمين', amount(booking.deposit)) : ''}<tr class="receipt-total"><th scope="row">الإجمالي المدفوع</th><td>${amount(booking.total)}</td></tr></tbody></table>
     <table><tbody>${row('طريقة الدفع', h(methods[booking.payment_method] || '—'))}${booking.provider_reference ? row('مرجع الدفع', `<bdi>${h(booking.provider_reference)}</bdi>`) : ''}
       ${booking.payment_status === 'refunded' ? row('الحالة', 'مسترد') : row('الحالة', booking.status === 'cancelled' ? 'ملغي بعد الدفع' : 'مدفوع ومؤكد')}
-      ${booking.refund_due > 0 ? row('المبلغ المستحق إرجاعه', amount(booking.refund_due)) : ''}</tbody></table>`;
+      ${booking.refund_due > 0 ? row(booking.refund_status === 'recorded' ? 'المبلغ المعاد' : 'المبلغ المستحق إرجاعه', amount(booking.refund_due)) : ''}</tbody></table>`;
 }
 
 /** Printing lets the browser produce the PDF, which shapes Arabic correctly without shipping fonts. */

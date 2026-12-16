@@ -28,9 +28,10 @@ test('admin panel omits organizations and branches without loading enterprise da
     pageView = () => '';
     globalThis.requestedPaths = [];
     api = async (path) => {
-      requestedPaths.push(path);
+      requestedPaths.push(path.split('?')[0]);
       if (path === '/api/bootstrap') return { user: state.user, counts: {} };
       if (path === '/api/reports') return { summary: {} };
+      if (path.startsWith('/api/reports/period?from=')) return null;
       throw new Error('Unexpected request: ' + path);
     };
     render = () => {};
@@ -39,7 +40,7 @@ test('admin panel omits organizations and branches without loading enterprise da
   assert.doesNotMatch(layout, /المؤسسات والفروع|data-page="enterprise"/);
   assert.match(layout, /data-page="venues"/);
   await vm.runInContext('refresh()', context);
-  assert.deepEqual(Array.from(context.requestedPaths), ['/api/bootstrap', '/api/reports']);
+  assert.deepEqual(Array.from(context.requestedPaths), ['/api/bootstrap', '/api/reports', '/api/reports/period']);
 });
 
 test('venue owner choices include approved customers and always keep the current owner', async () => {
@@ -99,6 +100,16 @@ test('Excel export produces real columns, preserves phone numbers and treats for
   assert.match(sheet, /<v>9<\/v>/);
   assert.doesNotMatch(sheet + strings, /other@example\.test/);
   assert.match(sheet, /rightToLeft="1"/);
+
+  vm.runInContext(`state.report = { from: '2030-01-01', to: '2030-01-02', grouping: 'day', totals: { payment: { count: 1, amounts: { OMR: 12.5 } } },
+    breakdown: [{ key: '2030-01-01', payment: { count: 1, amounts: { OMR: 12.5 } } }, { key: '2030-01-02' }],
+    operations: [{ type: 'payment', day: '2030-01-01', time: '10:00', reference: 'RW-1', subject: '<b>قاعة</b>', party: 'سالم', amount: 12.5, currency: 'OMR', status: 'bank_card' }], activity: [] };`, context);
+  await vm.runInContext("handlers['report-excel']()", context);
+  assert.equal(anchor.download, 'ons-report-2030-01-01_2030-01-02.xlsx');
+  const report = unzipSync(new Uint8Array(await getBlob().arrayBuffer()));
+  assert.match(strFromU8(report['xl/worksheets/sheet3.xml']), /<v>12\.5<\/v>/, 'summary, days and operations are separate sheets');
+  assert.ok(!report['xl/worksheets/sheet4.xml'], 'an empty table gets no sheet');
+  assert.doesNotMatch(vm.runInContext('periodReport()', context), /<b>قاعة/);
 });
 
 test('Excel export rejects empty results and reports a missing writer', async () => {

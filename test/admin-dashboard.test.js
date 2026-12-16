@@ -43,6 +43,28 @@ test('admin reports count every booking by Oman month and compare the same days'
   assert.equal(report.periods[12].statuses.rejected, 310);
   assert.deepEqual(new Set(report.periods[12].top_venues.map((venue) => `${venue.name}:${venue.bookings}`)), new Set([`${first.name}:2`, `${second.name}:2`]));
 
+  // The daily, monthly and custom report uses Oman days and includes both ends.
+  const period = async (from, to) => (await fetch(`${base}/api/reports/period?from=${from}&to=${to}`, { headers: { cookie, 'x-ons-panel': 'admin' } })).json();
+  assert.equal((await fetch(`${base}/api/reports/period?from=2026-03-01&to=2026-03-01`)).status, 401);
+  app.db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
+    VALUES('P-1','T-1','bank_card','paid',100,'OMR','TST-1','2026-03-01T19:59:00.000Z','x'),('P-2','T-2','bank_card','refunded',50.5,'OMR','X-2','2026-03-01T20:00:00.000Z','x')`).run();
+  const day = await period('2026-03-01', '2026-03-01');
+  assert.equal(day.totals.venue_booking.count, 1);
+  assert.deepEqual(day.totals.payment, { count: 1, amounts: { OMR: 100 } });
+  assert.deepEqual(day.operations.map((row) => [row.type, row.time]), [['payment', '23:59'], ['venue_booking', '01:00']]);
+  const monthReport = await period('2026-03-01', '2026-03-31');
+  assert.equal(monthReport.grouping, 'day');
+  assert.equal(monthReport.breakdown.length, 31);
+  assert.deepEqual(monthReport.totals.payment, { count: 2, amounts: { OMR: 150.5 } });
+  assert.deepEqual(monthReport.totals.venue_booking.amounts, { OMR: 200, AED: 100 });
+  const year = await period('2025-04-01', '2026-03-31');
+  assert.equal(year.grouping, 'month');
+  assert.equal(year.breakdown.length, 12);
+  assert.equal(year.breakdown[1].venue_booking.count, 310);
+  for (const [from, to] of [['2026-03-02', '2026-03-01'], ['2026-02-30', '2026-03-01'], ['', ''], ['2020-01-01', '2026-01-01']]) {
+    assert.equal((await period(from, to)).code, 'invalid_period');
+  }
+
   const font = await fetch(`${base}/fonts/plex-arabic-400.woff2`);
   assert.equal(font.status, 200);
   assert.equal(font.headers.get('content-type'), 'font/woff2');

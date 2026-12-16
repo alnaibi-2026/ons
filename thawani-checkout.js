@@ -269,6 +269,7 @@ export function createThawaniCheckout({
   }
 
   const paidSession = (bookingId) => db.prepare("SELECT * FROM thawani_sessions WHERE booking_id=? AND live=? AND status='paid'").get(bookingId, mode);
+  const refundOf = (sessionId) => db.prepare('SELECT status FROM thawani_refunds WHERE session_id=? ORDER BY id DESC').get(sessionId)?.status || '';
   const refundInProgress = (bookingId) => Boolean(db.prepare(`SELECT 1 FROM thawani_refunds r JOIN thawani_sessions s ON s.session_id=r.session_id
     WHERE s.booking_id=? AND s.status='paid' AND r.status='processing'`).get(bookingId));
 
@@ -319,5 +320,5 @@ export function createThawaniCheckout({
   const holds = (bookingId) => starting.has(bookingId) || openSessions(bookingId).some((session) => age(session.created_at) < HOLD_MS);
   const testConnection = async () => { await call('/checkout/session?limit=1&skip=0', requireCredentials()); };
 
-  return { start, verify, reconcile, holds, testConnection, refund, paidSession, refundInProgress, payments };
+  return { start, verify, reconcile, holds, testConnection, refund, paidSession, refundOf, refundInProgress, payments };
 }

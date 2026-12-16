@@ -383,8 +383,8 @@ function saveComparisons() {
   }
 }
 
-async function loadData({ keepPage = true } = {}) {
-  state.data = await api('/api/bootstrap');
+async function loadData({ keepPage = true, data } = {}) {
+  state.data = data || await api('/api/bootstrap');
   if (!state.user.is_guest && state.data.user?.roles) state.user.roles = state.data.user.roles;
   if (state.user.is_guest) {
     const storedFavorites = localStorage.getItem(`${customerPreferenceKey()}favorites`) || '';
@@ -424,6 +424,49 @@ async function loadData({ keepPage = true } = {}) {
   if (state.user.role === 'owner' && state.page === 'owner-bookings') await loadOwnerBookings();
   render();
   syncOneSignalIdentity(state.user.id);
+}
+
+/** A redraw would throw away anything the visitor is typing or choosing. */
+function pageIsBusy() {
+  if (requestInFlight || document.hidden || document.getElementById('app-dialog').open
+    || document.getElementById('sidebar').classList.contains('mobile-open')
+    || document.activeElement?.matches('input, select, textarea, [contenteditable]')) return true;
+  return [...document.querySelectorAll('#page-content input, #page-content select, #page-content textarea')].some((control) => {
+    if (control.type === 'file') return control.files.length > 0;
+    if (['checkbox', 'radio'].includes(control.type)) return control.checked !== control.defaultChecked;
+    if (control.tagName === 'SELECT') {
+      const initial = Math.max(0, [...control.options].findIndex((option) => option.defaultSelected));
+      return control.selectedIndex > 0 && control.selectedIndex !== initial;
+    }
+    return control.value !== control.defaultValue;
+  });
+}
+
+let checkingForChanges = false;
+
+/** Shows payments, decisions and new requests without reloading the page. */
+async function refreshIfChanged() {
+  if (checkingForChanges || !state.user || state.user.is_guest || !state.data || pageIsBusy()) return;
+  checkingForChanges = true;
+  const before = state.data;
+  try {
+    const response = await fetch('/api/changes', { credentials: 'same-origin' });
+    if (!response.ok) return;
+    const { version } = await response.json();
+    if (version === before.version || state.data !== before || pageIsBusy()) return;
+    const data = await api('/api/bootstrap');
+    if (state.data !== before || pageIsBusy()) return;
+    const scroll = window.scrollY;
+    const eventId = state.page === 'customer-event' ? state.customerEvent?.id : '';
+    await loadData({ data });
+    if (eventId) await loadCustomerEvent(eventId);
+    window.scrollTo(0, scroll);
+  } catch (error) {
+    // The next check tries again; a lost connection must not interrupt the visitor.
+    console.warn('تعذر التحديث التلقائي.', error);
+  } finally {
+    checkingForChanges = false;
+  }
 }
 
 function toast(message, error = false) {
@@ -904,11 +947,42 @@ function sortItemsByPrice(items, sortPrice) {
 const paymentText = (simulated, live) => (state.data?.paymentMode === 'live' ? live : simulated);
 const cardThroughThawani = () => Boolean(state.data?.thawaniCheckout || state.data?.paymentMode === 'live');
 
+const HELD_LABEL = 'موقوف مؤقتًا';
+const HELD_HELP = 'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.';
+
+/** The server decides; this only hides a button that cannot work. Times are Oman's. */
+function canDispute(booking) {
+  const at = (time, hours = 0) => Date.parse(`${booking.date}T${time}:00+04:00`) + hours * 3_600_000;
+  return state.user.role === 'customer' && booking.customer_id === state.user.id && booking.status === 'confirmed'
+    && booking.payment_status === 'paid' && booking.payment_method !== 'bank_transfer' && !booking.dispute_status
+    && Date.now() >= at(booking.start) && Date.now() < at(booking.end, 48);
+}
+
+function disputeMarkup(booking) {
+  if (!booking.dispute_status) return '';
+  return `<p class="help-text"><strong>${booking.dispute_status === 'open' ? 'اعتراض العميل بانتظار قرار الإدارة' : 'أُغلق اعتراض العميل'}</strong>: ${h(booking.dispute_reason)}${booking.dispute_resolution ? `<br><span>قرار الإدارة</span>: ${h(booking.dispute_resolution)}` : ''}</p>`;
+}
+
+function openDispute(booking, collection, name) {
+  openDialog({
+    title: 'الاعتراض على الحجز',
+    eyebrow: name,
+    body: `<p class="help-text">اشرح المشكلة بوضوح. تتوقف مستحقات مقدم الحجز حتى تراجع الإدارة اعتراضك، ولا يمكن إرسال أكثر من اعتراض للحجز نفسه.</p>
+      <label class="form-field"><span>سبب الاعتراض *</span><textarea name="reason" minlength="10" maxlength="1000" required></textarea></label>`,
+    buttons: [{ label: 'تراجع', action: 'close' }, { label: 'إرسال الاعتراض', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      await api(`/api/${collection}/${encodeURIComponent(booking.id)}/dispute`, { method: 'POST', body: { reason: String(form.get('reason') || '') } });
+      closeDialog();
+      await refresh({ message: 'أُرسل اعتراضك إلى الإدارة.' });
+    },
+  });
+}
+
 function renderServiceBookings() {
   if (!Array.isArray(state.data.serviceBookings)) return heading('المناسبات', 'حجوزات الخدمات', 'هذه الميزة لم تُفعّل بعد.');
   const statuses = { ...SERVICE_BOOKING_STATUSES, awaiting_payment: paymentText('بانتظار الدفع التجريبي', 'بانتظار الدفع'), confirmed: paymentText('مؤكد تجريبيًا', 'مؤكد') };
   const balances = ['admin', 'provider'].includes(state.user.role)
-    ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية للخدمات', 'مستحقات الخدمات')}</h2><p>${paymentText('بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.', 'بعد انتهاء الخدمة أو الإلغاء غير المسترد.')}</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small></span></div>`).join('') || '<p class="help-text">لا توجد مستحقات حتى الآن.</p>'}</div></article>` : '';
+    ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية للخدمات', 'مستحقات الخدمات')}</h2><p>${paymentText('بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.', 'بعد انتهاء الخدمة أو الإلغاء غير المسترد.')}</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small>${balance.held > 0 ? `<small>${HELD_LABEL}: ${money(balance.held, 'OMR')}</small>` : ''}</span></div>`).join('') || '<p class="help-text">لا توجد مستحقات حتى الآن.</p>'}</div></article>` : '';
   return `${heading('المناسبات', 'حجوزات الخدمات', paymentText('المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.', 'تابع طلبات الخدمات ودفعها واستردادها.')) }
     <section class="service-bookings-list">${state.data.serviceBookings.map((booking) => `<article class="panel service-booking-card"><div class="service-booking-content">
       <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div><span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span></div>
@@ -919,11 +993,12 @@ function renderServiceBookings() {
       ${booking.venue_booking_id
         ? `<p class="service-booking-link"><span>مرتبط بحجز قاعة</span>: ${h(booking.linked_venue_name)} · <bdi>${h(booking.venue_booking_id)}</bdi> · <span>${h(statuses[booking.linked_venue_status])}</span></p>`
         : '<p class="service-booking-link">حجز خدمة مستقل</p>'}
-      ${booking.refund_amount ? `<p class="service-booking-note">${booking.refund_status === 'due' ? 'استرداد بانتظار الإدارة' : paymentText('استرداد تجريبي', 'مبلغ مسترد')}: ${money(booking.refund_amount, 'OMR')}</p>` : ''}${booking.rating ? `<p class="service-booking-note">التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}</p>` : ''}</div><div class="row-actions service-booking-actions">
+      ${booking.refund_amount ? `<p class="service-booking-note">${booking.refund_status === 'due' ? 'استرداد بانتظار الإدارة' : paymentText('استرداد تجريبي', 'مبلغ مسترد')}: ${money(booking.refund_amount, 'OMR')}</p>` : ''}${disputeMarkup(booking)}${booking.rating ? `<p class="service-booking-note">التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}</p>` : ''}</div><div class="row-actions service-booking-actions">
       ${state.user.role === 'provider' && booking.status === 'pending' ? `<button class="button button-soft button-small" data-action="service-approve" data-id="${h(booking.id)}">موافقة</button><button class="button button-danger button-small" data-action="service-reject" data-id="${h(booking.id)}">رفض</button>` : ''}
       ${state.user.role === 'customer' && booking.status === 'awaiting_payment' ? `<button class="button button-primary button-small" data-action="service-pay" data-id="${h(booking.id)}">${paymentText('دفع تجريبي', 'ادفع الآن')}</button>` : ''}
       ${state.user.role === 'customer' && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && ['pending','awaiting_payment','confirmed'].includes(booking.status) ? `<button class="button button-soft button-small" data-action="service-cancel" data-id="${h(booking.id)}">إلغاء</button>` : ''}
       ${state.user.role === 'customer' && booking.status === 'confirmed' && !booking.rating ? `<button class="button button-soft button-small" data-action="service-review" data-id="${h(booking.id)}">تقييم</button>` : ''}
+      ${canDispute(booking) ? `<button class="button button-soft button-small" data-action="service-dispute" data-id="${h(booking.id)}">اعتراض</button>` : ''}
       </div></article>`).join('') || '<article class="panel service-booking-empty">لا توجد حجوزات خدمات.</article>'}</section>${balances}`;
 }
 
@@ -932,15 +1007,15 @@ function renderServicePayouts() {
   const isAdmin = state.user.role === 'admin';
   const balances = state.data.serviceBalances.map((item) => `<tr>
     <td>${h(item.provider_name)}</td><td>${money(item.gross, 'OMR')}</td><td>${money(item.commission, 'OMR')}</td>
-    <td>${money(item.net, 'OMR')}</td><td>${money(item.transferred, 'OMR')}</td><td><strong>${money(item.remaining, 'OMR')}</strong></td>
+    <td>${money(item.net, 'OMR')}</td><td>${money(item.held, 'OMR')}</td><td>${money(item.transferred, 'OMR')}</td><td><strong>${money(item.remaining, 'OMR')}</strong></td>
     ${isAdmin ? `<td>${item.remaining > 0 ? `<button class="button button-primary button-small" data-action="record-service-payout" data-id="${h(item.provider_id)}">${paymentText('تسجيل تحويل تجريبي', 'تسجيل تحويل')}</button>` : '—'}</td>` : ''}
   </tr>`).join('');
   const payouts = state.data.servicePayouts.map((item) => `<tr><td>${h(item.provider_name)}</td>
     <td>${dateLabel(item.transfer_date)}</td><td>${money(item.amount, 'OMR')}</td><td dir="ltr">${h(item.reference)}</td></tr>`).join('');
   return `${heading(paymentText('التسويات التجريبية', 'التسويات'), 'تحويلات مقدمي الخدمات', paymentText('محاكاة فقط: لا يرسل هذا السجل أموالًا ولا ينفّذ تحويلًا بنكيًا.', 'تحول الإدارة المستحقات بنكيًا ثم تسجلها هنا.')) }
-    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية', 'المستحقات')}</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد، مطروحًا منها العمولة والتحويلات السابقة.</p></div></div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>الإجمالي</th><th>العمولة</th><th>الصافي</th><th>${paymentText('محوّل تجريبيًا', 'محوّل')}</th><th>متبقٍ</th>${isAdmin ? '<th>الإجراء</th>' : ''}</tr></thead>
-      <tbody>${balances || `<tr><td colspan="${isAdmin ? 7 : 6}"><div class="empty-state"><strong>لا توجد مستحقات حتى الآن</strong></div></td></tr>`}</tbody></table></div></article>
+    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية', 'المستحقات')}</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد، مطروحًا منها العمولة والتحويلات السابقة.</p><p>${HELD_HELP}</p></div></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>الإجمالي</th><th>العمولة</th><th>الصافي</th><th>${HELD_LABEL}</th><th>${paymentText('محوّل تجريبيًا', 'محوّل')}</th><th>متبقٍ</th>${isAdmin ? '<th>الإجراء</th>' : ''}</tr></thead>
+      <tbody>${balances || `<tr><td colspan="${isAdmin ? 8 : 7}"><div class="empty-state"><strong>لا توجد مستحقات حتى الآن</strong></div></td></tr>`}</tbody></table></div></article>
     <article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('سجل التحويلات التجريبية', 'سجل التحويلات')}</h2><p>آخر ٥٠٠ عملية.</p></div></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>التاريخ</th><th>المبلغ</th><th>المرجع</th></tr></thead>
       <tbody>${payouts || '<tr><td colspan="4"><div class="empty-state"><strong>لم تُسجل تحويلات بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
@@ -2065,7 +2140,7 @@ function renderOwnerReviews() {
 function renderOwnerPayments() {
   const report = state.ownerReport;
   const status = ownerReportContent();
-  const title = heading('حساب المالك', 'المالية والتسويات', 'المستحقات التوضيحية لا تمثل تحويلًا ماليًا حقيقيًا.');
+  const title = heading('حساب المالك', 'المالية والتسويات', paymentText('المستحقات التوضيحية لا تمثل تحويلًا ماليًا حقيقيًا.', 'تابع مستحقاتك وما حوّلته الإدارة إلى حسابك.'));
   if (status) return `${title}${ownerReportFilters()}${status}`;
   const paid = report.bookings.filter((booking) => booking.status === 'confirmed' && booking.payment_status === 'paid');
   const settlementRows = paid.map((item) => {
@@ -2078,9 +2153,9 @@ function renderOwnerPayments() {
     : '<article class="panel" style="margin-top:14px"><div class="empty-state"><strong>لا توجد دفعات مؤكدة في هذه الصفحة</strong></div></article>';
   const balances = (state.data.payoutBalances || []).filter((item) => !report.filters.venueId || item.venue_id === report.filters.venueId);
   const ownerPayouts = (state.data.ownerPayouts || []).filter((item) => !report.filters.venueId || item.venue_id === report.filters.venueId);
-  const balanceRows = balances.map((item) => `<tr><td>${h(item.venue)}</td><td>${money(item.earned, item.currency)}</td><td>${money(item.transferred, item.currency)}</td><td><strong>${money(item.remaining, item.currency)}</strong></td></tr>`).join('');
+  const balanceRows = balances.map((item) => `<tr><td>${h(item.venue)}</td><td>${money(item.earned, item.currency)}</td><td>${money(item.held, item.currency)}</td><td>${money(item.transferred, item.currency)}</td><td><strong>${money(item.remaining, item.currency)}</strong></td></tr>`).join('');
   const payoutRows = ownerPayouts.map((item) => `<tr><td>${h(item.venue)}</td><td>${dateLabel(item.transfer_date)}</td><td>${money(item.amount, item.currency)}</td><td dir="ltr">${h(item.reference)}</td></tr>`).join('');
-  const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>الأرصدة لكل الوقت، ولا تتأثر بفلاتر التاريخ. السجل يعرض أحدث ٥٠٠ تحويل مسجل يدويًا خارج المنصة.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="4">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
+  const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>الأرصدة لكل الوقت، ولا تتأثر بفلاتر التاريخ. السجل يعرض أحدث ٥٠٠ تحويل مسجل يدويًا خارج المنصة.</p><p>${HELD_HELP}</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>${HELD_LABEL}</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="5">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
   const pages = Math.max(1, Math.ceil(report.counts.total / report.pageSize));
   const pagination = `<div class="owner-report-pagination"><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page - 1}" ${report.page <= 1 ? 'disabled' : ''}>الصفحة السابقة</button><span>${number(report.page)} / ${number(pages)} · ${number(report.counts.total)} حجز</span><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page + 1}" ${report.page >= pages ? 'disabled' : ''}>الصفحة التالية</button></div>`;
   return `${title}${ownerReportFilters()}<section class="metrics-grid">${metric('دفعات مؤكدة', number(report.counts.confirmed_paid), '◈')}${metric('المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'حسب نسبة كل قاعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '✓', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '✓', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طريقة الدفع', paymentText('محاكاة محلية', 'ثواني'), '◷', paymentText('لا أموال حقيقية', 'بطاقة بنكية'), 'blue')}</section>${settlementTable}${payoutTable}<article class="panel" style="margin-top:14px">${bookingsTable(report.bookings)}${pagination}</article>`;
@@ -2362,15 +2437,19 @@ function displayBooking(booking) {
   if (state.user.role === 'admin' && booking.refund_status === 'due') {
     buttons.push({ label: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), className: 'button-primary', action: `deposit-refund:${booking.id}` });
   }
+  if (canDispute(booking)) buttons.push({ label: 'الاعتراض على الحجز', action: `dispute:${booking.id}` });
   const depositLabels = {
-    awaiting_owner: 'بانتظار معاينة صاحب القاعة بعد انتهاء الحجز',
+    awaiting_owner: 'لصاحب القاعة 48 ساعة بعد انتهاء المناسبة للاعتراض على التأمين، ثم يتقرر إرجاعه',
     disputed: 'اعتراض بانتظار مراجعة الإدارة',
     refund_due: paymentText('مبلغ الإرجاع بانتظار التسجيل التجريبي', 'مبلغ الإرجاع بانتظار الإدارة'),
     settled: paymentText('اكتملت التسوية التجريبية', 'اكتملت التسوية'),
   };
   const depositDetails = booking.deposit > 0
     ? `<div class="calculated-line"><span>التأمين</span><span>${money(booking.deposit, booking.currency)}</span></div>
-      <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}${booking.refund_due ? ` · ${paymentText('الإرجاع التجريبي', 'المبلغ المعاد')}: ${money(booking.refund_due, booking.currency)}` : ''}</p>`
+      <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}</p>`
+    : '';
+  const refundDetails = booking.refund_due > 0
+    ? `<p class="help-text"><span>${booking.refund_status === 'recorded' ? paymentText('الإرجاع التجريبي', 'المبلغ المعاد') : 'المبلغ المستحق إرجاعه'}</span>: ${money(booking.refund_due, booking.currency)}</p>`
     : '';
   const reviewCriteria = reviewCriteriaMarkup(booking.review_criteria);
   let venueLocationDetails = '';
@@ -2418,7 +2497,7 @@ function displayBooking(booking) {
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
     buttons,
   });
 }
@@ -3661,6 +3740,11 @@ async function handleVenueAction(button) {
     case 'service-approve':
     case 'service-reject':
     case 'service-pay':
+    case 'service-dispute': {
+      const booking = state.data.serviceBookings?.find((item) => item.id === button.dataset.id);
+      if (booking) openDispute(booking, 'service-bookings', booking.service_name);
+      break;
+    }
     case 'service-cancel':
     case 'service-review': {
       const booking = state.data.serviceBookings?.find((item) => item.id === button.dataset.id);
@@ -4378,6 +4462,10 @@ document.addEventListener('click', (event) => {
     if (type === 'reject-payment') return rejectPayment(id);
     if (type === 'pay') return payBooking(id);
     if (type === 'cancel') return cancelBooking(id);
+    if (type === 'dispute') {
+      const booking = bookingByIdOrToast(id);
+      return booking && openDispute(booking, 'bookings', booking.venue);
+    }
     if (['deposit-approve', 'deposit-object', 'deposit-review', 'deposit-refund'].includes(type)) return depositAction(id, type);
   }
   if (target.dataset.page) {
@@ -4616,6 +4704,8 @@ function updateClientPages() {
 }
 
 updateClientPages();
+window.setInterval(() => void refreshIfChanged(), 20_000);
+document.addEventListener('visibilitychange', () => void refreshIfChanged());
 const splashDelay = linkedVenueId() || returnedPaymentId() ? null : new Promise((resolve) => window.setTimeout(resolve, 1500));
 Promise.all([bootstrap(), splashDelay]).finally(() => {
   document.getElementById('splash-screen').hidden = true;

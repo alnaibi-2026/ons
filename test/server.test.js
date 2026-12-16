@@ -499,7 +499,8 @@ test('service cancellation snapshots refund policy and review deadline is five d
 });
 
 test('service payouts simulate admin-only transfers without exceeding earned balances', async (t) => {
-  const fixture = await createFixture({ clock: () => new Date('2030-01-05T16:00:00Z') });
+  let clock = new Date('2030-01-05T16:00:00Z');
+  const fixture = await createFixture({ clock: () => clock });
   t.after(fixture.close);
   const provider = fixture.client(), other = fixture.client(), customer = fixture.client(), admin = fixture.client();
   for (const [client, email, role] of [[provider, 'payout-provider@example.test', 'provider'], [other, 'other-provider@example.test', 'provider'], [customer, 'payout-client@example.test', 'customer']]) {
@@ -524,8 +525,13 @@ test('service payouts simulate admin-only transfers without exceeding earned bal
   ]) insert.run(id,service.id,providerId,customerId,'تصوير',date,price,rate,status,payment,created,created);
   let balance = (await admin.request('/api/bootstrap')).body.serviceBalances.find((item) => item.provider_id === providerId);
   assert.deepEqual({ gross: balance.gross, commission: balance.commission, net: balance.net, transferred: balance.transferred, remaining: balance.remaining },
-    { gross: 110.01, commission: 13.5, net: 96.51, transferred: 0, remaining: 96.51 });
+    { gross: 110.01, commission: 13.5, net: 96.51, transferred: 0, remaining: 9.01 });
+  assert.equal(balance.held, 87.5);
   const request = { provider_id: providerId, amount: 50, reference: 'SIM-001' };
+  assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: request })).status, 409);
+  // The first service becomes payable 48 hours after it ended; the next one is then still on hold.
+  fixture.db.prepare("UPDATE service_bookings SET date='2030-02-06' WHERE id='future'").run();
+  clock = new Date('2030-01-07T15:00:00Z');
   assert.equal((await provider.request('/api/service-payouts', { method: 'POST', body: request })).status, 403);
   assert.equal((await customer.request('/api/service-payouts', { method: 'POST', body: request })).status, 403);
   assert.equal((await admin.request('/api/service-payouts', { method: 'POST', body: { ...request, amount: 96.52 } })).status, 409);
@@ -2582,7 +2588,12 @@ test('manual owner payouts are admin-only and cannot exceed paid confirmed net e
   const before = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venueId);
   assert.equal(before.earned, 87.5);
   assert.equal(before.transferred, 0);
-  assert.equal(before.remaining, 87.5);
+  assert.equal(before.held, 87.5);
+  assert.equal(before.remaining, 0);
+  fixture.db.prepare("UPDATE bookings SET date=? WHERE id='payout-booking'").run(futureDate(-5));
+  const payable = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venueId);
+  assert.equal(payable.held, 0);
+  assert.equal(payable.remaining, 87.5);
   const customerData = (await customer.request('/api/bootstrap')).body;
   assert.deepEqual(customerData.payoutBalances, []);
   assert.equal(Object.hasOwn(customerData.bookings.find((item) => item.id === 'payout-booking'), 'commission_rate'), false);

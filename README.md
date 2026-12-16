@@ -75,9 +75,19 @@ Set `RIWAQ_THAWANI_ENCRYPTION_KEY` to a stable, randomly generated 32-byte base6
 
 **Refunds.** Only administrators can return money, from the booking, the service booking list or the payments page. A refund is recorded before it is sent, and a booking changes only after Thawani confirms it. If the answer is lost, the server looks the payment up instead of sending a second refund, and reports a failure after 15 minutes without a trace. Thawani returns the **whole** amount of a payment refunded on the day it was made, so partial refunds (for example a deposit without the rental) are refused during the first 24 hours.
 
+**After the event.** Both sides have 48 hours. The venue owner can object to the deposit, and is alerted when the event ends and again 24 hours before the time runs out; if the server was asleep, the owner still gets a full day after that alert. Without an objection the deposit becomes due. With `auto_deposit_refund` (off by default, switched on the admin transfers page) it is then sent back through Thawani without an administrator, once per booking; a refusal is left for the administrator. An objection stops the return until an administrator decides.
+
+The customer can object to a paid booking from its start until 48 hours after its end. Dues stay on hold for those 48 hours and while an objection is open. The administrator either rejects it or grants an amount, which is deducted from the dues. Thawani refunds a payment only once, so the granted amount and the deposit are returned together, and an approved deposit also waits for the 48 hours.
+
+Transfers to owners and providers are made by hand at the bank. The admin transfers page exports what is payable with names and IBANs, and records each transfer.
+
 **Bank transfers** go directly to the venue owner's account. They are therefore excluded from the owner's payout balance, and their refunds are only recorded.
 
 The payment and refund request format was checked against open-source Thawani clients and a fake server in the tests, not against Thawani itself. Before opening checkout to customers, make one small real payment and refund it.
+
+## Automatic page updates
+
+Open pages ask `GET /api/changes` every 20 seconds whether a booking, payment or notification of the signed-in account changed, and load the full data only then. They skip hidden tabs, guests, open dialogs and pages where something is being typed.
 
 ## Public venue pages
 
@@ -90,6 +100,8 @@ Customers, owners and providers can reset a forgotten password with a six-digit 
 ## Admin dashboard
 
 `GET /api/reports` counts every venue booking by Oman month: 12 months of bookings and payments, the same days of last month, and booking status and top venues for 3, 6 and 12 months. Payments are grouped by the month the booking was made, in the main market currency. The booking list itself loads the latest 300 bookings, and its search covers those only. The panel font (IBM Plex Sans Arabic, SIL Open Font License) is served from `fonts/`.
+
+The overview also has a report for one day, one month or a chosen period of up to two years (`GET /api/reports/period?from=&to=`, Oman days): venue and service bookings, payments, refunds, transfers, objections, new accounts and support requests, with a daily or monthly breakdown. It exports to Excel, and to PDF through the browser's print dialog; both add the activity log. Simulated payments are listed separately in live mode.
 
 ## Database backups
 

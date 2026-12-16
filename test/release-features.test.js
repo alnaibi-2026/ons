@@ -503,3 +503,198 @@ test('production accepts real payments only with a valid encryption key', () => 
     assert.match(start({ RIWAQ_PAYMENT_MODE, RIWAQ_THAWANI_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64') }), /RIWAQ_DATA_DIR/);
   }
 });
+
+const DEPOSIT_TERMS = { deposit: 41, cancellation_policy: 'non_refundable', cancellation_days: 1 };
+
+/** A paid booking with a deposit on 3 January 2030; `at(hours)` moves the clock relative to its end and runs the due work. */
+async function depositSetup(t, { automatic = true } = {}) {
+  const f = await thawaniSetup(t, { live: true });
+  f.app.db.prepare("UPDATE venues SET deposit=41,cancellation_policy='non_refundable' WHERE id=?").run(f.venue.id);
+  if (automatic) assert.equal((await f.admin('/api/admin/settings', { auto_deposit_refund: true }, 'PUT')).status, 200);
+  const booking = await f.paid('2030-01-03', DEPOSIT_TERMS);
+  const end = Date.parse(`2030-01-03T${f.row(booking.id).end}:00+04:00`);
+  const at = async (hours) => { f.time.now = new Date(end + hours * HOUR); await f.app.runDueWork(); };
+  const told = (userId, title) => f.app.db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND title LIKE ?').get(userId, `${title}%`).n;
+  const dues = async () => (await f.admin('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === f.venue.id);
+  return { ...f, ...booking, at, told, dues, sent: f.thawani.fetchImpl.refundRequests, booking: () => f.row(booking.id) };
+}
+
+test('a deposit nobody objects to returns to the card 48 hours after the event, with an alert a day before', async (t) => {
+  const f = await depositSetup(t);
+  await f.at(-1);
+  assert.equal(f.told(f.owner.id, 'انتهت المناسبة'), 0);
+  await f.at(0.1);
+  await f.at(0.2);
+  assert.equal(f.told(f.owner.id, 'انتهت المناسبة'), 1);
+  await f.at(24.1);
+  await f.at(25);
+  assert.equal(f.told(f.owner.id, 'بقيت 24 ساعة'), 1);
+  await f.at(47.9);
+  assert.equal(f.booking().deposit_status, 'awaiting_owner');
+  assert.equal(f.sent.length, 0);
+  await f.at(48.2);
+  assert.deepEqual(f.sent.map((request) => request.amount), [41_000]);
+  assert.equal(f.booking().deposit_status, 'settled');
+  assert.equal(f.booking().refund_status, 'recorded');
+  assert.equal(f.booking().status, 'confirmed');
+  await f.at(49);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.told(f.customer.id, 'أُعيد المبلغ إلى بطاقتك'), 1);
+});
+
+test('an owner always gets a full day after the alert, even if the server was asleep', async (t) => {
+  const f = await depositSetup(t);
+  await f.at(60);
+  await f.at(83);
+  assert.equal(f.told(f.owner.id, 'بقيت 24 ساعة'), 1);
+  assert.equal(f.told(f.owner.id, 'انتهت المناسبة'), 0);
+  assert.equal(f.booking().deposit_status, 'awaiting_owner');
+  await f.at(84.1);
+  assert.equal(f.booking().deposit_status, 'settled');
+  assert.equal(f.sent.length, 1);
+});
+
+test('an owner objection stops the automatic return until the administration decides', async (t) => {
+  const f = await depositSetup(t);
+  await f.at(30);
+  assert.equal((await f.owner.request(`/api/bookings/${f.id}/deposit-owner`, { decision: 'object', amount: 10, reason: 'تلف في الإضاءة' })).status, 200);
+  await f.at(80);
+  assert.equal(f.booking().deposit_status, 'disputed');
+  assert.equal(f.sent.length, 0);
+  assert.equal((await f.admin(`/api/bookings/${f.id}/deposit-review`, { amount: 10, reason: 'ثبت التلف' })).status, 200);
+  await f.at(81);
+  assert.equal(f.sent.length, 0, 'the administrator returns a decided deposit');
+  assert.equal((await f.admin(`/api/bookings/${f.id}/record-refund`, {})).body.status, 'done');
+  assert.equal(f.sent[0].amount, 31_000);
+});
+
+test('automatic returns are off by default, wait while Thawani is unreachable and stop after a refusal', async (t) => {
+  const f = await depositSetup(t, { automatic: false });
+  await f.at(24.1);
+  await f.at(49);
+  assert.equal(f.booking().refund_status, 'due');
+  assert.equal(f.sent.length, 0);
+  const admin = f.app.db.prepare("SELECT id FROM users WHERE role='admin'").get().id;
+  assert.equal(f.told(admin, 'التأمين بانتظار الإرجاع'), 1);
+  assert.equal((await f.admin('/api/admin/settings', { auto_deposit_refund: true }, 'PUT')).status, 200);
+
+  f.thawani.fetchImpl.down = true;
+  await f.at(49.1);
+  assert.equal(f.booking().refund_auto, 1);
+  f.thawani.fetchImpl.down = false;
+  f.thawani.fetchImpl.refuseRefund = true;
+  await f.at(49.2);
+  await f.at(49.3);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.booking().refund_auto, 0);
+  assert.equal(f.booking().refund_status, 'due');
+  assert.equal(f.told(admin, 'تعذر إرجاع التأمين تلقائيًا'), 1);
+  f.thawani.fetchImpl.refuseRefund = false;
+  assert.equal((await f.admin(`/api/bookings/${f.id}/record-refund`, {})).body.status, 'done');
+});
+
+test('a customer objection holds the dues, and what the administration grants returns together with the deposit', async (t) => {
+  const f = await depositSetup(t);
+  const object = (request = f.customer.request) => request(`/api/bookings/${f.id}/dispute`, { reason: 'انقطعت الكهرباء ساعة كاملة' });
+  const resolve = (body, request = f.admin) => request(`/api/bookings/${f.id}/resolve-dispute`, body);
+  await f.at(-20);
+  assert.equal((await object()).body.code, 'dispute_too_early');
+  await f.at(1);
+  const before = await f.dues();
+  assert.equal(before.held, before.earned);
+  assert.equal(before.remaining, 0);
+  const other = await f.register('other@example.test', 'customer');
+  assert.equal((await object(other.request)).status, 403);
+  assert.equal((await resolve({ amount: 0, reason: 'قرار مبكر' })).body.code, 'dispute_not_open');
+  assert.equal((await f.owner.request(`/api/bookings/${f.id}/deposit-owner`, { decision: 'approve' })).status, 200);
+  assert.equal((await object()).status, 200);
+  assert.equal((await object()).body.code, 'duplicate_dispute');
+  await f.at(60);
+  assert.equal(f.sent.length, 0, 'one refund per payment, so the deposit waits for the decision');
+  assert.equal((await f.dues()).remaining, 0);
+
+  const rental = Number((f.booking().total - 41).toFixed(2));
+  assert.equal((await resolve({ amount: 20, reason: 'انقطاع مثبت' }, f.owner.request)).status, 403);
+  assert.equal((await resolve({ amount: rental + 1, reason: 'انقطاع مثبت' })).body.code, 'invalid_dispute_amount');
+  assert.equal((await resolve({ amount: 20, reason: 'انقطاع مثبت' })).status, 200);
+  await f.at(61);
+  assert.deepEqual(f.sent.map((request) => request.amount), [61_000]);
+  const after = await f.dues();
+  const net = rental - 20 - Number(((rental - 20) * f.booking().commission_rate / 100).toFixed(2));
+  assert.equal(after.held, 0);
+  assert.equal(after.remaining, Number(net.toFixed(2)));
+});
+
+test('objections close after 48 hours and rejecting one releases the full dues', async (t) => {
+  const f = await depositSetup(t);
+  const second = await f.paid('2030-01-04', DEPOSIT_TERMS);
+  await f.at(2);
+  assert.equal((await f.customer.request(`/api/bookings/${f.id}/dispute`, { reason: 'لم يعجبني مستوى الخدمة' })).status, 200);
+  assert.equal((await f.admin(`/api/bookings/${f.id}/resolve-dispute`, { amount: 0, reason: 'لا يوجد ما يثبت' })).status, 200);
+  await f.at(47);
+  const { earned } = await f.dues();
+  await f.at(49);
+  const first = await f.dues();
+  assert.ok(first.remaining > 0);
+  assert.equal(first.remaining, Number((first.earned / 2).toFixed(2)));
+  assert.equal(first.earned, earned);
+  await f.at(73);
+  assert.equal((await f.customer.request(`/api/bookings/${second.id}/dispute`, { reason: 'اعتراض متأخر جدًا' })).body.code, 'dispute_expired');
+});
+
+test('a service objection returns part of the price and keeps the booking confirmed', async (t) => {
+  const f = await thawaniSetup(t, { live: true });
+  const provider = await f.register('provider@example.test', 'provider');
+  await provider.request('/api/provider/categories', { categories: ['photography'] }, 'PUT');
+  const definition = { category: 'photography', name: 'تصوير', description: '', price: 50, start: '17:00', end: '20:00', cancellation_policy: 'non_refundable', cancellation_days: 1 };
+  const { service } = (await provider.request('/api/provider/services', { ...definition, active: true })).body;
+  await f.admin(`/api/admin/provider-commissions/${provider.id}`, { rate: 10 }, 'PUT');
+  const booked = await f.customer.request('/api/service-bookings', { ...definition, service_id: service.id, service_name: service.name, vehicle_type: '', decoration_package: '', date: '2030-01-03' });
+  assert.equal(booked.status, 201, JSON.stringify(booked.body));
+  const route = `/api/service-bookings/${booked.body.id}`;
+  assert.equal((await provider.request(`${route}/approve`, {})).status, 200);
+  const checkout = await f.customer.request(`${route}/thawani-checkout`, {});
+  f.thawani.pay(new URL(checkout.body.url).pathname.split('/').at(-1));
+  await f.app.runDueWork();
+  f.time.now = new Date('2030-01-03T18:00:00Z');
+  const balance = async () => (await f.admin('/api/bootstrap')).body.serviceBalances[0];
+  assert.deepEqual([(await balance()).net, (await balance()).held, (await balance()).remaining], [45, 45, 0]);
+  assert.equal((await f.customer.request(`${route}/dispute`, { reason: 'تأخر المصور ساعة كاملة' })).status, 200);
+  assert.equal((await provider.request(`${route}/resolve-dispute`, { amount: 0, reason: 'رفض' })).status, 403);
+  assert.equal((await f.admin(`${route}/resolve-dispute`, { amount: 20, reason: 'تأخير مثبت' })).status, 200);
+  assert.equal((await f.admin(`${route}/refund`, { reason: 'تأخير مثبت' })).body.status, 'done');
+  assert.equal(f.thawani.fetchImpl.refundRequests[0].amount, 20_000);
+  const saved = f.app.db.prepare('SELECT status,payment_status,refund_status,refund_amount FROM service_bookings').get();
+  assert.deepEqual({ ...saved }, { status: 'confirmed', payment_status: 'paid', refund_status: 'recorded', refund_amount: 20 });
+  assert.equal((await f.admin(`${route}/refund`, { reason: 'محاولة ثانية' })).status, 409);
+  f.time.now = new Date('2030-01-05T18:00:00Z');
+  assert.deepEqual([(await balance()).net, (await balance()).held, (await balance()).remaining], [27, 0, 27]);
+});
+
+test('live dues and reports leave out bookings that were only paid in simulation', async (t) => {
+  const f = await thawaniSetup(t, { live: true });
+  const real = await f.paid('2030-02-10');
+  const earned = await f.balance();
+  const simulated = await f.approved('2030-02-11');
+  f.app.db.prepare("UPDATE bookings SET status='confirmed',payment_status='paid',payment_method='bank_card',provider_reference='TST-1' WHERE id=?").run(simulated);
+  f.app.db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
+    VALUES('P-1',?,'bank_card','paid',100,'OMR','TST-1','2030-01-01T07:00:00.000Z','x')`).run(simulated);
+  assert.equal(await f.balance(), earned);
+  const { totals } = (await f.admin('/api/reports/period?from=2030-01-01&to=2030-01-31')).body;
+  assert.deepEqual(totals.payment, { count: 1, amounts: { OMR: f.row(real.id).total } });
+  assert.equal(totals.simulated_payment.count, 1);
+});
+
+test('open pages learn cheaply whether anything changed for them', async (t) => {
+  const f = await thawaniSetup(t);
+  const version = async (request) => (await request('/api/changes')).body.version;
+  const loaded = (await f.customer.request('/api/bootstrap')).body.version;
+  assert.equal(await version(f.customer.request), loaded);
+  const stranger = await f.register('stranger@example.test', 'customer');
+  const unrelated = await version(stranger.request);
+  f.time.now = new Date(f.time.now.getTime() + 60_000);
+  await f.approved('2030-02-10');
+  assert.notEqual(await version(f.customer.request), loaded);
+  assert.equal(await version(stranger.request), unrelated);
+  assert.equal((await f.client()('/api/changes')).status, 401);
+});
