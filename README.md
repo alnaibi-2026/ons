@@ -60,13 +60,24 @@ After requesting a venue, customers can open event services from the confirmatio
 
 Customers can open **Event details** from their venue bookings or the request confirmation. The customer-only `GET /api/customer/events/:bookingId` returns that customer's venue booking and all linked service requests, including cancelled ones, without the bootstrap's 300-record service limit. Standalone services are not included. The page highlights that cancellations are independent and lets customers add services while the venue booking is active.
 
-## Thawani sandbox configuration
+## Thawani payments
 
-The admin payment page can store Thawani **test** keys using AES-256-GCM. Set `RIWAQ_THAWANI_ENCRYPTION_KEY` to a stable, randomly generated 32-byte base64 key in the server's secret configuration before saving credentials. Back up this key separately from the database; losing it makes stored credentials unreadable. Use HTTPS for any non-local deployment and restrict access to administrators.
+`RIWAQ_PAYMENT_MODE` decides whether money moves:
 
-After saving the keys, use **Test connection**, then enable checkout on the same page (it is off by default). Customers then pay venue bookings by card on Thawani's hosted **test** page. A booking is confirmed only when Thawani's API reports the session as paid for the exact amount; the server also checks open sessions in the background for up to 48 hours, so a customer who closes the page is still confirmed. Payments that arrive after a booking was cancelled, or whose amount differs, are not applied and alert administrators by notification. Service bookings still use the local simulation, and refunds are still recorded manually.
+| Mode | Host | Effect |
+| --- | --- | --- |
+| `sandbox` (default) | `uatcheckout.thawani.om` | No real charges. Without Thawani test keys, payments are simulated locally. |
+| `thawani` | `checkout.thawani.om` | Real charges. Simulated payment methods are refused; cards work only through Thawani. |
 
-No real money is collected: the code only contacts `uatcheckout.thawani.om`, and production startup still requires `RIWAQ_PAYMENT_MODE=sandbox`. Going live needs a Thawani merchant account, an end-to-end run with their test keys, and a deliberate change to use live keys and the production host.
+Set `RIWAQ_THAWANI_ENCRYPTION_KEY` to a stable, randomly generated 32-byte base64 key first; `thawani` mode does not start without it. Back it up separately from the database, because losing it makes the stored keys unreadable. Merchant keys are entered on the admin payments page over HTTPS and stored with AES-256-GCM. Test and live keys, sessions and the enable switch are all separate, so changing the mode never reuses test settings for real charges. Use **Test connection** (read-only), then enable checkout.
+
+**Payment.** Customers pay venue and service bookings on Thawani's hosted page. A booking is confirmed only when Thawani's API reports the session as paid for the exact amount. Open sessions are also checked in the background for 48 hours, so a customer who closes the page is still confirmed. In live mode the customer's name, email and phone are sent to Thawani as session metadata. Payments that arrive after a booking closed, or for another amount, are not applied; administrators are alerted and can return them from the payments page.
+
+**Refunds.** Only administrators can return money, from the booking, the service booking list or the payments page. A refund is recorded before it is sent, and a booking changes only after Thawani confirms it. If the answer is lost, the server looks the payment up instead of sending a second refund, and reports a failure after 15 minutes without a trace. Thawani returns the **whole** amount of a payment refunded on the day it was made, so partial refunds (for example a deposit without the rental) are refused during the first 24 hours.
+
+**Bank transfers** go directly to the venue owner's account. They are therefore excluded from the owner's payout balance, and their refunds are only recorded.
+
+The payment and refund request format was checked against open-source Thawani clients and a fake server in the tests, not against Thawani itself. Before opening checkout to customers, make one small real payment and refund it.
 
 ## Public venue pages
 

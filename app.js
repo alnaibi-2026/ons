@@ -111,7 +111,7 @@ const roles = {
   provider: {
     label: 'مقدم خدمات المناسبات',
     home: 'provider-home',
-    links: [['provider-home', 'خدماتي', 'star'], ['provider-bookings', 'طلبات الخدمات', 'bookings'], ['service-payouts', 'تحويلاتي التجريبية', 'wallet']],
+    links: [['provider-home', 'خدماتي', 'star'], ['provider-bookings', 'طلبات الخدمات', 'bookings'], ['service-payouts', 'تحويلاتي', 'wallet']],
   },
   customer: {
     label: 'حساب العميل',
@@ -838,7 +838,7 @@ function renderProviderHome() {
   return `${heading('مقدم خدمات المناسبات', 'خدماتي', 'اختر نوعًا أو أكثر من الخدمات التي تقدمها.') }
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>أنواع خدماتك</h2>
     <p>${categories.length ? categories.map(([, label]) => h(label)).join('، ') : 'لم تحدد أنواع خدماتك بعد.'}</p>
-    <p>تظهر الخدمات النشطة للعملاء بعد تحديد الإدارة لعمولتك. الدفع والاسترداد تجريبيان.</p></div>
+    <p>تظهر الخدمات النشطة للعملاء بعد تحديد الإدارة لعمولتك.${paymentText(' الدفع والاسترداد تجريبيان.', '')}</p></div>
     <button class="button button-primary" type="button" data-action="edit-provider-categories">تحديد الخدمات</button></div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الخدمات والأسعار</h2><p>أضف خيارًا مستقلًا لكل مدة تصوير أو باقة ضيافة أو سيارة وباقة زينة، وحدد سعره ووقته.</p></div>
     <button class="button button-primary" type="button" data-action="edit-provider-service">إضافة خدمة</button></div>
@@ -854,7 +854,7 @@ function renderServices() {
   const venueContext = venueBooking
     ? `<article class="panel service-venue-context"><div class="panel-header"><div class="panel-heading"><h2>خدمات لمناسبتك</h2><p>${h(venueBooking.venue)} · ${h(venueBooking.date)} · ${h(venueBooking.id)}</p><p>سيُختار حجز القاعة وتاريخه تلقائيًا، ويمكنك اختيار حجز مستقل.</p></div><button class="button button-soft button-small" data-action="clear-service-venue">حجز خدمة مستقل</button></div></article>` : '';
   if (!state.data.providerServices.length) {
-    return `${heading('المناسبات', 'خدمات المناسبات', 'التصوير والضيافة وسيارات الأفراح. الدفع محاكاة فقط.')}
+    return `${heading('المناسبات', 'خدمات المناسبات', paymentText('التصوير والضيافة وسيارات الأفراح. الدفع محاكاة فقط.', 'التصوير والضيافة وسيارات الأفراح.'))}
       ${venueContext}<article class="panel empty-state"><strong>لا توجد خدمات متاحة حاليًا</strong><p>لم ينشر مقدمو الخدمات عروضهم بعد. ستظهر هنا فور توفرها.</p></article>`;
   }
   const filters = state.serviceFilters;
@@ -878,7 +878,7 @@ function renderServices() {
   const categoryMarkup = categories.map(([, label, categoryServices]) =>
     `<section class="panel service-category" aria-label="${h(label)}"><div class="panel-header"><div class="panel-heading"><h2>${h(label)}</h2>${categoryServices.length ? '' : `<p>${noServicesMessage}</p>`}</div></div>
       ${categoryServices.map(renderServiceOfferCard).join('')}</section>`).join('');
-  return `${heading('المناسبات', 'خدمات المناسبات', 'التصوير والضيافة وسيارات الأفراح. الدفع محاكاة فقط.') }
+  return `${heading('المناسبات', 'خدمات المناسبات', paymentText('التصوير والضيافة وسيارات الأفراح. الدفع محاكاة فقط.', 'التصوير والضيافة وسيارات الأفراح.')) }
     ${venueContext}${serviceSearchForm}<div class="service-directory">${categoryMarkup}</div>`;
 }
 
@@ -900,12 +900,16 @@ function sortItemsByPrice(items, sortPrice) {
     || String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
 }
 
+/** Wording that depends on whether payments are simulated or real. */
+const paymentText = (simulated, live) => (state.data?.paymentMode === 'live' ? live : simulated);
+const cardThroughThawani = () => Boolean(state.data?.thawaniCheckout || state.data?.paymentMode === 'live');
+
 function renderServiceBookings() {
   if (!Array.isArray(state.data.serviceBookings)) return heading('المناسبات', 'حجوزات الخدمات', 'هذه الميزة لم تُفعّل بعد.');
-  const statuses = SERVICE_BOOKING_STATUSES;
+  const statuses = { ...SERVICE_BOOKING_STATUSES, awaiting_payment: paymentText('بانتظار الدفع التجريبي', 'بانتظار الدفع'), confirmed: paymentText('مؤكد تجريبيًا', 'مؤكد') };
   const balances = ['admin', 'provider'].includes(state.user.role)
-    ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>المستحقات التجريبية للخدمات</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small></span></div>`).join('') || '<p class="help-text">لا توجد مستحقات تجريبية حتى الآن.</p>'}</div></article>` : '';
-  return `${heading('المناسبات', 'حجوزات الخدمات', 'المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.') }
+    ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية للخدمات', 'مستحقات الخدمات')}</h2><p>${paymentText('بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.', 'بعد انتهاء الخدمة أو الإلغاء غير المسترد.')}</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small></span></div>`).join('') || '<p class="help-text">لا توجد مستحقات حتى الآن.</p>'}</div></article>` : '';
+  return `${heading('المناسبات', 'حجوزات الخدمات', paymentText('المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.', 'تابع طلبات الخدمات ودفعها واستردادها.')) }
     <section class="service-bookings-list">${state.data.serviceBookings.map((booking) => `<article class="panel service-booking-card"><div class="service-booking-content">
       <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div><span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span></div>
       <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(booking.price, 'OMR')}</dd></div></dl>
@@ -915,9 +919,9 @@ function renderServiceBookings() {
       ${booking.venue_booking_id
         ? `<p class="service-booking-link"><span>مرتبط بحجز قاعة</span>: ${h(booking.linked_venue_name)} · <bdi>${h(booking.venue_booking_id)}</bdi> · <span>${h(statuses[booking.linked_venue_status])}</span></p>`
         : '<p class="service-booking-link">حجز خدمة مستقل</p>'}
-      ${booking.refund_amount ? `<p class="service-booking-note">استرداد تجريبي: ${money(booking.refund_amount, 'OMR')}</p>` : ''}${booking.rating ? `<p class="service-booking-note">التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}</p>` : ''}</div><div class="row-actions service-booking-actions">
+      ${booking.refund_amount ? `<p class="service-booking-note">${booking.refund_status === 'due' ? 'استرداد بانتظار الإدارة' : paymentText('استرداد تجريبي', 'مبلغ مسترد')}: ${money(booking.refund_amount, 'OMR')}</p>` : ''}${booking.rating ? `<p class="service-booking-note">التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}</p>` : ''}</div><div class="row-actions service-booking-actions">
       ${state.user.role === 'provider' && booking.status === 'pending' ? `<button class="button button-soft button-small" data-action="service-approve" data-id="${h(booking.id)}">موافقة</button><button class="button button-danger button-small" data-action="service-reject" data-id="${h(booking.id)}">رفض</button>` : ''}
-      ${state.user.role === 'customer' && booking.status === 'awaiting_payment' ? `<button class="button button-primary button-small" data-action="service-pay" data-id="${h(booking.id)}">دفع تجريبي</button>` : ''}
+      ${state.user.role === 'customer' && booking.status === 'awaiting_payment' ? `<button class="button button-primary button-small" data-action="service-pay" data-id="${h(booking.id)}">${paymentText('دفع تجريبي', 'ادفع الآن')}</button>` : ''}
       ${state.user.role === 'customer' && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && ['pending','awaiting_payment','confirmed'].includes(booking.status) ? `<button class="button button-soft button-small" data-action="service-cancel" data-id="${h(booking.id)}">إلغاء</button>` : ''}
       ${state.user.role === 'customer' && booking.status === 'confirmed' && !booking.rating ? `<button class="button button-soft button-small" data-action="service-review" data-id="${h(booking.id)}">تقييم</button>` : ''}
       </div></article>`).join('') || '<article class="panel service-booking-empty">لا توجد حجوزات خدمات.</article>'}</section>${balances}`;
@@ -929,33 +933,33 @@ function renderServicePayouts() {
   const balances = state.data.serviceBalances.map((item) => `<tr>
     <td>${h(item.provider_name)}</td><td>${money(item.gross, 'OMR')}</td><td>${money(item.commission, 'OMR')}</td>
     <td>${money(item.net, 'OMR')}</td><td>${money(item.transferred, 'OMR')}</td><td><strong>${money(item.remaining, 'OMR')}</strong></td>
-    ${isAdmin ? `<td>${item.remaining > 0 ? `<button class="button button-primary button-small" data-action="record-service-payout" data-id="${h(item.provider_id)}">تسجيل تحويل تجريبي</button>` : '—'}</td>` : ''}
+    ${isAdmin ? `<td>${item.remaining > 0 ? `<button class="button button-primary button-small" data-action="record-service-payout" data-id="${h(item.provider_id)}">${paymentText('تسجيل تحويل تجريبي', 'تسجيل تحويل')}</button>` : '—'}</td>` : ''}
   </tr>`).join('');
   const payouts = state.data.servicePayouts.map((item) => `<tr><td>${h(item.provider_name)}</td>
     <td>${dateLabel(item.transfer_date)}</td><td>${money(item.amount, 'OMR')}</td><td dir="ltr">${h(item.reference)}</td></tr>`).join('');
-  return `${heading('التسويات التجريبية', 'تحويلات مقدمي الخدمات', 'محاكاة فقط: لا يرسل هذا السجل أموالًا ولا ينفّذ تحويلًا بنكيًا.') }
-    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>المستحقات التجريبية</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد، مطروحًا منها العمولة والتحويلات التجريبية.</p></div></div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>الإجمالي</th><th>العمولة</th><th>الصافي</th><th>محوّل تجريبيًا</th><th>متبقٍ</th>${isAdmin ? '<th>الإجراء</th>' : ''}</tr></thead>
-      <tbody>${balances || `<tr><td colspan="${isAdmin ? 7 : 6}"><div class="empty-state"><strong>لا توجد مستحقات تجريبية حتى الآن</strong></div></td></tr>`}</tbody></table></div></article>
-    <article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>سجل التحويلات التجريبية</h2><p>آخر ٥٠٠ عملية.</p></div></div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>التاريخ</th><th>المبلغ</th><th>المرجع التجريبي</th></tr></thead>
-      <tbody>${payouts || '<tr><td colspan="4"><div class="empty-state"><strong>لم تُسجل تحويلات تجريبية بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
+  return `${heading(paymentText('التسويات التجريبية', 'التسويات'), 'تحويلات مقدمي الخدمات', paymentText('محاكاة فقط: لا يرسل هذا السجل أموالًا ولا ينفّذ تحويلًا بنكيًا.', 'تحول الإدارة المستحقات بنكيًا ثم تسجلها هنا.')) }
+    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية', 'المستحقات')}</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد، مطروحًا منها العمولة والتحويلات السابقة.</p></div></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>الإجمالي</th><th>العمولة</th><th>الصافي</th><th>${paymentText('محوّل تجريبيًا', 'محوّل')}</th><th>متبقٍ</th>${isAdmin ? '<th>الإجراء</th>' : ''}</tr></thead>
+      <tbody>${balances || `<tr><td colspan="${isAdmin ? 7 : 6}"><div class="empty-state"><strong>لا توجد مستحقات حتى الآن</strong></div></td></tr>`}</tbody></table></div></article>
+    <article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('سجل التحويلات التجريبية', 'سجل التحويلات')}</h2><p>آخر ٥٠٠ عملية.</p></div></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>التاريخ</th><th>المبلغ</th><th>المرجع</th></tr></thead>
+      <tbody>${payouts || '<tr><td colspan="4"><div class="empty-state"><strong>لم تُسجل تحويلات بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
 }
 
 function openServicePayoutDialog(balance) {
   if (state.user.role !== 'admin') return toast('تسجيل التحويلات متاح للإدارة فقط.', true);
-  if (!balance || balance.remaining <= 0) return toast('لا يوجد مبلغ تجريبي متاح للتحويل.', true);
+  if (!balance || balance.remaining <= 0) return toast('لا يوجد مبلغ متاح للتحويل.', true);
   openDialog({
-    title: 'تسجيل تحويل تجريبي',
+    title: paymentText('تسجيل تحويل تجريبي', 'تسجيل تحويل'),
     eyebrow: balance.provider_name,
-    body: `<div class="form-grid">${renderFormField('المبلغ التجريبي (ر.ع.)', 'amount', balance.remaining.toFixed(2), { type: 'number', min: 0.01, max: balance.remaining, step: 0.01 })}
-      ${renderFormField('مرجع تجريبي فريد', 'reference', '', { max: 100, placeholder: 'SIM-001' })}
-      <p class="help-text form-field full">هذا تسجيل للمحاكاة فقط ولا يرسل أي أموال أو ينفذ تحويلًا بنكيًا.</p></div>`,
-    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تسجيل تجريبي', className: 'button-primary', submit: true, action: 'submit' }],
+    body: `<div class="form-grid">${renderFormField('المبلغ (ر.ع.)', 'amount', balance.remaining.toFixed(2), { type: 'number', min: 0.01, max: balance.remaining, step: 0.01 })}
+      ${renderFormField('مرجع التحويل', 'reference', '', { max: 100, placeholder: 'SIM-001' })}
+      <p class="help-text form-field full">${paymentText('هذا تسجيل للمحاكاة فقط ولا يرسل أي أموال أو ينفذ تحويلًا بنكيًا.', 'حوّل المبلغ بنكيًا أولًا، ثم سجّل مرجعه هنا. هذا السجل لا يرسل أموالًا.')}</p></div>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تسجيل', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       await api('/api/service-payouts', { method: 'POST', body: { provider_id: balance.provider_id, amount: Number(form.get('amount')), reference: String(form.get('reference') || '').trim() } });
       closeDialog();
-      await refresh({ keepPage: true, message: 'سُجل التحويل التجريبي؛ لم تُحوّل أموال حقيقية.' });
+      await refresh({ keepPage: true, message: 'سُجل التحويل.' });
     },
   });
 }
@@ -998,7 +1002,7 @@ function openServiceBooking(service) {
     body: `<p>${h(service.name)} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)}</p>
       ${serviceOptionDetails(service) ? `<p>${h(serviceOptionDetails(service))}</p>` : ''}
       ${service.description ? `<p>${h(service.description)}</p>` : ''}
-      <p class="help-text">${service.cancellation_allowed === false ? 'الإلغاء غير متاح لهذا الحجز.' : service.cancellation_policy === 'deadline' ? `استرداد تجريبي كامل عند الإلغاء قبل الموعد بـ${number(service.cancellation_days)} أيام تقويمية على الأقل.` : 'غير قابل للاسترداد بعد الدفع التجريبي.'}</p>
+      <p class="help-text">${service.cancellation_allowed === false ? 'الإلغاء غير متاح لهذا الحجز.' : service.cancellation_policy === 'deadline' ? `${paymentText('استرداد تجريبي كامل', 'استرداد كامل')} عند الإلغاء قبل الموعد بـ${number(service.cancellation_days)} أيام تقويمية على الأقل.` : paymentText('غير قابل للاسترداد بعد الدفع التجريبي.', 'غير قابل للاسترداد بعد الدفع.')}</p>
       <p class="help-text">تظل الموافقة والدفع والإلغاء منفصلة لحجز القاعة والخدمة حتى عند ربطهما؛ إلغاء أحدهما لا يلغي الآخر.</p>
       <label class="form-field"><span>حجز القاعة المرتبط (اختياري، في نفس التاريخ)</span><select name="venue_booking_id"><option value="">حجز مستقل</option>${venueOptions}</select></label>
       <label class="form-field"><span>التاريخ</span><input name="date" type="date" min="${serviceDateMin}" ${serviceDateMax} value="${h(selectedBooking?.date || '')}" ${selectedBooking ? 'readonly' : ''} required /></label><p class="help-text">عند ربط الخدمة بقاعة يُستخدم تاريخ حجز القاعة تلقائيًا.</p><p class="help-text" id="service-availability" role="status">اختر تاريخًا لمعرفة التوفر.</p>`,
@@ -1050,15 +1054,16 @@ function openServiceBooking(service) {
 }
 
 function openServiceAction(booking, action) {
-  const labels = { approve: 'الموافقة على الطلب', reject: 'رفض الطلب', pay: 'الدفع التجريبي', cancel: 'إلغاء الحجز', review: 'تقييم الخدمة' };
-  const policy = booking.cancellation_policy === 'deadline' ? `الاسترداد التجريبي الكامل مشروط بالإلغاء قبل الموعد بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : 'المبلغ المدفوع تجريبيًا غير قابل للاسترداد.';
+  const labels = { approve: 'الموافقة على الطلب', reject: 'رفض الطلب', pay: cardThroughThawani() ? 'الدفع عبر ثواني' : 'الدفع التجريبي', cancel: 'إلغاء الحجز', review: 'تقييم الخدمة' };
+  const policy = booking.cancellation_policy === 'deadline' ? `${paymentText('الاسترداد التجريبي الكامل', 'الاسترداد الكامل')} مشروط بالإلغاء قبل الموعد بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : paymentText('المبلغ المدفوع تجريبيًا غير قابل للاسترداد.', 'المبلغ المدفوع غير قابل للاسترداد.');
   openDialog({
     title: labels[action],
     body: action === 'review'
       ? `<label class="form-field"><span>التقييم</span><select name="rating"><option value="5">٥ نجوم</option><option value="4">٤ نجوم</option><option value="3">٣ نجوم</option><option value="2">نجمتان</option><option value="1">نجمة</option></select></label><label class="form-field"><span>التعليق</span><textarea name="message" maxlength="500"></textarea></label><p class="help-text">التقييم متاح بعد انتهاء الخدمة ولمدة خمسة أيام.</p>`
-      : `<p>${h(booking.service_name)} · ${h(booking.date)}</p><p class="help-text">${action === 'cancel' ? policy : action === 'pay' ? 'هذا دفع تجريبي ولا يُخصم أي مبلغ حقيقي.' : 'سيُبلّغ العميل بالقرار.'}</p>`,
+      : `<p>${h(booking.service_name)} · ${h(booking.date)}</p><p class="help-text">${action === 'cancel' ? policy : action === 'pay' ? (paymentText('', 'live') ? `تنتقل إلى صفحة ثواني الآمنة لدفع ${money(booking.price, 'OMR')} بالبطاقة.` : 'هذا دفع تجريبي ولا يُخصم أي مبلغ حقيقي.') : 'سيُبلّغ العميل بالقرار.'}</p>`,
     buttons: [{ label: 'تراجع', action: 'close' }, { label: labels[action], className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
+      if (action === 'pay' && cardThroughThawani()) return startThawaniPayment(booking.id, 'service-bookings');
       const body = action === 'review' ? { rating: Number(form.get('rating')), message: String(form.get('message') || '') } : {};
       await api(`/api/service-bookings/${encodeURIComponent(booking.id)}/${action}`, { method: 'POST', body });
       closeDialog();
@@ -1227,7 +1232,7 @@ function rowActions(booking) {
     ${directionsAction}
     ${ownerCanDecide ? `<button class="action-button" data-action="approve" data-id="${h(booking.id)}" aria-label="قبول الطلب">${icon('check')}</button><button class="action-button" data-action="reject" data-id="${h(booking.id)}" aria-label="رفض الطلب">${icon('close')}</button>` : ''}
     ${ownerCanReviewPayment ? `<button class="action-button" data-action="verify-payment" data-id="${h(booking.id)}" aria-label="قبول إيصال التحويل">${icon('check')}</button><button class="action-button" data-action="reject-payment" data-id="${h(booking.id)}" aria-label="رفض إيصال التحويل">${icon('close')}</button>` : ''}
-    ${customerCanPay ? `<button class="action-button" data-action="pay" data-id="${h(booking.id)}" aria-label="الدفع التجريبي">${icon('wallet')}</button>` : ''}
+    ${customerCanPay ? `<button class="action-button" data-action="pay" data-id="${h(booking.id)}" aria-label="${paymentText('الدفع التجريبي', 'الدفع')}">${icon('wallet')}</button>` : ''}
     ${isCustomer && booking.status === 'confirmed' && !booking.rating ? `<button class="action-button" data-action="review" data-id="${h(booking.id)}" aria-label="إضافة تقييم">${icon('star')}</button>` : ''}
     ${isCustomer ? `<button class="action-button" data-action="support" data-id="${h(booking.id)}" aria-label="طلب المساعدة">${icon('help')}</button>` : ''}
     ${isCustomer && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && (['pending', 'awaiting_payment'].includes(booking.status) || booking.status === 'confirmed' && booking.deposit > 0) ? `<button class="action-button" data-action="cancel" data-id="${h(booking.id)}" aria-label="إلغاء الطلب">${icon('minusCircle')}</button>` : ''}
@@ -1534,7 +1539,7 @@ function renderCustomerOverview() {
       <article class="customer-overview-stat"><span>مناسبات مؤكدة قادمة</span><strong>${number(upcoming.length)}</strong></article>
     </div>
     <div class="customer-overview-grid">
-      <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>حجوزات تنتظر الدفع</h2><p>افتح التفاصيل لمتابعة الدفع التجريبي.</p></div></div>
+      <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>حجوزات تنتظر الدفع</h2><p>افتح التفاصيل لمتابعة الدفع.</p></div></div>
         ${paymentRows || '<div class="customer-overview-empty"><p>لا توجد حجوزات بانتظار الدفع.</p></div>'}
       </article>
       <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>المناسبة القادمة</h2><p>أقرب حجز قاعة مؤكد.</p></div></div>${nextEvent}</article>
@@ -1575,14 +1580,14 @@ function renderCustomerDiscovery() {
   const emptyResults = '<article class="panel empty-state"><span>⌕</span><strong>لم نعثر على قاعات بهذه المواصفات</strong><p>عدّل خيارات السعر أو الموقع أو التاريخ.</p></article>';
   const venueSectionsMarkup = venueSections.map(renderCustomerVenueSection).join('');
   const results = venues.length ? venueSectionsMarkup : emptyResults;
-  return `${searchForm}${renderCustomerAdSection(ads, 'إعلانات القاعات المعتمدة')}${comparisonBar}${results}<article class="panel" style="margin-top:16px"><div class="panel-header"><div class="panel-heading"><h2>كيف تحجز بثقة؟</h2><p>بيانات التوفر والدفع يتحقق منها الخادم</p></div></div><div class="activity-list"><div class="activity-item"><span class="activity-icon">1</span><span class="activity-text"><strong>أرسل طلب الحجز</strong><small>يُتحقق من السعة والموعد قبل حفظ الطلب.</small></span></div><div class="activity-item"><span class="activity-icon gold">2</span><span class="activity-text"><strong>انتظر موافقة القاعة</strong><small>لا يمكن الدفع قبل موافقة صاحب القاعه.</small></span></div><div class="activity-item"><span class="activity-icon">3</span><span class="activity-text"><strong>أكمل الدفع التجريبي</strong><small>هذه النسخة لا تخصم أموالًا حقيقية.</small></span></div></div></article>`;
+  return `${searchForm}${renderCustomerAdSection(ads, 'إعلانات القاعات المعتمدة')}${comparisonBar}${results}<article class="panel" style="margin-top:16px"><div class="panel-header"><div class="panel-heading"><h2>كيف تحجز بثقة؟</h2><p>بيانات التوفر والدفع يتحقق منها الخادم</p></div></div><div class="activity-list"><div class="activity-item"><span class="activity-icon">1</span><span class="activity-text"><strong>أرسل طلب الحجز</strong><small>يُتحقق من السعة والموعد قبل حفظ الطلب.</small></span></div><div class="activity-item"><span class="activity-icon gold">2</span><span class="activity-text"><strong>انتظر موافقة القاعة</strong><small>لا يمكن الدفع قبل موافقة صاحب القاعه.</small></span></div><div class="activity-item"><span class="activity-icon">3</span><span class="activity-text"><strong>${paymentText('أكمل الدفع التجريبي', 'أكمل الدفع')}</strong><small>${paymentText('هذه النسخة لا تخصم أموالًا حقيقية.', 'بالبطاقة عبر صفحة ثواني الآمنة.')}</small></span></div></div></article>`;
 }
 
 function renderCustomerBookings() {
   if (state.user.is_guest) {
     return `${heading('حجوزاتي', 'حجوزاتي', 'لا توجد حجوزات في وضع الضيف.', '<button class="button button-primary" data-page="discover">⌕ اكتشاف القاعات</button>')}<article class="panel empty-state"><span>▤</span><strong>لا توجد حجوزات بعد</strong><p>يمكنك تصفح القاعات والخدمات واختيار ما يناسبك.</p></article>`;
   }
-  return `${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع التجريبي بعد موافقة القاعة.', customerOnly: true })}`;
+  return `${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع بعد موافقة القاعة.', customerOnly: true })}`;
 }
 
 async function loadCustomerEvent(id) {
@@ -1673,7 +1678,7 @@ function renderCustomerSettings() {
       <button class="settings-row" data-action="edit-profile"><span><strong>المعلومات الشخصية</strong><small>تعديل الاسم المرتبط بحسابك</small></span><b>←</b></button>
       <button class="settings-row" data-action="change-password"><span><strong><span class="settings-row-key-icon">${icon('key')}</span>تغيير كلمة المرور</strong><small>حدّث كلمة المرور لحماية حسابك.</small></span><b>←</b></button>
       <button class="settings-row" data-page="my-bookings"><span><strong>طلباتي</strong><small>الحجوزات وحالة كل طلب</small></span><b>←</b></button>
-      <button class="settings-row" data-action="saved-cards"><span><strong>طرق الدفع</strong><small>اختيار البطاقة أو المحفظة أو التحويل التجريبي</small></span><b>←</b></button>
+      <button class="settings-row" data-action="saved-cards"><span><strong>طرق الدفع</strong><small>${paymentText('اختيار البطاقة أو المحفظة أو التحويل التجريبي', 'البطاقة أو التحويل البنكي')}</small></span><b>←</b></button>
       <button class="settings-row" data-action="contact-us"><span><strong>التواصل معنا</strong><small>أرسل رسالة إلى فريق الدعم</small></span><b>←</b></button>
       <button class="settings-row" data-action="privacy-policy"><span><strong>سياسة الخصوصية</strong><small>كيف نتعامل مع بيانات الحساب</small></span><b>←</b></button>
       <button class="settings-row" data-action="terms"><span><strong>الشروط والأحكام للمستخدم</strong><small>استخدام أنس والحجوزات</small></span><b>←</b></button>
@@ -1922,7 +1927,7 @@ function renderPayments() {
   const platformCommission = paid.reduce((sum, item) => {
     return sum + rentalAmount(item) * commissionRateForBooking(item) / 100;
   }, 0);
-  return `${heading('متابعة المعاملات', 'المدفوعات والتسويات', 'المعاملات المؤكدة من الخادم فقط. وضع الدفع الحالي تجريبي ولا يخصم أموالًا.') }<section class="metrics-grid">${metric('الدفعات المتحقَّق منها', number(paid.length), '◈')}${metric('إجمالي المبالغ', money(gross), 'ر.ع.')}${metric('عمولات المنصة', money(platformCommission), 'ر.ع.', 'حسب نسبة كل قاعة', 'gold')}${metric('مزود الدفع', 'محلي', '✓', 'وضع اختبار', 'blue')}</section><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>سجل المعاملات</h2><p>تُحسب العمولة وفق النسبة المحددة للقاعة</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>الحجز</th><th>العميل</th><th>القاعة</th><th>المبلغ</th><th>مرجع الاختبار</th><th>الدفع</th></tr></thead><tbody>${state.data.bookings.map((item) => `<tr><td dir="ltr">${h(item.id)}</td><td>${h(item.customer)}</td><td>${h(item.venue)}</td><td>${money(item.total, item.currency)}</td><td dir="ltr">${h(item.provider_reference || '—')}</td><td>${pill(item.payment_status)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><strong>لا توجد معاملات بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
+  return `${heading('متابعة المعاملات', 'المدفوعات والتسويات', paymentText('المعاملات المؤكدة من الخادم فقط. وضع الدفع الحالي تجريبي ولا يخصم أموالًا.', 'المعاملات المؤكدة من الخادم فقط.')) }<section class="metrics-grid">${metric('الدفعات المتحقَّق منها', number(paid.length), '◈')}${metric('إجمالي المبالغ', money(gross), 'ر.ع.')}${metric('عمولات المنصة', money(platformCommission), 'ر.ع.', 'حسب نسبة كل قاعة', 'gold')}${metric('مزود الدفع', 'محلي', '✓', 'وضع اختبار', 'blue')}</section><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>سجل المعاملات</h2><p>تُحسب العمولة وفق النسبة المحددة للقاعة</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>الحجز</th><th>العميل</th><th>القاعة</th><th>المبلغ</th><th>مرجع الاختبار</th><th>الدفع</th></tr></thead><tbody>${state.data.bookings.map((item) => `<tr><td dir="ltr">${h(item.id)}</td><td>${h(item.customer)}</td><td>${h(item.venue)}</td><td>${money(item.total, item.currency)}</td><td dir="ltr">${h(item.provider_reference || '—')}</td><td>${pill(item.payment_status)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><strong>لا توجد معاملات بعد</strong></div></td></tr>'}</tbody></table></div></article>`;
 }
 
 function renderPaymentGateways() {
@@ -2078,7 +2083,7 @@ function renderOwnerPayments() {
   const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>الأرصدة لكل الوقت، ولا تتأثر بفلاتر التاريخ. السجل يعرض أحدث ٥٠٠ تحويل مسجل يدويًا خارج المنصة.</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="4">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
   const pages = Math.max(1, Math.ceil(report.counts.total / report.pageSize));
   const pagination = `<div class="owner-report-pagination"><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page - 1}" ${report.page <= 1 ? 'disabled' : ''}>الصفحة السابقة</button><span>${number(report.page)} / ${number(pages)} · ${number(report.counts.total)} حجز</span><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page + 1}" ${report.page >= pages ? 'disabled' : ''}>الصفحة التالية</button></div>`;
-  return `${title}${ownerReportFilters()}<section class="metrics-grid">${metric('دفعات مؤكدة', number(report.counts.confirmed_paid), '◈')}${metric('المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'حسب نسبة كل قاعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '✓', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '✓', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طريقة الدفع', 'محاكاة محلية', '◷', 'لا أموال حقيقية', 'blue')}</section>${settlementTable}${payoutTable}<article class="panel" style="margin-top:14px">${bookingsTable(report.bookings)}${pagination}</article>`;
+  return `${title}${ownerReportFilters()}<section class="metrics-grid">${metric('دفعات مؤكدة', number(report.counts.confirmed_paid), '◈')}${metric('المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'حسب نسبة كل قاعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '✓', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '✓', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طريقة الدفع', paymentText('محاكاة محلية', 'ثواني'), '◷', paymentText('لا أموال حقيقية', 'بطاقة بنكية'), 'blue')}</section>${settlementTable}${payoutTable}<article class="panel" style="margin-top:14px">${bookingsTable(report.bookings)}${pagination}</article>`;
 }
 
 function renderAnalytics() {
@@ -2151,7 +2156,7 @@ function renderMarkets() {
 }
 
 function renderReports() {
-  return `${heading('التدقيق والشفافية', 'التقارير وسجل النشاط', 'يحتفظ الخادم بسجل للتغييرات المهمة دون تخزين كلمات المرور أو بيانات البطاقة.') }<section class="market-summary"><div class="market-stat"><span>سجلات المراجعة</span><strong>${number(state.data.audit.length)}</strong></div><div class="market-stat"><span>حالة قاعدة البيانات</span><strong>محلية</strong><small>SQLite</small></div><div class="market-stat"><span>حالة الدفع</span><strong>تجريبية</strong><small>بلا تحصيل</small></div></section><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>سجل التدقيق</h2><p>حُفظ في قاعدة البيانات على الخادم</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>الوقت</th><th>المستخدم</th><th>الإجراء</th></tr></thead><tbody>${state.data.audit.map((item) => `<tr><td>${new Intl.DateTimeFormat(window.onsI18n.getLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(item.created_at))}</td><td>${h(item.actor || 'النظام')}</td><td>${h(item.action)}</td></tr>`).join('') || '<tr><td colspan="3">لا توجد أحداث بعد.</td></tr>'}</tbody></table></div></article>`;
+  return `${heading('التدقيق والشفافية', 'التقارير وسجل النشاط', 'يحتفظ الخادم بسجل للتغييرات المهمة دون تخزين كلمات المرور أو بيانات البطاقة.') }<section class="market-summary"><div class="market-stat"><span>سجلات المراجعة</span><strong>${number(state.data.audit.length)}</strong></div><div class="market-stat"><span>حالة قاعدة البيانات</span><strong>محلية</strong><small>SQLite</small></div><div class="market-stat"><span>حالة الدفع</span><strong>${paymentText('تجريبية', 'حقيقية')}</strong><small>${paymentText('بلا تحصيل', 'عبر ثواني')}</small></div></section><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>سجل التدقيق</h2><p>حُفظ في قاعدة البيانات على الخادم</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>الوقت</th><th>المستخدم</th><th>الإجراء</th></tr></thead><tbody>${state.data.audit.map((item) => `<tr><td>${new Intl.DateTimeFormat(window.onsI18n.getLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(item.created_at))}</td><td>${h(item.actor || 'النظام')}</td><td>${h(item.action)}</td></tr>`).join('') || '<tr><td colspan="3">لا توجد أحداث بعد.</td></tr>'}</tbody></table></div></article>`;
 }
 
 function renderSupport() {
@@ -2355,17 +2360,17 @@ function displayBooking(booking) {
     buttons.push({ label: 'مراجعة الاعتراض', className: 'button-primary', action: `deposit-review:${booking.id}` });
   }
   if (state.user.role === 'admin' && booking.refund_status === 'due') {
-    buttons.push({ label: 'تسجيل الإرجاع التجريبي', className: 'button-primary', action: `deposit-refund:${booking.id}` });
+    buttons.push({ label: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), className: 'button-primary', action: `deposit-refund:${booking.id}` });
   }
   const depositLabels = {
     awaiting_owner: 'بانتظار معاينة صاحب القاعة بعد انتهاء الحجز',
     disputed: 'اعتراض بانتظار مراجعة الإدارة',
-    refund_due: 'مبلغ الإرجاع بانتظار التسجيل التجريبي',
-    settled: 'اكتملت التسوية التجريبية',
+    refund_due: paymentText('مبلغ الإرجاع بانتظار التسجيل التجريبي', 'مبلغ الإرجاع بانتظار الإدارة'),
+    settled: paymentText('اكتملت التسوية التجريبية', 'اكتملت التسوية'),
   };
   const depositDetails = booking.deposit > 0
     ? `<div class="calculated-line"><span>التأمين</span><span>${money(booking.deposit, booking.currency)}</span></div>
-      <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي التجريبي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}${booking.refund_due ? ` · الإرجاع التجريبي: ${money(booking.refund_due, booking.currency)}` : ''}</p>`
+      <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}${booking.refund_due ? ` · ${paymentText('الإرجاع التجريبي', 'المبلغ المعاد')}: ${money(booking.refund_due, booking.currency)}` : ''}</p>`
     : '';
   const reviewCriteria = reviewCriteriaMarkup(booking.review_criteria);
   let venueLocationDetails = '';
@@ -2407,13 +2412,13 @@ function displayBooking(booking) {
     buttons.push({ label: 'رفض الإيصال', className: 'button-danger', action: `reject-payment:${booking.id}` });
     buttons.push({ label: 'قبول الإيصال وتأكيد الحجز', className: 'button-primary', action: `verify-payment:${booking.id}` });
   } else if (canPay) {
-    buttons.push({ label: 'الدفع التجريبي', className: 'button-primary', action: `pay:${booking.id}` });
+    buttons.push({ label: paymentText('الدفع التجريبي', 'ادفع الآن'), className: 'button-primary', action: `pay:${booking.id}` });
   }
   if (canPrintReceipt(booking)) buttons.splice(1, 0, { label: 'إيصال PDF', action: `receipt:${booking.id}` });
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع التجريبي: ${h(booking.provider_reference)}</p>` : ''}<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
     buttons,
   });
 }
@@ -2549,7 +2554,7 @@ function createBooking(venue) {
   openDialog({
     title: 'أرسل طلب الحجز',
     eyebrow: `${h(venue.name)} · ${h(venue.city)}`,
-    body: `<div class="form-grid"><label class="form-field"><span>الباقة</span><select name="package" id="package-select">${packageOptions}</select></label><div class="form-field full"><span>ماذا تشمل الباقة؟</span><div class="feature-pills" id="booking-package-includes">${packageIncludes}</div></div><label class="form-field"><span>التاريخ <b>*</b></span><input name="date" type="date" min="${bookingDateMin}" ${bookingDateMax} required /></label><label class="form-field"><span>عدد الضيوف (حتى ${number(venue.capacity)}) <b>*</b></span><input name="guests" type="number" min="1" max="${venue.capacity}" value="${Math.min(150, venue.capacity)}" required /></label><label class="form-field"><span>وقت الدخول</span><input name="start" type="time" value="${h(venue.booking_start)}" readonly /></label><label class="form-field"><span>وقت الخروج</span><input name="end" type="time" value="${h(venue.booking_end)}" readonly /></label><p class="help-text form-field full">أوقات الدخول والخروج محددة من صاحب القاعة ولا يمكن تعديلهما.</p><label class="form-field full"><span>ملاحظات</span><textarea name="note" maxlength="1000" placeholder="اكتب أي تفاصيل تساعد القاعة."></textarea></label><div class="calculated-summary form-field full" id="booking-estimate" data-booking-venue="${h(venue.id)}">${bookingEstimate(venue, market, basePrice)}</div>${venue.deposit > 0 && venue.cancellation_allowed !== false ? `<p class="help-text form-field full">التأمين يُدفع مع الحجز التجريبي، وتراجعه الإدارة بعد معاينة صاحب القاعة. عند الإلغاء قبل الموعد يُعاد التأمين كاملًا؛ ${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا أُلغي الحجز قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل` : 'الإيجار غير قابل للاسترداد'}.</p>` : ''}${renderBookingDisclaimer()}<p class="help-text form-field full">يؤكد الخادم توافر الموعد والضريبة والسعر. لا يخصم الطلب أي مبلغ.</p></div>`,
+    body: `<div class="form-grid"><label class="form-field"><span>الباقة</span><select name="package" id="package-select">${packageOptions}</select></label><div class="form-field full"><span>ماذا تشمل الباقة؟</span><div class="feature-pills" id="booking-package-includes">${packageIncludes}</div></div><label class="form-field"><span>التاريخ <b>*</b></span><input name="date" type="date" min="${bookingDateMin}" ${bookingDateMax} required /></label><label class="form-field"><span>عدد الضيوف (حتى ${number(venue.capacity)}) <b>*</b></span><input name="guests" type="number" min="1" max="${venue.capacity}" value="${Math.min(150, venue.capacity)}" required /></label><label class="form-field"><span>وقت الدخول</span><input name="start" type="time" value="${h(venue.booking_start)}" readonly /></label><label class="form-field"><span>وقت الخروج</span><input name="end" type="time" value="${h(venue.booking_end)}" readonly /></label><p class="help-text form-field full">أوقات الدخول والخروج محددة من صاحب القاعة ولا يمكن تعديلهما.</p><label class="form-field full"><span>ملاحظات</span><textarea name="note" maxlength="1000" placeholder="اكتب أي تفاصيل تساعد القاعة."></textarea></label><div class="calculated-summary form-field full" id="booking-estimate" data-booking-venue="${h(venue.id)}">${bookingEstimate(venue, market, basePrice)}</div>${venue.deposit > 0 && venue.cancellation_allowed !== false ? `<p class="help-text form-field full">التأمين يُدفع مع الحجز، وتراجعه الإدارة بعد معاينة صاحب القاعة. عند الإلغاء قبل الموعد يُعاد التأمين كاملًا؛ ${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا أُلغي الحجز قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل` : 'الإيجار غير قابل للاسترداد'}.</p>` : ''}${renderBookingDisclaimer()}<p class="help-text form-field full">يؤكد الخادم توافر الموعد والضريبة والسعر. لا يخصم الطلب أي مبلغ.</p></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الطلب', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const dialog = activeDialog;
@@ -2704,7 +2709,7 @@ function openVenueDetails(venue) {
     eyebrow: `${h(venue.type)} · ${h(location)}`,
     wide: true,
     venueDetail: true,
-    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
+    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة عبر ثواني أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
     buttons: isOwnVenue(venue) ? [{ label: 'إغلاق', action: 'close' }]
       : [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
@@ -2793,21 +2798,24 @@ function payBooking(id) {
   const venue = state.data.venues.find((item) => item.id === booking?.venue_id);
   const preferredMethod = localStorage.getItem(`${customerPreferenceKey()}paymentMethod`) || 'bank_card';
   const savedMethod = booking?.deposit > 0 && preferredMethod === 'bank_transfer' ? 'bank_card' : preferredMethod;
-  const thawani = Boolean(state.data.thawaniCheckout);
+  const thawani = cardThroughThawani();
+  // Until the administrator opens real checkout, cards stay unavailable instead of falling back to a simulation.
+  const cardOpen = Boolean(state.data.thawaniCheckout) || !thawani;
   openDialog({
     title: 'اختر طريقة الدفع',
-    eyebrow: 'محاكاة دفع آمنة',
+    eyebrow: paymentText('محاكاة دفع آمنة', 'دفع آمن'),
     wide: false,
     body: `<div class="payment-summary"><span>إجمالي الحجز</span><strong>${booking ? money(booking.total, booking.currency) : '—'}</strong></div><div class="payment-methods">
-      ${thawani ? `<label class="payment-method"><input type="radio" name="payment_method" value="thawani" ${savedMethod !== 'bank_transfer' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة عبر ثواني</strong><small>تنتقل إلى صفحة ثواني الآمنة · بيئة الاختبار</small></span></label>` : `<label class="payment-method"><input type="radio" name="payment_method" value="bank_card" ${savedMethod === 'bank_card' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة بنكية</strong><small>فيزا أو ماستر كارد · تجريبية</small></span></label>
+      ${thawani ? `<label class="payment-method"><input type="radio" name="payment_method" value="thawani" ${!cardOpen ? 'disabled' : savedMethod !== 'bank_transfer' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة عبر ثواني</strong><small>${cardOpen ? paymentText('تنتقل إلى صفحة ثواني الآمنة · بيئة الاختبار', 'تنتقل إلى صفحة ثواني الآمنة لإتمام الدفع') : 'الدفع بالبطاقة غير متاح حاليًا'}</small></span></label>` : `<label class="payment-method"><input type="radio" name="payment_method" value="bank_card" ${savedMethod === 'bank_card' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة بنكية</strong><small>فيزا أو ماستر كارد · تجريبية</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="digital_wallet" ${savedMethod === 'digital_wallet' ? 'checked' : ''}><span class="payment-method-icon">◉</span><span><strong>محفظة رقمية</strong><small>محفظة تجريبية عامة</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="apple_pay" ${savedMethod === 'apple_pay' ? 'checked' : ''}><span class="payment-method-icon">●</span><span><strong>Apple Pay</strong><small>دفع تجريبي عبر آيفون أو متصفح آبل</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="samsung_pay" ${savedMethod === 'samsung_pay' ? 'checked' : ''}><span class="payment-method-icon">S</span><span><strong>Samsung Pay</strong><small>دفع تجريبي عبر أجهزة سامسونج</small></span></label>`}
-      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${savedMethod === 'bank_transfer' ? 'checked' : ''} ${booking?.deposit > 0 ? 'disabled' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${booking?.deposit > 0 ? 'غير متاح لحجوزات التأمين حتى إعداد حساب الإدارة' : 'إيداع تجريبي دون بيانات حساب حقيقي'}</small></span></label>
-    </div><div id="bank-transfer-details" class="bank-transfer-details" ${savedMethod === 'bank_transfer' ? '' : 'hidden'}><div class="bank-account-card"><strong>بيانات حساب القاعة للتحويل</strong><dl><div><dt>البنك</dt><dd>${h(venue?.bank_name || 'غير متوفر')}</dd></div><div><dt>اسم صاحب الحساب</dt><dd>${h(venue?.bank_account_name || 'غير متوفر')}</dd></div><div><dt>IBAN</dt><dd dir="ltr">${h(venue?.bank_iban || 'غير متوفر')}</dd></div></dl></div><label class="form-field"><span>صورة إيصال التحويل <b>*</b></span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" ${savedMethod === 'bank_transfer' ? 'required' : ''}></label><small class="help-text">JPEG أو PNG أو WebP · حتى ١٠ ميغابايت</small></div><p class="help-text payment-note">لا تُجمع تفاصيل البطاقة ولا تُخصم أموال حقيقية في وضع التجربة.</p>`,
-    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تأكيد الدفع التجريبي', className: 'button-primary', submit: true, action: 'submit' }],
+      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${savedMethod === 'bank_transfer' ? 'checked' : ''} ${booking?.deposit > 0 ? 'disabled' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${booking?.deposit > 0 ? 'غير متاح لحجوزات التأمين حتى إعداد حساب الإدارة' : paymentText('إيداع تجريبي دون بيانات حساب حقيقي', 'حوّل المبلغ إلى حساب القاعة وأرفق الإيصال')}</small></span></label>
+    </div><div id="bank-transfer-details" class="bank-transfer-details" ${savedMethod === 'bank_transfer' ? '' : 'hidden'}><div class="bank-account-card"><strong>بيانات حساب القاعة للتحويل</strong><dl><div><dt>البنك</dt><dd>${h(venue?.bank_name || 'غير متوفر')}</dd></div><div><dt>اسم صاحب الحساب</dt><dd>${h(venue?.bank_account_name || 'غير متوفر')}</dd></div><div><dt>IBAN</dt><dd dir="ltr">${h(venue?.bank_iban || 'غير متوفر')}</dd></div></dl></div><label class="form-field"><span>صورة إيصال التحويل <b>*</b></span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" ${savedMethod === 'bank_transfer' ? 'required' : ''}></label><small class="help-text">JPEG أو PNG أو WebP · حتى ١٠ ميغابايت</small></div><p class="help-text payment-note">${paymentText('لا تُجمع تفاصيل البطاقة ولا تُخصم أموال حقيقية في وضع التجربة.', 'تُدخل بيانات البطاقة في صفحة ثواني فقط، ولا يراها أنس ولا يحفظها.')}</p>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: paymentText('تأكيد الدفع التجريبي', 'متابعة الدفع'), className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const paymentMethod = String(form.get('payment_method') || '');
+      if (!paymentMethod) return toast('اختر طريقة دفع متاحة.', true);
       if (paymentMethod === 'thawani') return startThawaniPayment(id);
       saveCustomerPreference('paymentMethod', paymentMethod);
       const body = { payment_method: paymentMethod };
@@ -2829,7 +2837,7 @@ function payBooking(id) {
       }
       await api(`/api/bookings/${encodeURIComponent(id)}/pay`, { method: 'POST', body });
       closeDialog();
-      await refresh({ message: paymentMethod === 'bank_transfer' ? 'أُرسل الإيصال وينتظر مراجعة صاحب القاعة.' : 'اكتمل الدفع التجريبي وتأكد الحجز.' });
+      await refresh({ message: paymentMethod === 'bank_transfer' ? 'أُرسل الإيصال وينتظر مراجعة صاحب القاعة.' : 'اكتمل الدفع وتأكد الحجز.' });
     },
   });
   document.querySelectorAll('input[name="payment_method"]').forEach((input) => {
@@ -2845,7 +2853,7 @@ function payBooking(id) {
 function cancelBooking(id) {
   const booking = findBooking(id);
   const policy = booking?.status === 'confirmed' && booking.deposit > 0
-    ? `قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد.'} التسجيل تجريبي ولا يحول أموالًا حقيقية.`
+    ? `قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد.'} ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تعيد الإدارة المبلغ إلى بطاقتك بعد مراجعة الإلغاء.')}`
     : 'يمكن إلغاء الطلب قبل الدفع فقط. الحجوزات المدفوعة القديمة تحتاج مراجعة الإدارة.';
   confirmAction('إلغاء طلب الحجز', policy, 'تأكيد الإلغاء', async () => {
     await api(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
@@ -2859,20 +2867,20 @@ function depositAction(id, type) {
   const booking = bookingByIdOrToast(id);
   if (!booking) return;
   if (type === 'deposit-approve') {
-    return confirmAction('الموافقة على إرجاع التأمين', 'تؤكد سلامة القاعة بعد انتهاء الحجز. سيُسجل مبلغ الإرجاع مستحقًا للمراجعة التجريبية، دون تحويل حقيقي.', 'الموافقة', async () => {
+    return confirmAction('الموافقة على إرجاع التأمين', paymentText('تؤكد سلامة القاعة بعد انتهاء الحجز. سيُسجل مبلغ الإرجاع مستحقًا للمراجعة التجريبية، دون تحويل حقيقي.', 'تؤكد سلامة القاعة بعد انتهاء الحجز، وتعيد الإدارة التأمين إلى العميل.'), 'الموافقة', async () => {
       await api(`/api/bookings/${encodeURIComponent(id)}/deposit-owner`, { method: 'POST', body: { decision: 'approve' } });
       closeDialog();
-      await refresh({ message: 'سُجلت الموافقة وبات الإرجاع التجريبي بانتظار الإدارة.' });
+      await refresh({ message: 'سُجلت الموافقة وبات الإرجاع بانتظار الإدارة.' });
     });
   }
   const isReview = type === 'deposit-review';
   const isRefund = type === 'deposit-refund';
-  const title = isRefund ? 'تسجيل الإرجاع التجريبي' : isReview ? 'مراجعة اعتراض التأمين' : 'الاعتراض على التأمين';
+  const title = isRefund ? paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ') : isReview ? 'مراجعة اعتراض التأمين' : 'الاعتراض على التأمين';
   const body = isRefund
-    ? `<p class="help-text">المبلغ ${money(booking.refund_due, booking.currency)}. هذا تسجيل لمحاكاة فقط ولا ينفذ تحويلًا.</p><label class="form-field"><span>مرجع التسجيل التجريبي *</span><input name="reference" minlength="2" maxlength="100" required /></label>`
+    ? `<p class="help-text">المبلغ ${money(booking.refund_due, booking.currency)}. ${paymentText('هذا تسجيل لمحاكاة فقط ولا ينفذ تحويلًا.', 'سيُعاد المبلغ فعليًا إلى بطاقة العميل إن كان الدفع عبر ثواني.')}</p><label class="form-field"><span>مرجع التسجيل *</span><input name="reference" minlength="2" maxlength="100" required /></label>`
     : `<p class="help-text">${isReview ? `الخصم المطلوب: ${money(booking.damage_claim, booking.currency)}. حدد المبلغ المعتمد من صفر حتى المطلوب.` : `حدد قيمة الضرر حتى ${money(booking.deposit, booking.currency)} واشرح السبب للإدارة.`}</p><label class="form-field"><span>مبلغ الضرر *</span><input name="amount" type="number" min="${isReview ? 0 : 0.01}" max="${isReview ? booking.damage_claim : booking.deposit}" step="0.01" required /></label><label class="form-field"><span>السبب *</span><textarea name="reason" minlength="5" maxlength="500" required></textarea></label>`;
   openDialog({
-    title, eyebrow: 'تسوية تجريبية', body,
+    title, eyebrow: paymentText('تسوية تجريبية', 'تسوية التأمين'), body,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تسجيل', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const endpoint = isRefund ? 'record-refund' : isReview ? 'deposit-review' : 'deposit-owner';
@@ -2880,7 +2888,7 @@ function depositAction(id, type) {
         : { ...(isReview ? {} : { decision: 'object' }), amount: Number(form.get('amount')), reason: String(form.get('reason') || '') };
       await api(`/api/bookings/${encodeURIComponent(id)}/${endpoint}`, { method: 'POST', body: payload });
       closeDialog();
-      await refresh({ message: 'حُفظت التسوية التجريبية.' });
+      await refresh({ message: 'حُفظت التسوية.' });
     },
   });
 }
@@ -3024,7 +3032,7 @@ function addOrEditVenue(venue = null) {
   const depositField = `${renderFormField('مبلغ التأمين', 'deposit', venue?.deposit ?? 0, { type: 'number', min: 0, max: 1000000, step: 0.01 })}
     <label class="form-field"><span>سياسة استرداد الإيجار عند الإلغاء</span><select name="cancellation_policy"><option value="non_refundable" ${venue?.cancellation_policy !== 'deadline' ? 'selected' : ''}>غير قابل للاسترداد</option><option value="deadline" ${venue?.cancellation_policy === 'deadline' ? 'selected' : ''}>استرداد كامل قبل الموعد بفترة محددة</option></select></label>
     ${renderFormField('الحد الأدنى للأيام قبل الموعد', 'cancellation_days', venue?.cancellation_days ?? 1, { type: 'number', min: 1, max: 365, step: 1 })}
-    <p class="help-text form-field full">يسري الإعداد على الحجوزات الجديدة التي تشمل تأمينًا. التأمين يُعاد كاملًا عند الإلغاء قبل بدء الموعد، والإيجار غير المسترد يستحقه المالك بعد الرسوم. الدفع والإرجاع محاكاة فقط.</p>`;
+    <p class="help-text form-field full">يسري الإعداد على الحجوزات الجديدة التي تشمل تأمينًا. التأمين يُعاد كاملًا عند الإلغاء قبل بدء الموعد، والإيجار غير المسترد يستحقه المالك بعد الرسوم.${paymentText(' الدفع والإرجاع محاكاة فقط.', '')}</p>`;
   const policyFields = `<label class="form-field full"><span>سياسات القاعة</span><textarea name="policies" maxlength="2000" placeholder="مثل قواعد الضيافة واستخدام المرافق.">${h(venue?.policies || '')}</textarea></label>`;
   const adminFields = state.user.role === 'admin'
     ? `<div class="form-field"><span>رقم القاعة الإلكتروني</span><strong dir="ltr">${h(venue?.venue_number || 'يُنشأ تلقائيًا عند الحفظ')}</strong></div>${renderFormField('رقم الترخيص', 'license_number', venue?.license_number || '', { required: false })}<label class="form-field full"><span>سياسة تعديل الحجز</span><textarea name="change_policy" maxlength="1000">${h(venue?.change_policy || '')}</textarea></label><label class="form-field full"><span>معلومات التقسيط (للعرض فقط)</span><textarea name="installment_details" maxlength="500" placeholder="تظهر للعميل كمعلومة، ولا تفعّل تقسيطًا داخل النظام.">${h(venue?.installment_details || '')}</textarea></label>`
@@ -3301,7 +3309,7 @@ function openProfileEditor() {
   openDialog({
     title: 'المعلومات الشخصية',
     eyebrow: 'تحديث ملفك في أنس',
-    body: `<div class="form-grid">${renderFormField('الاسم الكامل', 'name', state.user.name, { min: 2, max: 80 })}<label class="form-field"><span>البريد الإلكتروني</span><input value="${h(state.user.email)}" readonly /><small class="help-text">لا يمكن تغيير البريد من النسخة التجريبية.</small></label></div>`,
+    body: `<div class="form-grid">${renderFormField('الاسم الكامل', 'name', state.user.name, { min: 2, max: 80 })}<label class="form-field"><span>البريد الإلكتروني</span><input value="${h(state.user.email)}" readonly /><small class="help-text">لا يمكن تغيير البريد من هنا.</small></label></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ المعلومات', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const result = await api('/api/account/profile', { method: 'PATCH', body: { name: String(form.get('name') || '').trim() } });
@@ -3401,7 +3409,10 @@ function openUserPasswordReset(userId) {
 
 function openSavedCards() {
   const savedMethod = localStorage.getItem(`${customerPreferenceKey()}paymentMethod`) || 'bank_card';
-  const labels = {
+  const labels = state.data.paymentMode === 'live' ? {
+    bank_card: ['بطاقة بنكية', 'عبر صفحة ثواني الآمنة'],
+    bank_transfer: ['تحويل بنكي', 'تحويل إلى حساب القاعة مع الإيصال'],
+  } : {
     bank_card: ['بطاقة بنكية', 'فيزا أو ماستر كارد · تجريبية'],
     digital_wallet: ['محفظة رقمية', 'Apple Pay أو محفظة تجريبية'],
     apple_pay: ['Apple Pay', 'دفع تجريبي عبر آبل'],
@@ -3411,7 +3422,7 @@ function openSavedCards() {
   openDialog({
     title: 'طرق الدفع',
     eyebrow: 'حماية بيانات الدفع',
-    body: `<div class="saved-payment-heading"><strong>الطريقة المفضلة</strong><small>يتم تطبيقها عند الدفع التجريبي التالي</small></div><div class="payment-methods">${Object.entries(labels).map(([value, label]) => `<label class="payment-method"><input type="radio" name="payment_method" value="${value}" ${savedMethod === value ? 'checked' : ''}><span class="payment-method-icon">${value === 'bank_card' ? '▰' : value === 'digital_wallet' ? '◉' : value === 'apple_pay' ? '●' : value === 'samsung_pay' ? 'S' : '⇄'}</span><span><strong>${label[0]}</strong><small>${label[1]}</small></span></label>`).join('')}</div><p class="help-text payment-note">لا تُحفظ أرقام بطاقات أو بيانات دفع حساسة على هذا الجهاز.</p>`,
+    body: `<div class="saved-payment-heading"><strong>الطريقة المفضلة</strong><small>يتم تطبيقها عند الدفع التالي</small></div><div class="payment-methods">${Object.entries(labels).map(([value, label]) => `<label class="payment-method"><input type="radio" name="payment_method" value="${value}" ${savedMethod === value ? 'checked' : ''}><span class="payment-method-icon">${value === 'bank_card' ? '▰' : value === 'digital_wallet' ? '◉' : value === 'apple_pay' ? '●' : value === 'samsung_pay' ? 'S' : '⇄'}</span><span><strong>${label[0]}</strong><small>${label[1]}</small></span></label>`).join('')}</div><p class="help-text payment-note">لا تُحفظ أرقام بطاقات أو بيانات دفع حساسة على هذا الجهاز.</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ الطريقة', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       saveCustomerPreference('paymentMethod', String(form.get('payment_method') || 'bank_card'));
@@ -3466,7 +3477,7 @@ function deleteCustomerAccount() {
 function showBookingDetailsOrAction(button) {
   const id = button.dataset.id;
   if (button.dataset.action === 'booking-details') return bookingDetails(id);
-  if (button.dataset.action === 'approve') return confirmAction('الموافقة على طلب الحجز', 'لن يتأكد الحجز إلا بعد نجاح الدفع التجريبي. لا يُحصَّل مبلغ حقيقي.', 'الموافقة وانتظار الدفع', () => approveBooking(id));
+  if (button.dataset.action === 'approve') return confirmAction('الموافقة على طلب الحجز', paymentText('لن يتأكد الحجز إلا بعد نجاح الدفع التجريبي. لا يُحصَّل مبلغ حقيقي.', 'لن يتأكد الحجز إلا بعد نجاح الدفع.'), 'الموافقة وانتظار الدفع', () => approveBooking(id));
   if (button.dataset.action === 'reject') return rejectBooking(id);
   if (button.dataset.action === 'verify-payment') return confirmAction('قبول إيصال التحويل', 'سيتم تأكيد الحجز بعد مراجعة صورة الإيصال وقيمة التحويل.', 'قبول الإيصال وتأكيد الحجز', () => verifyPayment(id));
   if (button.dataset.action === 'reject-payment') return rejectPayment(id);

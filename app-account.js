@@ -44,7 +44,7 @@ function receiptMarkup(booking) {
   const row = (label, value) => `<tr><th scope="row">${label}</th><td>${value}</td></tr>`;
   const amount = (value) => money(value, booking.currency);
   return `<header><img src="/ons-logo.jpg" alt="" /><div><h1>إيصال حجز</h1><p>${h(state.platformName)}</p></div></header>
-    <p class="receipt-test">إيصال تجريبي: لم تُحصَّل أموال حقيقية.</p>
+    ${/^TST-/.test(booking.provider_reference || '') || state.data.paymentMode !== 'live' ? '<p class="receipt-test">إيصال تجريبي: لم تُحصَّل أموال حقيقية.</p>' : ''}
     <table><tbody>${row('رقم الحجز', `<bdi>${h(booking.id)}</bdi>`)}${row('العميل', h(booking.customer || state.user.name))}${row('القاعة', h(booking.venue))}
       ${row('التاريخ', h(dateLabel(booking.date, { day: 'numeric', month: 'long', year: 'numeric' })))}${row('الوقت', `<bdi>${h(booking.start)}–${h(booking.end)}</bdi>`)}
       ${row('الضيوف', number(booking.guests))}${row('الباقة', h(booking.package))}</tbody></table>
@@ -79,8 +79,8 @@ function printReceipt(booking) {
   }, 50));
 }
 
-async function startThawaniPayment(id) {
-  const result = await api(`/api/bookings/${encodeURIComponent(id)}/thawani-checkout`, { method: 'POST', body: {} });
+async function startThawaniPayment(id, collection = 'bookings') {
+  const result = await api(`/api/${collection}/${encodeURIComponent(id)}/thawani-checkout`, { method: 'POST', body: {} });
   if (result.paid) {
     closeDialog();
     await refresh({ message: 'اكتمل الدفع وتأكد الحجز.' });
@@ -90,18 +90,22 @@ async function startThawaniPayment(id) {
 }
 
 function returnedPaymentId() {
-  const id = new URLSearchParams(window.location?.search || '').get('payment') || '';
-  return /^RW-\d+$/.test(id) ? id : '';
+  const parameters = new URLSearchParams(window.location?.search || '');
+  const id = parameters.get('payment') || '';
+  const serviceId = parameters.get('service_payment') || '';
+  if (/^RW-\d+$/.test(id)) return id;
+  return /^[A-Za-z0-9_-]{8,80}$/.test(serviceId) ? `service:${serviceId}` : '';
 }
 
 async function finishReturnedPayment(id) {
   window.history.replaceState(null, '', '/');
   if (state.user?.is_guest || state.user?.role !== 'customer') return;
-  state.page = 'my-bookings';
+  const service = id.startsWith('service:');
+  state.page = service ? 'service-bookings' : 'my-bookings';
   try {
-    const { paid } = await api(`/api/bookings/${encodeURIComponent(id)}/thawani-verify`, { method: 'POST', body: {} });
+    const { paid } = await api(`/api/${service ? 'service-bookings' : 'bookings'}/${encodeURIComponent(id.replace('service:', ''))}/thawani-verify`, { method: 'POST', body: {} });
     await refresh();
-    toast(paid ? 'اكتمل الدفع وتأكد الحجز.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من حجوزاتي.', !paid);
+    toast(paid ? 'اكتمل الدفع وتأكد الحجز.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من صفحة الحجوزات.', !paid);
   } catch (error) {
     render();
     toast(error.message, true);

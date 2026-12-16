@@ -9,7 +9,8 @@ export function ensureBookingLifecycleSchema(db) {
   for (const [table, definitions] of [
     ['bookings', [['deadline', "TEXT NOT NULL DEFAULT ''"], ['reminded', 'INTEGER NOT NULL DEFAULT 0']]],
     ['service_bookings', [['deadline', "TEXT NOT NULL DEFAULT ''"], ['reminded', 'INTEGER NOT NULL DEFAULT 0'],
-      ['cancellation_reason', "TEXT NOT NULL DEFAULT ''"]]],
+      ['cancellation_reason', "TEXT NOT NULL DEFAULT ''"], ['refund_status', "TEXT NOT NULL DEFAULT ''"],
+      ['refund_reference', "TEXT NOT NULL DEFAULT ''"]]],
   ]) {
     const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
     for (const [name, definition] of definitions) {
@@ -65,7 +66,8 @@ export function createBookingLifecycle({
         .filter((row) => passed(row) && !paymentsInProgress.has(row.id) && !isHeld(row.id)),
       services: db.prepare(`SELECT id,status,date,start,deadline,customer_id,provider_id,service_name AS name,
         'Asia/Muscat' AS time_zone FROM service_bookings
-        WHERE status IN ('pending','awaiting_payment') AND deadline<>'' AND payment_status='unpaid'`).all().filter(passed),
+        WHERE status IN ('pending','awaiting_payment') AND deadline<>'' AND payment_status='unpaid'`).all()
+        .filter((row) => passed(row) && !isHeld(row.id)),
     };
   }
 

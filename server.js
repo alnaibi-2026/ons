@@ -6,7 +6,7 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
-import { createThawaniCredentialStore, ensureThawaniSchema } from './enterprise/thawani.js';
+import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionKey } from './enterprise/thawani.js';
 import { HttpError } from './http-error.js';
 import { sendEmail, sendEmailOtp, sendTwilioSms } from './messaging.js';
 import { backupDatabase } from './database-backup.js';
@@ -739,6 +739,8 @@ const DEFAULT_PLATFORM_SETTINGS = {
   notify_customer_status: true,
   notify_email: true,
   thawani_checkout: false,
+  // Separate switch, so a test-mode choice never turns on real charges.
+  thawani_live_checkout: false,
   max_provider_portfolio_images: 12,
   max_provider_upload_mb: 10,
 };
@@ -1145,6 +1147,7 @@ function assertVenueAccess(user, venue) {
   throw new HttpError(403, 'لا تملك صلاحية إدارة هذه القاعة.', 'forbidden');
 }
 
+/** What the platform still owes venue owners. Bank transfers go straight to the venue's own account, so they are not owed again. */
 function loadVenuePayoutBalances(db, user, currentTime = new Date()) {
   if (!['admin', 'owner'].includes(user.role)) return [];
   const ownerFilter = user.role === 'admin' ? 'WHERE v.owner_id IS NOT NULL' : 'WHERE v.owner_id=?';
@@ -1152,7 +1155,8 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date()) {
   return db.prepare(`SELECT v.id AS venue_id,v.name AS venue,v.owner_id,u.name AS owner,
       v.bank_name,v.bank_account_name,v.bank_iban,m.currency_code AS currency,
       COALESCE((SELECT SUM(ROUND(b.total - ROUND(b.total * b.commission_rate / 100, 2), 2))
-        FROM bookings b WHERE b.venue_id=v.id AND b.deposit=0 AND b.status='confirmed' AND b.payment_status='paid'),0) AS legacy_earned,
+        FROM bookings b WHERE b.venue_id=v.id AND b.deposit=0 AND b.status='confirmed' AND b.payment_status='paid'
+          AND b.payment_method<>'bank_transfer'),0) AS legacy_earned,
       COALESCE((SELECT SUM(p.amount) FROM owner_payouts p
         WHERE p.venue_id=v.id AND p.owner_id=v.owner_id),0) AS transferred
     FROM venues v JOIN users u ON u.id=v.owner_id JOIN markets m ON m.code=v.market_code
@@ -1195,7 +1199,7 @@ function loadServiceBalances(db, user, currentTime = new Date()) {
   if (!['provider', 'admin'].includes(user.role)) return [];
   const bookings = db.prepare(`SELECT b.*,u.name AS provider_name FROM service_bookings b
     JOIN users u ON u.id=b.provider_id
-    WHERE b.payment_status='paid' AND b.status IN ('confirmed','cancelled')
+    WHERE b.payment_status='paid' AND b.refund_status<>'due' AND b.status IN ('confirmed','cancelled')
     ${user.role === 'provider' ? 'AND b.provider_id=?' : ''}`).all(...(user.role === 'provider' ? [user.id] : []));
   const balances = new Map();
   for (const booking of bookings) {
@@ -1663,6 +1667,7 @@ export async function createRiwaqApp({
   paymentProvider,
   thawaniEncryptionKey = process.env.RIWAQ_THAWANI_ENCRYPTION_KEY,
   thawaniFetch = fetch,
+  livePayments = process.env.RIWAQ_PAYMENT_MODE === 'thawani',
   enterpriseEnabled = process.env.RIWAQ_ENTERPRISE_ENABLED === 'true',
   adminTwoFactorKey = process.env.RIWAQ_ADMIN_2FA_KEY,
 } = {}) {
@@ -1701,8 +1706,10 @@ export async function createRiwaqApp({
     db.close();
     throw error;
   }
-  const payment = paymentProvider || new TestPaymentProvider();
-  const thawaniCredentials = createThawaniCredentialStore(db, thawaniEncryptionKey, HttpError);
+  const payment = livePayments ? new ThawaniOnlyProvider() : paymentProvider || new TestPaymentProvider();
+  const platformCollects = livePayments || payment instanceof TestPaymentProvider;
+  const thawaniCredentials = createThawaniCredentialStore(db, thawaniEncryptionKey, HttpError, { live: livePayments });
+  const thawaniSetting = livePayments ? 'thawani_live_checkout' : 'thawani_checkout';
   const adminTwoFactor = createAdminTwoFactor(db, adminTwoFactorKey, HttpError, clock);
   const loginAttempts = new Map();
   const twoFactorAttempts = new Map();
@@ -1780,13 +1787,15 @@ export async function createRiwaqApp({
     publicUrl: process.env.RIWAQ_PUBLIC_URL || '', log, isHeld: (bookingId) => thawani.holds(bookingId),
   });
   const thawani = createThawaniCheckout({
-    db, getNow, credentials: thawaniCredentials.read, fetchImpl: thawaniFetch, transaction: dbTransaction,
-    confirmPayment: (bookingId, reference) => confirmVenuePayment(bookingId, {
-      reference, paymentMethod: 'bank_card', providerName: 'ثواني (بيئة الاختبار)',
-    }),
+    db, getNow, live: livePayments, credentials: thawaniCredentials.read, fetchImpl: thawaniFetch, transaction: dbTransaction,
+    confirmPayment: (kind, bookingId, reference) => (kind === 'service'
+      ? confirmServicePayment(bookingId, reference)
+      : confirmVenuePayment(bookingId, { reference, paymentMethod: 'bank_card', providerName: livePayments ? 'ثواني' : 'ثواني (بيئة الاختبار)' })),
+    applyRefund: applyThawaniRefund,
     notifyAdmins, audit: saveAudit, log, HttpError,
   });
   lifecycle.backfillDeadlines();
+  const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
   const limitCodes = createCodeLimiter(getNow, HttpError);
   const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
 
@@ -1806,6 +1815,48 @@ export async function createRiwaqApp({
     notifyAdmins(db, 'تم تأكيد الدفع والحجز', `${booking.venue} · ${bookingId}`);
     saveAudit(db, actorId, `تأكيد دفع ${bookingId} عبر ${providerName} · ${paymentMethod}`);
     return db.prepare('SELECT * FROM bookings WHERE id=?').get(bookingId);
+  }
+
+  /** Marks an awaiting service booking as paid. Call inside a transaction. */
+  function confirmServicePayment(id, reference, actorId = null) {
+    const changed = db.prepare(`UPDATE service_bookings SET status='confirmed',payment_status='paid',payment_reference=?,updated_at=?
+      WHERE id=? AND status='awaiting_payment' AND payment_status='unpaid'`).run(reference, getNow().toISOString(), id);
+    httpErrorIf(!changed.changes, 409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
+    const booking = db.prepare('SELECT * FROM service_bookings WHERE id=?').get(id);
+    const detail = `${booking.service_name} · ${booking.date}`;
+    createNotification(db, booking.provider_id, livePayments ? 'تأكد حجز الخدمة' : 'تأكد حجز الخدمة تجريبيًا', detail, '', { email: true });
+    createNotification(db, booking.customer_id, 'تأكد حجز الخدمة', detail, 'notify_customer_status', { email: true });
+    if (!actorId) saveAudit(db, null, `تأكيد دفع حجز خدمة ${id} عبر ثواني`);
+  }
+
+  /** Records a refund Thawani has completed. Called inside a transaction. */
+  function applyThawaniRefund({ kind, bookingId, amount, reference, reason, actorId, unapplied }) {
+    const timestamp = getNow().toISOString();
+    const table = kind === 'service' ? 'service_bookings' : 'bookings';
+    const booking = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(bookingId);
+    // A payment that arrived too late never changed its booking, so returning it does not either.
+    if (!unapplied && kind === 'service') {
+      db.prepare(`UPDATE service_bookings SET status='cancelled',payment_status='refunded',refund_amount=?,refund_status='recorded',refund_reference=?,
+        cancellation_reason=CASE WHEN status='cancelled' THEN cancellation_reason ELSE ? END,updated_at=? WHERE id=?`)
+        .run(amount, reference, reason, timestamp, bookingId);
+      if (booking.status !== 'cancelled') createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true });
+    } else if (!unapplied && booking.refund_status === 'due') {
+      db.prepare("UPDATE bookings SET refund_status='recorded',refund_reference=?,deposit_status='settled',updated_at=? WHERE id=?")
+        .run(reference, timestamp, bookingId);
+    } else if (!unapplied) {
+      db.prepare(`UPDATE bookings SET payment_status='refunded',status='cancelled',cancellation_reason=?,refund_status='recorded',refund_reference=?,
+        refund_due=CASE WHEN deposit>0 THEN total ELSE 0 END,rental_refund=CASE WHEN deposit>0 THEN ROUND(total-deposit,2) ELSE 0 END,
+        deposit_status=CASE WHEN deposit>0 THEN 'settled' ELSE '' END,updated_at=? WHERE id=?`)
+        .run(reason, reference, timestamp, bookingId);
+      db.prepare("UPDATE payment_attempts SET status='refunded',updated_at=? WHERE booking_id=?").run(timestamp, bookingId);
+      const venue = db.prepare('SELECT name,owner_id FROM venues WHERE id=?').get(booking.venue_id);
+      if (venue?.owner_id) createNotification(db, venue.owner_id, 'ألغت الإدارة حجزًا', `${bookingId} · ${venue.name} · ${booking.date} · ${reason}`, 'notify_owner_booking', { email: true });
+    }
+    if (booking) {
+      createNotification(db, booking.customer_id, 'أُعيد المبلغ إلى بطاقتك',
+        `${kind === 'service' ? booking.service_name : bookingId} · ${amount} OMR · قد يستغرق ظهوره في حسابك أيامًا حسب البنك`, 'notify_customer_status', { email: true });
+    }
+    saveAudit(db, actorId, `استرداد ${amount} OMR عبر ثواني للحجز ${bookingId}: ${reason} · ${reference}`);
   }
 
   function assertReviewEligibility(bookingId, customerId, venueId) {
@@ -2275,20 +2326,41 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { ok: true });
     }
 
-    if (pathname === '/api/admin/thawani/sandbox') {
+    if (method === 'POST' && pathname === '/api/admin/thawani/refund') {
       requireRole(user, ['admin']);
-      if (method === 'GET') return jsonResponse(res, 200, thawaniCredentials.status());
+      const body = await readJson(req);
+      const sessionId = validateText(body.session_id, 'الدفعة', { max: 200 });
+      const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 250 });
+      httpErrorIf(thawani.payments().some((item) => item.session_id === sessionId && item.status === 'paid'),
+        409, 'استرد هذه الدفعة من تفاصيل الحجز.', 'refund_from_booking');
+      return jsonResponse(res, 200, await thawani.refund(sessionId, { reason, actorId: user.id }));
+    }
+
+    if (pathname === '/api/admin/thawani/credentials') {
+      requireRole(user, ['admin']);
+      const thawaniStatus = () => ({
+        ...thawaniCredentials.status(), live: livePayments, setting: thawaniSetting, enabled: settings[thawaniSetting],
+        // Payments confirmed by the old simulation look paid but no money was ever collected for them.
+        simulated_paid: !livePayments ? 0 : db.prepare(`SELECT
+          (SELECT COUNT(*) FROM bookings b WHERE b.payment_status='paid' AND b.payment_method<>'bank_transfer'
+            AND NOT EXISTS (SELECT 1 FROM thawani_sessions s WHERE s.booking_id=b.id AND s.live=1 AND s.status='paid'))
+          + (SELECT COUNT(*) FROM service_bookings b WHERE b.payment_status='paid'
+            AND NOT EXISTS (SELECT 1 FROM thawani_sessions s WHERE s.booking_id=b.id AND s.live=1 AND s.status='paid')) AS n`).get().n,
+      });
+      if (method === 'GET') return jsonResponse(res, 200, thawaniStatus());
       if (method === 'PUT') {
         const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
-        httpErrorIf(!loopback && !req.socket.encrypted, 403, 'يجب استخدام اتصال آمن لإعداد مفاتيح ثواني.', 'secure_connection_required');
+        // The host ends TLS in front of the app; a browser page sends an https Origin only when it was served over HTTPS.
+        const secure = loopback || req.socket.encrypted || String(req.headers.origin || '').startsWith('https://');
+        httpErrorIf(!secure, 403, 'يجب استخدام اتصال آمن لإعداد مفاتيح ثواني.', 'secure_connection_required');
         const body = await readJson(req);
         httpErrorIf(!body || typeof body !== 'object' || Array.isArray(body), 400, 'صيغة الطلب غير صالحة.', 'invalid_input');
-        const publicKey = validateText(body.public_key, 'المفتاح العام التجريبي', { min: 1, max: 500 });
-        const secretKey = validateText(body.secret_key, 'المفتاح السري التجريبي', { min: 1, max: 500 });
+        const publicKey = validateText(body.public_key, 'المفتاح العام', { min: 1, max: 500 });
+        const secretKey = validateText(body.secret_key, 'المفتاح السري', { min: 1, max: 500 });
         httpErrorIf(/[\r\n]/.test(publicKey) || /[\r\n]/.test(secretKey), 400, 'صيغة المفاتيح غير صالحة.', 'invalid_input');
         thawaniCredentials.save(publicKey, secretKey, getNow().toISOString());
-        saveAudit(db, user.id, 'حفظ مفاتيح ثواني التجريبية');
-        return jsonResponse(res, 200, thawaniCredentials.status());
+        saveAudit(db, user.id, livePayments ? 'حفظ مفاتيح ثواني الحقيقية' : 'حفظ مفاتيح ثواني التجريبية');
+        return jsonResponse(res, 200, thawaniStatus());
       }
     }
 
@@ -2385,7 +2457,9 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, {
         ...loadBootstrap(db, user, getNow()),
         user: { ...user, roles },
-        thawaniCheckout: settings.thawani_checkout,
+        paymentMode: livePayments ? 'live' : 'sandbox',
+        thawaniCheckout: settings[thawaniSetting],
+        thawaniPayments: user.role === 'admin' ? thawani.payments() : undefined,
         adminTwoFactor: user.role === 'admin' ? adminTwoFactor.status(user.id) : undefined,
         adminSessions: user.role === 'admin' ? db.prepare(`SELECT display_id, user_agent, created_at, expires_at,
           token_hash=? AS is_current FROM sessions WHERE user_id=? AND (session_role='admin' OR session_role='')
@@ -2432,7 +2506,7 @@ export async function createRiwaqApp({
         'allow_registration', 'require_email_verification', 'require_phone_verification', 'maintenance_mode',
         'auto_approve_venues', 'auto_approve_bookings', 'allow_guest_checkout', 'allow_cancellations',
         'service_booking_enabled', 'notify_admin_new_booking', 'notify_admin_new_venue', 'notify_admin_support',
-        'notify_owner_booking', 'notify_customer_status', 'notify_email', 'thawani_checkout',
+        'notify_owner_booking', 'notify_customer_status', 'notify_email', 'thawani_checkout', 'thawani_live_checkout',
       ];
       for (const key of booleanFields) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
@@ -2458,8 +2532,10 @@ export async function createRiwaqApp({
           next[key] = value;
         }
       }
-      httpErrorIf(next.thawani_checkout && !current.thawani_checkout && !thawaniCredentials.status().configured,
-        409, 'احفظ مفاتيح ثواني التجريبية أولًا.', 'thawani_not_configured');
+      for (const key of ['thawani_checkout', 'thawani_live_checkout']) {
+        httpErrorIf(next[key] && !current[key] && (key !== thawaniSetting || !thawaniCredentials.status().configured),
+          409, key === thawaniSetting ? 'احفظ مفاتيح ثواني أولًا.' : 'هذا الخيار لا يخص وضع الدفع الحالي.', 'thawani_not_configured');
+      }
       const previousConfirmation = db.prepare("SELECT value FROM platform_settings WHERE key='platform_confirmed'").get();
       const confirmed = previousConfirmation ? JSON.parse(previousConfirmation.value) : [];
       if (!Array.isArray(confirmed)) throw new Error('Invalid platform settings confirmation data.');
@@ -2906,7 +2982,7 @@ export async function createRiwaqApp({
       requireRole(user, ['customer']);
       httpErrorIf(!settings.service_booking_enabled, 403, 'حجز الخدمات متوقف حاليًا.', 'service_booking_disabled');
       httpErrorIf(isDemoAccount(user.id), 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
-      httpErrorIf(!(payment instanceof TestPaymentProvider), 409, 'حجز الخدمات متاح بالدفع التجريبي فقط.', 'simulation_only');
+      httpErrorIf(!platformCollects, 409, 'حجز الخدمات غير متاح مع مزود الدفع الحالي.', 'simulation_only');
       const body = await readJson(req);
       httpErrorIf(typeof body.service_id !== 'string' || typeof body.date !== 'string' || !isIsoDate(body.date)
         || (body.venue_booking_id !== undefined && typeof body.venue_booking_id !== 'string'),
@@ -2953,6 +3029,35 @@ export async function createRiwaqApp({
       return jsonResponse(res, 201, { id, status: settings.auto_approve_bookings ? 'awaiting_payment' : 'pending' });
     }
 
+    const servicePaymentMatch = pathname.match(/^\/api\/service-bookings\/([A-Za-z0-9_-]+)\/(thawani-checkout|thawani-verify|refund)$/);
+    if (method === 'POST' && servicePaymentMatch) {
+      const [, id, action] = servicePaymentMatch;
+      const body = await readJson(req);
+      const booking = db.prepare('SELECT * FROM service_bookings WHERE id=?').get(id);
+      httpErrorIf(!booking, 404, 'حجز الخدمة غير موجود.', 'not_found');
+      if (action === 'refund') {
+        requireRole(user, ['admin']);
+        const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 250 });
+        httpErrorIf(booking.payment_status !== 'paid' || (booking.status === 'cancelled' && booking.refund_status !== 'due'),
+          409, 'لا يوجد مبلغ قابل للاسترداد لهذا الحجز.', 'refund_not_allowed');
+        const paid = thawani.paidSession(id);
+        if (paid) return jsonResponse(res, 200, await thawani.refund(paid.session_id, { reason, actorId: user.id }));
+        db.prepare(`UPDATE service_bookings SET status='cancelled',payment_status='refunded',refund_amount=price,cancellation_reason=?,updated_at=? WHERE id=?`)
+          .run(reason, getNow().toISOString(), id);
+        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.service_name} · ${reason}`, 'notify_customer_status', { email: true });
+        createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true });
+        saveAudit(db, user.id, `استرداد حجز الخدمة ${id}: ${reason}`);
+        return jsonResponse(res, 200, { status: 'recorded' });
+      }
+      requireRole(user, ['customer']);
+      httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
+      if (action === 'thawani-verify') return jsonResponse(res, 200, { paid: await thawani.verify('service', id) });
+      httpErrorIf(!settings[thawaniSetting], 409, 'الدفع عبر ثواني غير مفعّل.', 'thawani_disabled');
+      httpErrorIf(booking.status !== 'awaiting_payment' || `${booking.date}T${booking.start}:00` <= localDateTime('Asia/Muscat', getNow()),
+        409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
+      return jsonResponse(res, 200, await thawani.start({ kind: 'service', id, total: booking.price, currency: 'OMR', customer: customerContact(user.id) }, publicOrigin(req.headers.host)));
+    }
+
     const serviceBookingMatch = pathname.match(/^\/api\/service-bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|cancel|review)$/);
     if (method === 'POST' && serviceBookingMatch) {
       const [, id, action] = serviceBookingMatch;
@@ -2973,15 +3078,13 @@ export async function createRiwaqApp({
         } else if (action === 'pay') {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
+          httpErrorIf(livePayments || settings[thawaniSetting], 409, 'الدفع بالبطاقة يتم عبر صفحة ثواني. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
           httpErrorIf(!(payment instanceof TestPaymentProvider), 409, 'الدفع التجريبي غير متاح.', 'simulation_only');
           httpErrorIf(booking.status !== 'awaiting_payment' || `${booking.date}T${booking.start}:00` <= localNow,
             409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
           const result = payment.confirm({ bookingId: id, amount: booking.price, currency: 'OMR', paymentMethod: 'bank_card' });
           httpErrorIf(result.status !== 'paid', 502, 'تعذر الدفع التجريبي.', 'payment_failed');
-          db.prepare("UPDATE service_bookings SET status='confirmed',payment_status='paid',payment_reference=?,updated_at=? WHERE id=?")
-            .run(result.reference, getNow().toISOString(), id);
-          createNotification(db, booking.provider_id, 'تأكد حجز الخدمة تجريبيًا', `${booking.service_name} · ${booking.date}`, '', { email: true });
-          createNotification(db, booking.customer_id, 'تأكد حجز الخدمة', `${booking.service_name} · ${booking.date}`, 'notify_customer_status', { email: true });
+          confirmServicePayment(id, result.reference, user.id);
         } else if (action === 'cancel') {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
@@ -2989,11 +3092,18 @@ export async function createRiwaqApp({
           httpErrorIf(!['pending', 'awaiting_payment', 'confirmed'].includes(booking.status)
             || `${booking.date}T${booking.start}:00` <= localNow,
           409, 'لا يمكن إلغاء هذا الحجز الآن.', 'invalid_booking_state');
+          httpErrorIf(thawani.refundInProgress(id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر ثواني.', 'refund_in_progress');
           const days = (Date.parse(`${booking.date}T00:00:00Z`) - Date.parse(`${localNow.slice(0, 10)}T00:00:00Z`)) / 86400000;
           const refund = booking.payment_status === 'paid' && booking.cancellation_policy === 'deadline' && days >= booking.cancellation_days
             ? booking.price : 0;
-          db.prepare("UPDATE service_bookings SET status='cancelled',payment_status=?,refund_amount=?,updated_at=? WHERE id=?")
-            .run(refund ? 'refunded' : booking.payment_status, refund, getNow().toISOString(), id);
+          // Money collected by Thawani stays "paid" until an administrator returns it.
+          const due = Boolean(refund && thawani.paidSession(id));
+          db.prepare("UPDATE service_bookings SET status='cancelled',payment_status=?,refund_amount=?,refund_status=?,updated_at=? WHERE id=?")
+            .run(refund && !due ? 'refunded' : booking.payment_status, refund, due ? 'due' : '', getNow().toISOString(), id);
+          if (due) {
+            notifyAdmins(db, 'حجز خدمة ملغي بانتظار إرجاع المبلغ', `${booking.service_name} · ${booking.date} · ${refund} OMR`, '', { email: true });
+            createNotification(db, booking.customer_id, 'سُجل طلب استرداد مبلغك', `${booking.service_name} · ${refund} OMR · بانتظار الإدارة`, 'notify_customer_status');
+          }
           createNotification(db, booking.provider_id, 'أُلغي حجز خدمة', `${booking.service_name} · ${booking.date}`, '', { email: true });
         } else {
           requireRole(user, ['customer']);
@@ -3310,10 +3420,10 @@ export async function createRiwaqApp({
 
     if (method === 'POST' && pathname === '/api/service-payouts') {
       requireRole(user, ['admin']);
-      httpErrorIf(!(payment instanceof TestPaymentProvider), 409, 'تسويات الخدمات متاحة بالمحاكاة فقط.', 'simulation_only');
+      httpErrorIf(!platformCollects, 409, 'تسويات الخدمات غير متاحة مع مزود الدفع الحالي.', 'simulation_only');
       const body = await readJson(req);
       const providerId = validateText(body.provider_id, 'مقدم الخدمة', { max: 80 });
-      const reference = validateText(body.reference, 'المرجع التجريبي', { min: 2, max: 100 });
+      const reference = validateText(body.reference, 'مرجع التحويل', { min: 2, max: 100 });
       const amount = typeof body.amount === 'number' ? body.amount : NaN;
       httpErrorIf(!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000
         || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6,
@@ -3323,18 +3433,19 @@ export async function createRiwaqApp({
         const provider = db.prepare(`SELECT u.id,u.name FROM users u WHERE u.id=? AND ${PROVIDER_ACCOUNT}`).get(providerId);
         httpErrorIf(!provider, 404, 'مقدم الخدمة غير موجود.', 'payout_provider_not_found');
         httpErrorIf(db.prepare('SELECT 1 FROM service_payouts WHERE provider_id=? AND reference=? COLLATE NOCASE').get(providerId, reference),
-          409, 'هذا المرجع التجريبي مسجل مسبقًا لمقدم الخدمة.', 'duplicate_payout_reference');
+          409, 'هذا المرجع مسجل مسبقًا لمقدم الخدمة.', 'duplicate_payout_reference');
         const currentTime = getNow();
         const balance = loadServiceBalances(db, user, currentTime).find((item) => item.provider_id === providerId);
         httpErrorIf(!balance || cents > Math.round(balance.remaining * 100),
-          409, 'المبلغ يتجاوز الرصيد التجريبي المتبقي لمقدم الخدمة.', 'payout_amount_exceeds_balance');
+          409, 'المبلغ يتجاوز الرصيد المتبقي لمقدم الخدمة.', 'payout_amount_exceeds_balance');
         const id = slugId('SERVICE-PAYOUT');
         const transferDate = localDateTime('Asia/Muscat', currentTime).slice(0, 10);
         const createdAt = currentTime.toISOString();
         db.prepare(`INSERT INTO service_payouts(id,provider_id,amount_cents,reference,transfer_date,created_by,created_at)
           VALUES(?,?,?,?,?,?,?)`).run(id, providerId, cents, reference, transferDate, user.id, createdAt);
-        saveAudit(db, user.id, `تسجيل تحويل تجريبي لمقدم الخدمة «${provider.name}» بمبلغ ${amount} OMR`);
-        persistNotification(db, providerId, 'تحويل تجريبي مسجل', 'سُجل تحويل تجريبي؛ لا توجد تحويلات مالية حقيقية.');
+        saveAudit(db, user.id, `${livePayments ? 'تسجيل تحويل' : 'تسجيل تحويل تجريبي'} لمقدم الخدمة «${provider.name}» بمبلغ ${amount} OMR`);
+        if (livePayments) persistNotification(db, providerId, 'سُجل تحويل مستحقاتك', `${amount} OMR · المرجع ${reference}`);
+        else persistNotification(db, providerId, 'تحويل تجريبي مسجل', 'سُجل تحويل تجريبي؛ لا توجد تحويلات مالية حقيقية.');
         return { id, provider_id: providerId, provider_name: provider.name, amount: cents / 100, reference, transfer_date: transferDate, created_at: createdAt };
       });
       return jsonResponse(res, 201, { payout });
@@ -4264,7 +4375,7 @@ export async function createRiwaqApp({
       httpErrorIf((venue.deposit > 0 || cancellationDays !== venue.cancellation_days) && (body.cancellation_policy !== venue.cancellation_policy
         || body.cancellation_days !== cancellationDays),
       409, 'تغيرت سياسة الإلغاء أو لم تُراجع. حدّث الصفحة قبل الحجز.', 'cancellation_policy_changed');
-      httpErrorIf(venue.deposit > 0 && !(payment instanceof TestPaymentProvider), 409, 'حجوزات التأمين متاحة في وضع المحاكاة فقط.', 'deposit_simulation_only');
+      httpErrorIf(venue.deposit > 0 && !platformCollects, 409, 'حجوزات التأمين غير متاحة مع مزود الدفع الحالي.', 'deposit_simulation_only');
       const total = Number((price + extra + tax + venue.deposit).toFixed(2));
       const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
       let booking;
@@ -4302,9 +4413,16 @@ export async function createRiwaqApp({
       if (['deposit-owner', 'deposit-review', 'record-refund'].includes(action)) {
         const body = await readJson(req);
         const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
+        const paidOnline = action === 'record-refund' && user.role === 'admin' ? thawani.paidSession(booking.id) : null;
+        if (paidOnline) {
+          const current = db.prepare('SELECT refund_status,refund_due FROM bookings WHERE id=?').get(booking.id);
+          httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر الإرجاع.', 'invalid_refund_state');
+          return jsonResponse(res, 200, await thawani.refund(paidOnline.session_id, { amount: current.refund_due, reason: `Ons settlement ${booking.id}`, actorId: user.id }));
+        }
         const result = dbTransaction(db, () => {
           const current = db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
           httpErrorIf(!current.deposit || current.payment_status !== 'paid', 409, 'لا يوجد تأمين مدفوع لهذا الحجز.', 'deposit_not_available');
+          httpErrorIf(thawani.refundInProgress(current.id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر ثواني.', 'refund_in_progress');
           if (action === 'deposit-owner') {
             requireRole(user, ['owner', 'admin']);
             assertVenueAccess(user, { id: booking.venue_id, owner_id: booking.owner_id });
@@ -4318,7 +4436,7 @@ export async function createRiwaqApp({
             db.prepare(`UPDATE bookings SET deposit_status=?,damage_claim=?,damage_reason=?,refund_due=?,refund_status=?,updated_at=? WHERE id=?`)
               .run(body.decision === 'approve' ? 'refund_due' : 'disputed', claim, reason,
                 body.decision === 'approve' ? current.deposit : 0, body.decision === 'approve' ? 'due' : '', getNow().toISOString(), current.id);
-            notifyAdmins(db, body.decision === 'approve' ? 'التأمين بانتظار الإرجاع التجريبي' : 'اعتراض على التأمين', current.id);
+            notifyAdmins(db, body.decision === 'approve' ? livePayments ? 'التأمين بانتظار الإرجاع' : 'التأمين بانتظار الإرجاع التجريبي' : 'اعتراض على التأمين', current.id);
             createNotification(db, current.customer_id, body.decision === 'approve' ? 'وافق صاحب القاعة على إرجاع التأمين' : 'اعترض صاحب القاعة على التأمين', `${current.id} · ${body.decision === 'approve' ? 'بانتظار الإدارة' : 'بانتظار مراجعة الإدارة'}`, 'notify_customer_status');
             saveAudit(db, user.id, `قرار تأمين ${current.id}: ${body.decision} ${claim}`);
           } else if (action === 'deposit-review') {
@@ -4336,7 +4454,7 @@ export async function createRiwaqApp({
           } else {
             requireRole(user, ['admin']);
             httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر تسجيل الإرجاع.', 'invalid_refund_state');
-            const reference = validateText(body.reference, 'مرجع التسجيل التجريبي', { min: 2, max: 100 });
+            const reference = validateText(body.reference, 'مرجع التسجيل', { min: 2, max: 100 });
             db.prepare(`UPDATE bookings SET refund_status='recorded',refund_reference=?,deposit_status='settled',updated_at=? WHERE id=?`)
               .run(reference, getNow().toISOString(), current.id);
             createNotification(db, current.customer_id, 'سُجل إرجاع تجريبي', `${current.id} · ${current.refund_due} ${current.currency} · لا تحويل حقيقي`, 'notify_customer_status');
@@ -4376,7 +4494,7 @@ export async function createRiwaqApp({
         httpErrorIf(booking.payment_method !== 'bank_transfer' || booking.payment_review_status !== 'pending_review' || !booking.payment_receipt,
           409, 'لا يوجد إيصال تحويل ينتظر المراجعة.', 'receipt_not_pending');
         const verified = dbTransaction(db, () => {
-          const reference = `TST-${randomBytes(6).toString('hex').toUpperCase()}`;
+          const reference = `${livePayments ? 'BT' : 'TST'}-${randomBytes(6).toString('hex').toUpperCase()}`;
           db.prepare(`UPDATE bookings SET status='confirmed',payment_status='paid',payment_review_status='approved',payment_review_reason='',provider_reference=?,updated_at=? WHERE id=?`)
             .run(reference, getNow().toISOString(), booking.id);
           db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
@@ -4405,10 +4523,14 @@ export async function createRiwaqApp({
       }
       if (action === 'refund') {
         requireRole(user, ['admin']);
-        httpErrorIf(booking.deposit > 0, 409, 'استخدم تسوية التأمين أو إلغاء العميل لهذا الحجز.', 'deposit_refund_requires_settlement');
-        httpErrorIf(booking.payment_status !== 'paid', 409, 'لا يمكن استرداد حجز غير مدفوع.', 'refund_not_allowed');
         const body = await readJson(req);
+        const current = db.prepare('SELECT status,payment_status,deposit_status FROM bookings WHERE id=?').get(booking.id);
+        const paidOnline = thawani.paidSession(booking.id);
+        httpErrorIf(booking.deposit > 0 && !(paidOnline && current.deposit_status === 'awaiting_owner'),
+          409, 'استخدم تسوية التأمين أو إلغاء العميل لهذا الحجز.', 'deposit_refund_requires_settlement');
+        httpErrorIf(current.payment_status !== 'paid', 409, 'لا يمكن استرداد حجز غير مدفوع.', 'refund_not_allowed');
         const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 500 });
+        if (paidOnline) return jsonResponse(res, 200, await thawani.refund(paidOnline.session_id, { reason, actorId: user.id }));
         if (typeof payment.refund === 'function') {
           await payment.refund({
             bookingId: booking.id,
@@ -4428,11 +4550,11 @@ export async function createRiwaqApp({
       if (action === 'thawani-checkout' || action === 'thawani-verify') {
         requireRole(user, ['customer']);
         httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن دفع حجز لحساب آخر.', 'forbidden');
-        if (action === 'thawani-verify') return jsonResponse(res, 200, { paid: await thawani.verify(booking.id) });
-        httpErrorIf(!settings.thawani_checkout, 409, 'الدفع عبر ثواني غير مفعّل.', 'thawani_disabled');
+        if (action === 'thawani-verify') return jsonResponse(res, 200, { paid: await thawani.verify('venue', booking.id) });
+        httpErrorIf(!settings[thawaniSetting], 409, 'الدفع عبر ثواني غير مفعّل.', 'thawani_disabled');
         httpErrorIf(booking.status !== 'awaiting_payment' || booking.payment_status !== 'unpaid' || booking.payment_review_status === 'pending_review',
           409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
-        return jsonResponse(res, 200, await thawani.start(booking, publicOrigin(req.headers.host)));
+        return jsonResponse(res, 200, await thawani.start({ kind: 'venue', id: booking.id, total: booking.total, currency: booking.currency, customer: customerContact(user.id) }, publicOrigin(req.headers.host)));
       }
       if (action === 'pay') {
         requireRole(user, ['customer']);
@@ -4443,9 +4565,9 @@ export async function createRiwaqApp({
           : 'bank_card';
         httpErrorIf(!['bank_card', 'digital_wallet', 'apple_pay', 'samsung_pay', 'bank_transfer'].includes(paymentMethod),
           400, 'طريقة الدفع غير مدعومة.', 'invalid_payment_method');
-        httpErrorIf(booking.deposit > 0 && (!(payment instanceof TestPaymentProvider) || paymentMethod === 'bank_transfer'),
-          409, 'حجز التأمين متاح بالدفع التجريبي فقط؛ التحويل البنكي غير متاح حتى إعداد حساب الإدارة.', 'deposit_payment_unavailable');
-        httpErrorIf(settings.thawani_checkout && paymentMethod !== 'bank_transfer', 409, 'الدفع بالبطاقة يتم عبر صفحة ثواني. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
+        httpErrorIf(booking.deposit > 0 && (!platformCollects || paymentMethod === 'bank_transfer'),
+          409, 'حجز التأمين متاح بالدفع بالبطاقة فقط؛ التحويل البنكي غير متاح حتى إعداد حساب الإدارة.', 'deposit_payment_unavailable');
+        httpErrorIf((livePayments || settings[thawaniSetting]) && paymentMethod !== 'bank_transfer', 409, 'الدفع بالبطاقة يتم عبر صفحة ثواني. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
         const currentBeforePayment = db.prepare(`SELECT * FROM bookings WHERE id=?`).get(booking.id);
         httpErrorIf(currentBeforePayment.status !== 'awaiting_payment' || currentBeforePayment.payment_status !== 'unpaid', 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
         let receiptPath = '';
@@ -4505,6 +4627,7 @@ export async function createRiwaqApp({
         httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن إلغاء حجز لحساب آخر.', 'forbidden');
         httpErrorIf(!booking.cancellation_allowed, 409, 'الإلغاء غير متاح وفق الشروط التي عُرضت عند الحجز.', 'cancellation_disabled');
         if (booking.deposit > 0 && booking.status === 'confirmed' && booking.payment_status === 'paid') {
+          httpErrorIf(thawani.refundInProgress(booking.id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر ثواني.', 'refund_in_progress');
           const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
           const localNow = localDateTime(market.time_zone, getNow());
           httpErrorIf(localNow >= `${booking.date}T${booking.start}:00`, 409, 'لا يمكن إلغاء الحجز بعد بدء الموعد.', 'cancellation_too_late');
@@ -4518,10 +4641,10 @@ export async function createRiwaqApp({
               WHERE id=? AND status='confirmed' AND payment_status='paid' AND deposit_status='awaiting_owner'`)
               .run(refundDue, rentalRefund, getNow().toISOString(), booking.id);
             httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
-            notifyAdmins(db, 'إلغاء حجز وتأمين بانتظار الإرجاع التجريبي', `${booking.id} · ${refundDue} ${booking.currency}`);
+            notifyAdmins(db, livePayments ? 'حجز ملغي بانتظار إرجاع المبلغ' : 'إلغاء حجز وتأمين بانتظار الإرجاع التجريبي', `${booking.id} · ${refundDue} ${booking.currency}`, '', { email: livePayments });
             if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغى العميل الحجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true });
-            createNotification(db, booking.customer_id, 'سُجل طلب إرجاع تجريبي', `${booking.id} · ${refundDue} ${booking.currency} · بانتظار الإدارة`, 'notify_customer_status');
-            saveAudit(db, user.id, `إلغاء ${booking.id}؛ الإرجاع التجريبي المستحق ${refundDue}`);
+            createNotification(db, booking.customer_id, livePayments ? 'سُجل طلب استرداد مبلغك' : 'سُجل طلب إرجاع تجريبي', `${booking.id} · ${refundDue} ${booking.currency} · بانتظار الإدارة`, 'notify_customer_status');
+            saveAudit(db, user.id, `إلغاء ${booking.id}؛ ${livePayments ? 'المبلغ' : 'الإرجاع التجريبي'} المستحق ${refundDue}`);
           });
           return jsonResponse(res, 200, { ok: true });
         }
@@ -4698,6 +4821,15 @@ export class HttpPaymentProvider {
   }
 }
 
+/** Live mode: money is only ever collected on Thawani's page, so nothing else may confirm a payment. */
+class ThawaniOnlyProvider {
+  name = 'ثواني';
+
+  confirm() {
+    throw new HttpError(409, 'الدفع بالبطاقة يتم عبر صفحة ثواني. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
+  }
+}
+
 export class TestPaymentProvider {
   name = 'محاكاة الدفع المحلية';
 
@@ -4736,8 +4868,11 @@ function validateProductionConfiguration() {
   if (process.env.RIWAQ_SHOW_DEV_OTP === 'true' || process.env.RIWAQ_ALLOW_DEMO_ADMIN === 'true') {
     throw new Error('Development OTP output and demo administrator login must be disabled in production.');
   }
-  if (process.env.RIWAQ_PAYMENT_MODE !== 'sandbox') {
-    throw new Error('Production payment mode must remain sandbox until a verified provider integration is ready.');
+  if (!['sandbox', 'thawani'].includes(process.env.RIWAQ_PAYMENT_MODE)) {
+    throw new Error('RIWAQ_PAYMENT_MODE must be sandbox (no real charges) or thawani (real charges) in production.');
+  }
+  if (process.env.RIWAQ_PAYMENT_MODE === 'thawani' && !isThawaniEncryptionKey(process.env.RIWAQ_THAWANI_ENCRYPTION_KEY)) {
+    throw new Error('RIWAQ_THAWANI_ENCRYPTION_KEY must be 32 random bytes in base64 when RIWAQ_PAYMENT_MODE is thawani.');
   }
   if (!process.env.RIWAQ_DATA_DIR || !path.isAbsolute(process.env.RIWAQ_DATA_DIR)
     || !process.env.RIWAQ_UPLOADS_DIR || !path.isAbsolute(process.env.RIWAQ_UPLOADS_DIR)) {
@@ -4772,7 +4907,7 @@ export async function start() {
   httpErrorIf(!Number.isSafeInteger(port) || port < 1 || port > 65535, 1, 'RIWAQ_PORT must be a valid TCP port.');
   server.listen(port, host, () => {
     console.log(`Ons is listening on ${host}:${port}`);
-    console.log(`Payment mode: ${process.env.RIWAQ_PAYMENT_MODE === 'external' ? 'external' : 'sandbox (no real charges)'}.`);
+    console.log(`Payment mode: ${{ external: 'external', thawani: 'Thawani live (real charges)' }[process.env.RIWAQ_PAYMENT_MODE] || 'sandbox (no real charges)'}.`);
   });
   const backup = () => backupDatabase(db, path.join(dataDirectory, 'backups'))
     .then((name) => { if (name) console.log(`Database backup saved: ${name}`); })

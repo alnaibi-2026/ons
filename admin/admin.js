@@ -97,12 +97,30 @@ const ENGLISH = {
   'مهلة الإلغاء العامة بالأيام': 'General cancellation deadline in days',
   'تظل تعديلات القاعات المنشورة خاضعة لموافقة المدير. تطبّق مهلة الإلغاء الأشد على الحجوزات الجديدة القابلة للاسترداد فقط؛ صفر يعني عدم إضافة مهلة عامة.': 'Edits to published venues still require administrator approval. The stricter deadline applies only to new refundable bookings; zero adds no general deadline.',
   'نظرة عامة': 'Overview', 'القاعات': 'Venues', 'الحجوزات': 'Bookings', 'المستخدمون': 'Users',
-  'المفاتيح التجريبية محفوظة': 'Sandbox keys saved',
-  'المفاتيح التجريبية غير محفوظة': 'Sandbox keys not saved',
-  'تم حفظ مفاتيح ثواني التجريبية.': 'Thawani sandbox keys saved.',
-  'الدفع عبر ثواني مفعّل (بيئة الاختبار)': 'Thawani checkout enabled (test environment)',
+  'المفاتيح محفوظة': 'Keys saved', 'المفاتيح غير محفوظة': 'Keys not saved',
+  'تم حفظ مفاتيح ثواني.': 'Thawani keys saved.',
+  'الدفع عبر ثواني مفعّل': 'Thawani checkout enabled',
+  'ثواني - دفع حقيقي': 'Thawani - real payments', 'ثواني - بيئة الاختبار': 'Thawani - test environment',
+  'إعداد مفاتيح ثواني': 'Set up Thawani keys', 'إعداد مفاتيح ثواني الحقيقية': 'Set up live Thawani keys', 'إعداد مفاتيح ثواني التجريبية': 'Set up test Thawani keys',
+  'المفاتيح محفوظة مسبقًا. أدخل المفتاحين لاستبدالهما.': 'Keys are already saved. Enter both keys to replace them.',
+  'لم تُحفظ المفاتيح بعد.': 'No keys have been saved yet.',
+  'انسخ مفاتيح الإنتاج من بوابة تاجر ثواني. تُحفظ مشفّرة ولا تُعرض مرة أخرى.': 'Copy the production keys from the Thawani merchant portal. They are stored encrypted and never shown again.',
+  'المفتاح العام (Publishable Key)': 'Publishable key', 'المفتاح السري (Secret Key)': 'Secret key',
+  'عند التفعيل يدفع العميل حجوزات القاعات والخدمات بالبطاقة في صفحة ثواني، وتُخصم أموال حقيقية.': 'When enabled, customers pay venue and service bookings by card on Thawani’s page, and real money is charged.',
+  'بعد التفعيل تُخصم أموال حقيقية من بطاقات العملاء. هل تريد المتابعة؟': 'Once enabled, real money is charged to customers’ cards. Continue?',
+  'تفعيل الدفع الحقيقي': 'Enable real payments', 'تنبيه': 'Warning',
+  'حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها. لا تحوّل مستحقاتها:': 'Bookings paid earlier in simulation, with no money collected. Do not pay out their balances:',
+  'دفعات تحتاج إرجاعًا': 'Payments to return', 'السبب': 'Reason', 'وصلت بعد إغلاق الحجز': 'Arrived after the booking closed', 'لا تطابق مبلغ الحجز': 'Does not match the booking amount',
+  'أُعيد المبلغ': 'Returned', 'الاسترداد قيد المعالجة': 'Refund in progress', 'إرجاع المبلغ': 'Return the money', 'إرجاع دفعة': 'Return a payment',
+  'بانتظار إرجاع المبلغ': 'Waiting for refund', 'استرداد': 'Refund', 'استرداد حجز الخدمة': 'Refund service booking', 'إرجاع المبلغ المستحق': 'Return the amount due',
+  'إرجاع المبلغ إلى البطاقة': 'Return to the card', 'تأكيد الاسترداد': 'Confirm refund', 'سبب الاسترداد (5 أحرف على الأقل)': 'Refund reason (at least 5 characters)',
+  'سيُعاد المبلغ فعليًا إلى بطاقة العميل عبر ثواني. لا يمكن التراجع بعد التأكيد.': 'The money will really be returned to the customer’s card through Thawani. This cannot be undone.',
+  'سيُرسل الاسترداد إلى بيئة ثواني التجريبية.': 'The refund will be sent to Thawani’s test environment.',
+  'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.': 'This booking was paid by bank transfer to the venue owner. It will be cancelled and the refund only recorded; the owner returns the money directly.',
+  'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.': 'This booking was paid in simulation. The refund is recorded without moving money.',
+  'أُرسل الاسترداد إلى ثواني وهو قيد المعالجة.': 'The refund was sent to Thawani and is being processed.', 'أُعيد المبلغ إلى بطاقة العميل.': 'The money was returned to the customer’s card.', 'سُجل الاسترداد.': 'Refund recorded.',
   'الدفع عبر ثواني متوقف': 'Thawani checkout disabled',
-  'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجز القاعة بالبطاقة. لا تُحصَّل أموال حقيقية.': 'When enabled, customers pay venue bookings by card on Thawani’s test page. No real money is collected.',
+  'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجوزات القاعات والخدمات. لا تُحصَّل أموال حقيقية.': 'When enabled, customers pay venue and service bookings on Thawani’s test page. No real money is collected.',
   'اختبار الاتصال': 'Test connection', 'نجح الاتصال بثواني.': 'Connected to Thawani.',
   'تفعيل الدفع عبر ثواني': 'Enable Thawani checkout', 'إيقاف الدفع عبر ثواني': 'Disable Thawani checkout',
   'تم تحديث الدفع عبر ثواني.': 'Thawani checkout updated.',
@@ -355,6 +373,10 @@ const VENUE_STATUS = { active: ['منشورة', 'ok'], review: ['قيد المر
 const PAYMENT_METHODS = { bank_card: 'بطاقة بنكية', digital_wallet: 'محفظة رقمية', apple_pay: 'Apple Pay', samsung_pay: 'Samsung Pay', bank_transfer: 'تحويل بنكي' };
 const ROLES = { customer: 'عميل', owner: 'صاحب قاعة', provider: 'مقدم خدمات', admin: 'مدير' };
 const PLACEMENTS = { search_top: 'أعلى نتائج البحث', search_inline: 'ضمن نتائج البحث', offers: 'قسم العروض' };
+const livePayments = () => state.data?.paymentMode === 'live';
+/** The Thawani payment behind a booking, if its money can really be returned. */
+const thawaniPayment = (bookingId) => (state.data?.thawaniPayments || []).find((item) => item.booking_id === bookingId && item.status === 'paid');
+
 const GATEWAYS = { thawani: 'ثواني', custom: 'مخصص' };
 const LEGAL_DOCS = { 'privacy-policy': 'سياسة الخصوصية', terms: 'الشروط والأحكام', 'owner-terms': 'شروط أصحاب القاعات', disclaimer: 'إخلاء المسؤولية' };
 
@@ -419,7 +441,7 @@ function toast(message, error = false) {
 async function refresh() {
   const [data, reports, thawani] = await Promise.all([
     api('/api/bootstrap'), api('/api/reports'),
-    state.page === 'payments' ? api('/api/admin/thawani/sandbox') : Promise.resolve(null),
+    state.page === 'payments' ? api('/api/admin/thawani/credentials') : Promise.resolve(null),
   ]);
   state.data = data;
   state.thawani = thawani;
@@ -739,6 +761,12 @@ function venues() {
     ${panel('', table(['القاعة', 'المالك', 'السعة', 'السعر', 'العمولة', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}`;
 }
 
+function serviceRefundAction(b) {
+  if (thawaniPayment(b.id)?.refund_status === 'processing') return pill('الاسترداد قيد المعالجة', 'warn');
+  const refundable = b.payment_status === 'paid' && (b.refund_status === 'due' || b.status === 'confirmed');
+  return refundable ? btn('استرداد', 'service-refund', { id: b.id }, 'danger') : '';
+}
+
 function bookings() {
   const d = state.data;
   const filter = state.filters.bookings || '';
@@ -751,12 +779,13 @@ function bookings() {
     `<tr><td>${h(b.id)}</td><td>${h(b.venue)}<small>${h(b.customer)}</small></td><td>${h(b.date)}</td><td>${money(b.total, b.currency)}</td>
      <td>${statusPill(BOOKING_STATUS, b.status)}${b.payment_review_status === 'pending_review' ? '<small>إيصال للمراجعة</small>' : ''}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`);
   const serviceRows = serviceList.items.map((b) =>
-    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}<small>${h(b.customer_name)}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}</td></tr>`);
+    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}<small>${h(b.customer_name)}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}</td>
+     <td>${serviceRefundAction(b)}</td></tr>`);
   return `${head('الحجوزات')}${chips([['', `الكل (${d.bookings.length})`], ...Object.entries(BOOKING_STATUS).map(([k, [label]]) => [k, `${label} (${d.bookings.filter((b) => b.status === k).length})`])], filter, 'filter-bookings')}
     ${searchBox('bookingSearch', 'البحث في الحجوزات', 'رقم الحجز أو القاعة أو العميل أو التاريخ')}
     ${total > d.bookings.length ? `<p class="list-note"><span>تعرض القائمة ويشمل البحث أحدث الحجوزات فقط:</span> <b dir="ltr">${d.bookings.length} / ${total}</b></p>` : ''}
     ${panel('', table(['الرقم', 'القاعة والعميل', 'التاريخ', 'الإجمالي', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}
-    ${panel('حجوزات الخدمات', table(['الخدمة', 'المزوّد والعميل', 'التاريخ', 'السعر', 'الحالة'], serviceRows, 'لا توجد حجوزات خدمات.') + serviceList.pager)}`;
+    ${panel('حجوزات الخدمات', table(['الخدمة', 'المزوّد والعميل', 'التاريخ', 'السعر', 'الحالة', ''], serviceRows, 'لا توجد حجوزات خدمات.') + serviceList.pager)}`;
 }
 
 function users() {
@@ -1036,14 +1065,30 @@ function providers() {
        <td class="actions">${btn('اعتماد', 'approve-service-review', { id: item.booking_id }, 'primary')}${btn('رفض', 'reject-service-review', { id: item.booking_id }, 'danger')}</td></tr>`), 'لا توجد تقييمات بانتظار الاعتماد.'))}`;
 }
 
+function thawaniPanel() {
+  const { configured = false, enabled = false, live = false, simulated_paid: simulated = 0 } = state.thawani || {};
+  return panel(live ? 'ثواني - دفع حقيقي' : 'ثواني - بيئة الاختبار', `<p>${configured ? pill('المفاتيح محفوظة', 'ok') : pill('المفاتيح غير محفوظة', 'warn')}</p>
+      <p>${enabled ? pill('الدفع عبر ثواني مفعّل', 'ok') : pill('الدفع عبر ثواني متوقف', 'warn')}</p>
+      <p>${live ? 'عند التفعيل يدفع العميل حجوزات القاعات والخدمات بالبطاقة في صفحة ثواني، وتُخصم أموال حقيقية.' : 'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجوزات القاعات والخدمات. لا تُحصَّل أموال حقيقية.'}</p>
+      ${simulated ? `<p>${pill('تنبيه', 'warn')} <span>حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها. لا تحوّل مستحقاتها:</span> <b>${h(simulated)}</b></p>` : ''}
+      <button class="btn" type="button" data-action="configure-thawani">إعداد مفاتيح ثواني</button>
+      ${configured ? `${btn('اختبار الاتصال', 'test-thawani', {})}${btn(enabled ? 'إيقاف الدفع عبر ثواني' : 'تفعيل الدفع عبر ثواني', 'toggle-thawani', { enable: enabled ? '0' : '1' })}` : ''}`);
+}
+
+/** Money Thawani collected without a matching booking: late or different from the amount asked for. */
+function unappliedPayments() {
+  const items = (state.data.thawaniPayments || []).filter((item) => item.status !== 'paid');
+  if (!items.length) return '';
+  return panel('دفعات تحتاج إرجاعًا', table(['الحجز', 'المبلغ', 'السبب', 'التاريخ', ''], items.map((item) =>
+    `<tr><td>${h(item.booking_id)}</td><td>${money(item.amount, 'OMR')}</td><td>${item.status === 'late' ? 'وصلت بعد إغلاق الحجز' : 'لا تطابق مبلغ الحجز'}</td><td>${h(String(item.paid_at).slice(0, 10))}</td>
+     <td>${item.refund_status === 'done' ? pill('أُعيد المبلغ', 'ok') : item.refund_status === 'processing' ? pill('الاسترداد قيد المعالجة', 'warn') : btn('إرجاع المبلغ', 'refund-unapplied', { id: item.session_id }, 'danger')}</td></tr>`)));
+}
+
 function payments() {
   const d = state.data;
   return `${head('بوابات وعمليات الدفع', '<button class="btn primary" type="button" data-action="new-gateway">بوابة جديدة</button>')}
-    ${panel('ثواني - بيئة الاختبار', `<p>${state.thawani?.configured ? pill('المفاتيح التجريبية محفوظة', 'ok') : pill('المفاتيح التجريبية غير محفوظة', 'warn')}</p>
-      <p>${d.platformSettings.thawani_checkout ? pill('الدفع عبر ثواني مفعّل (بيئة الاختبار)', 'ok') : pill('الدفع عبر ثواني متوقف', 'warn')}</p>
-      <p>عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجز القاعة بالبطاقة. لا تُحصَّل أموال حقيقية.</p>
-      <button class="btn" type="button" data-action="configure-thawani-sandbox">إعداد مفاتيح ثواني التجريبية</button>
-      ${state.thawani?.configured ? `${btn('اختبار الاتصال', 'test-thawani', {})}${btn(d.platformSettings.thawani_checkout ? 'إيقاف الدفع عبر ثواني' : 'تفعيل الدفع عبر ثواني', 'toggle-thawani', { enable: d.platformSettings.thawani_checkout ? '0' : '1' })}` : ''}`)}
+    ${thawaniPanel()}
+    ${unappliedPayments()}
     ${panel('بوابات الدفع', table(['الاسم', 'النوع', 'الحالة', ''], d.paymentGateways.map((g) =>
       `<tr><td>${h(g.name)}</td><td>${h(GATEWAYS[g.provider] || g.provider)}</td><td>${g.active ? pill('مفعّلة', 'ok') : pill('متوقفة', 'warn')}</td>
        <td class="actions">${btn(g.active ? 'إيقاف' : 'تفعيل', 'toggle-gateway', { id: g.id, active: g.active ? '0' : '1' })}${btn('حذف', 'delete-gateway', { id: g.id }, 'danger')}</td></tr>`), 'لا توجد بوابات.'))}
@@ -1153,13 +1198,32 @@ function bookingDialog(id) {
   if (b.payment_method === 'bank_transfer' && b.payment_review_status === 'pending_review') actions.push(btn('قبول الإيصال', 'b-verify', { id }, 'primary'), btn('رفض الإيصال', 'b-reject-payment', { id }));
   if (b.status === 'confirmed' && b.deposit_status === 'awaiting_owner' && !owned) actions.push(btn('إرجاع التأمين كاملًا', 'b-deposit-approve', { id }), btn('اعتراض على التأمين', 'b-deposit-object', { id }));
   if (b.deposit_status === 'disputed') actions.push(btn('مراجعة اعتراض التأمين', 'b-deposit-review', { id }, 'primary'));
-  if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn('تسجيل الإرجاع التجريبي', 'b-record-refund', { id }, 'primary'));
-  if (b.payment_status === 'paid' && !(b.deposit > 0)) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
+  const online = thawaniPayment(id);
+  if (online?.refund_status === 'processing') actions.push(pill('الاسترداد قيد المعالجة', 'warn'));
+  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn(online ? 'إرجاع المبلغ إلى البطاقة' : 'تسجيل الإرجاع التجريبي', online ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
+  else if (b.payment_status === 'paid' && (!(b.deposit > 0) || (online && b.deposit_status === 'awaiting_owner'))) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
   openDialog({
     title: `الحجز ${b.id}`,
     body: `<dl class="kv">${kv.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join('')}</dl>
       ${b.payment_receipt && b.payment_review_status ? `<p>إيصال التحويل:</p><img class="receipt" src="${h(b.payment_receipt)}" alt="إيصال التحويل" />` : ''}
       <div class="actions" style="margin-top:12px">${actions.join('') || '<span class="empty">لا توجد إجراءات متاحة.</span>'}</div>`,
+  });
+}
+
+/** Says plainly whether money will move before an administrator confirms. */
+function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true }) {
+  openDialog({
+    title,
+    body: `<p><span>المبلغ</span>: <b>${money(amount, currency)}</b></p>
+      <p>${online ? (livePayments() ? 'سيُعاد المبلغ فعليًا إلى بطاقة العميل عبر ثواني. لا يمكن التراجع بعد التأكيد.' : 'سيُرسل الاسترداد إلى بيئة ثواني التجريبية.')
+        : bank ? 'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.' : 'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.'}</p>
+      ${askForReason ? field({ name: 'reason', label: 'سبب الاسترداد (5 أحرف على الأقل)', type: 'textarea', required: true, rows: 3 }) : ''}`,
+    submit: 'تأكيد الاسترداد',
+    preventCloseWhileSubmitting: true,
+    onSubmit: async (form) => {
+      const result = await post(path, { ...body, ...(askForReason ? { reason: String(form.get('reason')).trim() } : {}) });
+      toast(result.status === 'processing' ? 'أُرسل الاسترداد إلى ثواني وهو قيد المعالجة.' : result.status === 'done' ? 'أُعيد المبلغ إلى بطاقة العميل.' : 'سُجل الاسترداد.');
+    },
   });
 }
 
@@ -1518,7 +1582,7 @@ const handlers = {
     printWindow.document.close();
   },
   nav: async ({ page }) => {
-    const thawani = page === 'payments' ? await api('/api/admin/thawani/sandbox') : null;
+    const thawani = page === 'payments' ? await api('/api/admin/thawani/credentials') : null;
     state.page = page;
     state.listPages = {};
     state.thawani = thawani;
@@ -1577,19 +1641,24 @@ const handlers = {
     `/api/admin/owner-applications/${encodeURIComponent(id)}/reject`,
   ),
   'test-thawani': () => act(() => post('/api/admin/thawani/test'), 'نجح الاتصال بثواني.'),
-  'toggle-thawani': ({ enable }) => act(() => api('/api/admin/settings', { method: 'PUT', body: { thawani_checkout: enable === '1' } }), 'تم تحديث الدفع عبر ثواني.'),
-  'configure-thawani-sandbox': async () => {
-    const status = await api('/api/admin/thawani/sandbox');
+  'toggle-thawani': ({ enable }) => {
+    const { setting, live } = state.thawani;
+    const save = () => api('/api/admin/settings', { method: 'PUT', body: { [setting]: enable === '1' } });
+    if (live && enable === '1') return confirmDialog('بعد التفعيل تُخصم أموال حقيقية من بطاقات العملاء. هل تريد المتابعة؟', save, 'تفعيل الدفع الحقيقي');
+    return act(save, 'تم تحديث الدفع عبر ثواني.');
+  },
+  'configure-thawani': async () => {
+    const status = await api('/api/admin/thawani/credentials');
     openDialog({
-      title: 'إعداد مفاتيح ثواني التجريبية',
-      body: `<p>${status.configured ? 'تم حفظ مفاتيح تجريبية مسبقاً. أدخل المفتاحين لاستبدالهما.' : 'لم تحفظ مفاتيح تجريبية بعد.'}</p>
-        <p>لا تستخدم مفاتيح الإنتاج. بعد الحفظ استخدم اختبار الاتصال ثم فعّل الدفع.</p>
+      title: status.live ? 'إعداد مفاتيح ثواني الحقيقية' : 'إعداد مفاتيح ثواني التجريبية',
+      body: `<p>${status.configured ? 'المفاتيح محفوظة مسبقًا. أدخل المفتاحين لاستبدالهما.' : 'لم تُحفظ المفاتيح بعد.'}</p>
+        <p>${status.live ? 'انسخ مفاتيح الإنتاج من بوابة تاجر ثواني. تُحفظ مشفّرة ولا تُعرض مرة أخرى.' : 'لا تستخدم مفاتيح الإنتاج. بعد الحفظ استخدم اختبار الاتصال ثم فعّل الدفع.'}</p>
         ${status.encryption_configured ? '' : '<p class="form-error">يجب إعداد مفتاح التشفير على الخادم أولاً.</p>'}
-        <label class="field"><span>المفتاح العام التجريبي *</span><input name="public_key" autocomplete="off" required /></label>
-        <label class="field"><span>المفتاح السري التجريبي *</span><input name="secret_key" type="password" autocomplete="new-password" required /></label>`,
-      successMessage: 'تم حفظ مفاتيح ثواني التجريبية.',
+        <label class="field"><span>المفتاح العام (Publishable Key) *</span><input name="public_key" autocomplete="off" required /></label>
+        <label class="field"><span>المفتاح السري (Secret Key) *</span><input name="secret_key" type="password" autocomplete="new-password" required /></label>`,
+      successMessage: 'تم حفظ مفاتيح ثواني.',
       onSubmit: async (form) => {
-        await api('/api/admin/thawani/sandbox', {
+        await api('/api/admin/thawani/credentials', {
           method: 'PUT',
           body: { public_key: String(form.get('public_key')).trim(), secret_key: String(form.get('secret_key')).trim() },
         });
@@ -1895,7 +1964,22 @@ const handlers = {
   'b-reject': ({ id }) => askReason('رفض الطلب', 'سبب الرفض (5 أحرف على الأقل)', `/api/bookings/${id}/reject`),
   'b-verify': ({ id }) => { $('#dialog').close(); act(() => post(`/api/bookings/${id}/verify-payment`), 'تم قبول الإيصال.'); },
   'b-reject-payment': ({ id }) => askReason('رفض الإيصال', 'سبب رفض الإيصال', `/api/bookings/${id}/reject-payment`),
-  'b-refund': ({ id }) => askReason('استرداد الحجز', 'سبب الاسترداد', `/api/bookings/${id}/refund`),
+  'b-refund': ({ id }) => {
+    const b = state.data.bookings.find((item) => item.id === id);
+    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer' });
+  },
+  'b-return-due': ({ id }) => {
+    const b = state.data.bookings.find((item) => item.id === id);
+    refundDialog({ title: 'إرجاع المبلغ المستحق', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online: true, askForReason: false });
+  },
+  'service-refund': ({ id }) => {
+    const b = state.data.serviceBookings.find((item) => item.id === id);
+    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id) });
+  },
+  'refund-unapplied': ({ id }) => {
+    const item = state.data.thawaniPayments.find((payment) => payment.session_id === id);
+    refundDialog({ title: 'إرجاع دفعة', amount: item.amount, path: '/api/admin/thawani/refund', body: { session_id: id }, online: true });
+  },
   'b-deposit-approve': ({ id }) => confirmDialog('الموافقة على إرجاع التأمين كاملًا للعميل؟', () => post(`/api/bookings/${id}/deposit-owner`, { decision: 'approve' })),
   'b-deposit-object': ({ id }) => amountReasonDialog('اعتراض على التأمين', 'مبلغ الضرر', (amount, reason) => post(`/api/bookings/${id}/deposit-owner`, { decision: 'object', amount, reason })),
   'b-deposit-review': ({ id }) => amountReasonDialog('قرار الإدارة في الاعتراض', 'المبلغ المخصوم', (amount, reason) => post(`/api/bookings/${id}/deposit-review`, { amount, reason })),
@@ -1915,7 +1999,7 @@ const handlers = {
   'service-payout': ({ id }) => {
     const b = state.data.serviceBalances.find((x) => x.provider_id === id);
     simpleDialog(`تحويل لمقدم الخدمة ${b.provider_name}`, [
-      { name: 'amount', label: `المبلغ (المتبقي ${b.remaining})`, type: 'number', step: '0.01', required: true }, { name: 'reference', label: 'المرجع التجريبي', required: true },
+      { name: 'amount', label: `المبلغ (المتبقي ${b.remaining})`, type: 'number', step: '0.01', required: true }, { name: 'reference', label: 'مرجع التحويل', required: true },
     ], (v) => post('/api/service-payouts', { provider_id: id, amount: Number(v.amount), reference: v.reference }), 'تسجيل');
   },
   'new-type': () => simpleDialog('نوع جديد', [{ name: 'name', label: 'اسم النوع', required: true }], (v) => post('/api/venue-types', { name: v.name })),

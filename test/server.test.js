@@ -2409,15 +2409,15 @@ test('Thawani sandbox credentials are encrypted and restricted to administrators
     method: 'POST', body: { name: 'عميل', email: 'thawani-customer@example.test', password: 'customer-passphrase-2026', role: 'customer' },
   });
   const credentials = { public_key: 'sandbox-public-key', secret_key: 'sandbox-secret-key' };
-  assert.equal((await customer.request('/api/admin/thawani/sandbox')).status, 403);
-  assert.equal((await customer.request('/api/admin/thawani/sandbox', { method: 'PUT', body: credentials })).status, 403);
-  assert.equal((await admin.request('/api/admin/thawani/sandbox', { method: 'PUT', body: credentials, omitCsrf: true })).status, 403);
-  assert.equal((await admin.request('/api/admin/thawani/sandbox')).body.configured, false);
-  const saved = await admin.request('/api/admin/thawani/sandbox', { method: 'PUT', body: credentials });
+  assert.equal((await customer.request('/api/admin/thawani/credentials')).status, 403);
+  assert.equal((await customer.request('/api/admin/thawani/credentials', { method: 'PUT', body: credentials })).status, 403);
+  assert.equal((await admin.request('/api/admin/thawani/credentials', { method: 'PUT', body: credentials, omitCsrf: true })).status, 403);
+  assert.equal((await admin.request('/api/admin/thawani/credentials')).body.configured, false);
+  const saved = await admin.request('/api/admin/thawani/credentials', { method: 'PUT', body: credentials });
   assert.equal(saved.status, 200);
   assert.equal(saved.body.configured, true);
   assert.equal(JSON.stringify(saved.body).includes(credentials.secret_key), false);
-  assert.equal(JSON.stringify((await admin.request('/api/admin/thawani/sandbox')).body).includes(credentials.public_key), false);
+  assert.equal(JSON.stringify((await admin.request('/api/admin/thawani/credentials')).body).includes(credentials.public_key), false);
   const stored = JSON.stringify(fixture.db.prepare('SELECT * FROM thawani_sandbox_credentials').get());
   assert.equal(stored.includes(credentials.public_key), false);
   assert.equal(stored.includes(credentials.secret_key), false);
@@ -2425,8 +2425,8 @@ test('Thawani sandbox credentials are encrypted and restricted to administrators
   assert.throws(() => wrongKey.status(), { code: 'thawani_credentials_unavailable' });
   assert.throws(() => wrongKey.save('replacement-public', 'replacement-secret', new Date().toISOString()),
     { code: 'thawani_credentials_unavailable' });
-  assert.equal((await admin.request('/api/admin/thawani/sandbox')).body.configured, true);
-  assert.equal((await admin.request('/api/admin/thawani/sandbox', {
+  assert.equal((await admin.request('/api/admin/thawani/credentials')).body.configured, true);
+  assert.equal((await admin.request('/api/admin/thawani/credentials', {
     method: 'PUT', body: { ...credentials, secret_key: '' },
   })).status, 400);
 });
@@ -2436,8 +2436,8 @@ test('Thawani sandbox credentials require a server encryption key', async (t) =>
   t.after(fixture.close);
   const admin = fixture.client();
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  assert.equal((await admin.request('/api/admin/thawani/sandbox')).body.encryption_configured, false);
-  const saved = await admin.request('/api/admin/thawani/sandbox', {
+  assert.equal((await admin.request('/api/admin/thawani/credentials')).body.encryption_configured, false);
+  const saved = await admin.request('/api/admin/thawani/credentials', {
     method: 'PUT', body: { public_key: 'test-public', secret_key: 'test-secret' },
   });
   assert.equal(saved.status, 503);
