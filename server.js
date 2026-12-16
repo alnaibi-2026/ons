@@ -3062,6 +3062,8 @@ export async function createRiwaqApp({
         httpErrorIf(!serviceId, 400, 'معرّف الخدمة مطلوب.', 'invalid_service');
         const existing = db.prepare('SELECT id,name FROM provider_services WHERE id=? AND provider_id=?').get(serviceId, providerId);
         httpErrorIf(!existing, 404, 'الخدمة غير موجودة.', 'not_found');
+        httpErrorIf(db.prepare('SELECT 1 FROM service_bookings WHERE service_id=? LIMIT 1').get(serviceId),
+          409, 'على هذه الخدمة حجوزات سابقة، فلا يمكن حذفها. عطّلها لتختفي عن العملاء.', 'service_has_bookings');
         dbTransaction(db, () => {
           db.prepare('DELETE FROM provider_services WHERE id=?').run(serviceId);
           saveAudit(db, user.id, `حذف خدمة مقدم المناسبات ${existing.name}`);

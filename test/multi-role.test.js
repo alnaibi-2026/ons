@@ -195,6 +195,11 @@ test('services of providers added by the administrator are visible, and older pr
   assert.equal((await f.admin(`/api/admin/providers/${registered.id}`, { approved: true }, 'PATCH')).status, 200);
   assert.deepEqual(await visible(), ['تصوير أ', 'تصوير ب']);
   assert.equal((await request()).status, 201);
+  const route = (id) => `/api/admin/providers/${id === hidden.id ? registered.id : created.body.id}/services/${id}`;
+  const unused = f.app.db.prepare('SELECT id FROM provider_services WHERE provider_id=?').get(created.body.id);
+  assert.equal((await f.admin(route(hidden.id), undefined, 'DELETE')).body.code, 'service_has_bookings');
+  assert.equal((await f.admin(route(unused.id), undefined, 'DELETE')).status, 200);
+  assert.deepEqual(await visible(), ['تصوير ب']);
 });
 
 test('demo accounts cannot book, apply or delete themselves through the customer workspace', async (t) => {

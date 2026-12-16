@@ -6,6 +6,10 @@
 
 const LANGUAGE_KEY = 'ons.language';
 const ENGLISH = {
+  'إضافة وإدارة الخدمات': 'Add & manage services',
+  'لا توجد خدمات مطابقة.': 'No matching services.',
+  'الخدمات': 'Services',
+  'على هذه الخدمة حجوزات سابقة، فلا يمكن حذفها. عطّلها لتختفي عن العملاء.': 'This service has past bookings and cannot be deleted. Disable it to hide it from customers.',
   'مقدمو الخدمات': 'Service providers',
   'الحسابات والصلاحيات': 'Accounts & permissions',
   'إعدادات النظام': 'System settings',
@@ -979,6 +983,14 @@ function hiddenServiceReason(service) {
   return service.active ? '' : 'الخدمة متوقفة';
 }
 
+function servicesTable(services, emptyText, withProvider = false) {
+  return table(['الخدمة', ...(withProvider ? ['المقدم'] : []), 'التصنيف', 'السعر', 'الحالة', 'الإجراء'], services.map((s) =>
+    `<tr><td><strong>${h(s.name)}</strong><small>${h(s.description || '')}</small></td>${withProvider ? `<td>${h(s.provider_name)}</td>` : ''}
+     <td>${h(PROVIDER_CATEGORY_LABELS[s.category] || s.category)}</td><td>${money(s.price, 'OMR')}</td>
+     <td>${hiddenServiceReason(s) ? `${pill('لا تظهر للعملاء', 'bad')}<small>${h(hiddenServiceReason(s))}</small>` : pill('ظاهرة للعملاء', 'ok')}</td>
+     <td class="actions">${btn('تعديل', 'edit-provider-service', { provider: s.provider_id, service: s.id })}${btn(s.active ? 'تعطيل' : 'تفعيل', 'toggle-provider-service', { provider: s.provider_id, service: s.id, active: s.active ? '0' : '1' }, s.active ? 'danger' : 'primary')}${btn('حذف', 'delete-provider-service', { provider: s.provider_id, service: s.id }, 'danger')}</td></tr>`), emptyText);
+}
+
 function providerApplicationsPanel() {
   const applications = state.data.providerApplications || [];
   return panel(`طلبات مقدمي الخدمات (${applications.filter((item) => item.status === 'pending').length})`, table(['المتقدم', 'التخصص', 'البنك والحساب', 'السجل التجاري', 'الحالة', ''], applications.map((a) =>
@@ -995,6 +1007,8 @@ function providers() {
   const q = String(state.filters.providerSearch || '').trim().toLowerCase();
   const providersList = d.providerCommissions.filter((p) =>
     !q || `${p.name} ${p.email || ''} ${p.phone || ''}`.toLowerCase().includes(q));
+  const serviceList = paginate('services', d.providerServices.filter((item) =>
+    !q || `${item.name} ${item.provider_name || ''} ${item.provider_email || ''}`.toLowerCase().includes(q)));
   const pendingPortfolio = (d.providerPortfolio || []).filter((item) => item.status === 'pending');
   const pendingReviews = (d.serviceReviewModeration || []).filter((item) => item.status === 'pending');
   return `${head('مقدمو الخدمات', '<button class="btn" type="button" data-action="manage-provider-categories">إدارة التخصصات</button><button class="btn primary" type="button" data-action="new-provider">إضافة مقدم خدمة</button>')}
@@ -1011,8 +1025,9 @@ function providers() {
         <td>${h(p.services_count || 0)} إجمالي${p.active_services_count ? ` · ${h(p.active_services_count)} نشطة` : ''}${hidden.length ? `<small>${h(hidden.length)} لا تظهر للعملاء: ${reasons.map(h).join('، ')}</small>` : !services.length && missingRate ? '<small>لا توجد نسبة عمولة للمقدم</small>' : ''}</td>
         <td>${p.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
         <td class="actions">${missingRate ? btn('اعتماد المقدم', 'approve-provider', { id: p.id }, 'primary') : ''}${btn('تعديل', 'edit-provider', { id: p.id })}${btn(p.active ? 'تعطيل' : 'تفعيل', 'toggle-provider', { id: p.id, active: p.active ? '0' : '1' }, p.active ? 'danger' : 'primary')}
-        ${btn('الخدمات', 'provider-services', { id: p.id })}</td></tr>`;
+        ${btn('إضافة وإدارة الخدمات', 'provider-services', { id: p.id })}</td></tr>`;
     }), 'لا يوجد مقدمو خدمات مطابقون.'))}
+    ${panel(`الخدمات (${d.providerServices.length})`, servicesTable(serviceList.items, 'لا توجد خدمات مطابقة.', true) + serviceList.pager)}
     ${panel(`صور أعمال بانتظار الاعتماد (${pendingPortfolio.length})`, table(['المقدم', 'الصورة', 'الخدمة', ''], pendingPortfolio.map((item) =>
       `<tr><td>${h(item.provider_name)}</td><td><a href="${h(item.path)}" target="_blank" rel="noopener"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:90px;height:58px;object-fit:cover;border-radius:6px" /></a><small>${h(item.name)}</small></td>
        <td>${h(item.service_name || 'عام')}</td><td class="actions">${btn('اعتماد', 'approve-provider-portfolio', { id: item.id }, 'primary')}${btn('رفض', 'reject-provider-portfolio', { id: item.id }, 'danger')}</td></tr>`), 'لا توجد صور بانتظار الاعتماد.'))}
@@ -1796,13 +1811,15 @@ const handlers = {
   'reject-provider-portfolio': ({ id }) => askReason('رفض صورة أعمال', 'سبب الرفض', `/api/admin/provider-portfolio/${id}/reject`),
   'approve-service-review': ({ id }) => act(() => post(`/api/admin/service-reviews/${id}/approve`), 'تم اعتماد التقييم.'),
   'reject-service-review': ({ id }) => askReason('رفض تقييم الخدمة', 'سبب الرفض', `/api/admin/service-reviews/${id}/reject`),
-  'toggle-provider-service': ({ provider, service, active }) => act(
-    () => api(`/api/admin/providers/${provider}/services/${service}`, { method: 'PATCH', body: {
+  'toggle-provider-service': async ({ provider, service, active }) => {
+    const fromDialog = $('#dialog').open;
+    const saved = await act(() => api(`/api/admin/providers/${provider}/services/${service}`, { method: 'PATCH', body: {
       ...state.data.providerServices.find((item) => item.id === service),
       active: active === '1',
     } }),
-    active === '1' ? 'تم تفعيل الخدمة.' : 'تم تعطيل الخدمة.'
-  ),
+    active === '1' ? 'تم تفعيل الخدمة.' : 'تم تعطيل الخدمة.');
+    if (saved && fromDialog) handlers['provider-services']({ id: provider });
+  },
   'delete-provider-service': ({ provider, service }) => confirmDialog('حذف هذه الخدمة نهائيًا؟', () =>
     api(`/api/admin/providers/${provider}/services/${service}`, { method: 'DELETE' }), 'حذف'),
   'provider-services': ({ id }) => {
@@ -1811,12 +1828,7 @@ const handlers = {
     openDialog({
       title: `خدمات ${p?.name || 'مقدم الخدمة'}`,
       body: `<div class="settings-actions" style="position:static;margin-bottom:12px">${btn('إضافة خدمة', 'new-provider-service', { id }, 'primary')}</div>
-      ${table(['الخدمة', 'التصنيف', 'السعر', 'الحالة', 'الإجراء'], services.map((s) =>
-        `<tr><td><strong>${h(s.name)}</strong><small>${h(s.description || '')}</small></td>
-         <td>${h(PROVIDER_CATEGORY_LABELS[s.category] || s.category)}</td><td>${money(s.price, 'OMR')}</td>
-         <td>${hiddenServiceReason(s) ? `${pill('لا تظهر للعملاء', 'bad')}<small>${h(hiddenServiceReason(s))}</small>` : pill('ظاهرة للعملاء', 'ok')}</td>
-         <td class="actions">${btn('تعديل', 'edit-provider-service', { provider: id, service: s.id })}${btn(s.active ? 'تعطيل' : 'تفعيل', 'toggle-provider-service', { provider: id, service: s.id, active: s.active ? '0' : '1' }, s.active ? 'danger' : 'primary')}${btn('حذف', 'delete-provider-service', { provider: id, service: s.id }, 'danger')}</td></tr>`),
-      'لا توجد خدمات مسجلة لهذا المقدم.')}`,
+      ${servicesTable(services, 'لا توجد خدمات مسجلة لهذا المقدم.')}`,
     });
   },
   'new-user': () => openDialog({
@@ -1968,6 +1980,7 @@ document.addEventListener('input', (event) => {
   }
   if (event.target.matches('[data-provider-search]')) {
     state.filters.providerSearch = event.target.value;
+    state.listPages = {};
     const cursor = event.target.selectionStart;
     render();
     const replacement = $('[data-provider-search]');
