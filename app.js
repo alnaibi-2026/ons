@@ -4605,7 +4605,7 @@ function updateClientPages() {
 }
 
 updateClientPages();
-const splashDelay = linkedVenueId() || returnedPaymentId() ? null : new Promise((resolve) => window.setTimeout(resolve, 5000));
+const splashDelay = linkedVenueId() || returnedPaymentId() ? null : new Promise((resolve) => window.setTimeout(resolve, 1500));
 Promise.all([bootstrap(), splashDelay]).finally(() => {
   document.getElementById('splash-screen').hidden = true;
   document.querySelector('.app-shell').hidden = false;

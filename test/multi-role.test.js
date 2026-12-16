@@ -185,8 +185,16 @@ test('services of providers added by the administrator are visible, and older pr
   const registered = await f.register('p2@example.test', 'provider');
   await addService(registered.id, 'تصوير ب');
   assert.deepEqual(await visible(), ['تصوير أ']);
+  const hidden = f.app.db.prepare('SELECT * FROM provider_services WHERE provider_id=?').get(registered.id);
+  const request = () => customer.request('/api/service-bookings', {
+    service_id: hidden.id, date: '2030-03-01', service_name: hidden.name, description: hidden.description, vehicle_type: hidden.vehicle_type,
+    decoration_package: hidden.decoration_package, price: hidden.price, start: hidden.start, end: hidden.end,
+    cancellation_policy: hidden.cancellation_policy, cancellation_days: hidden.cancellation_days,
+  });
+  assert.equal((await request()).status, 404, 'a provider awaiting approval cannot be booked by service id');
   assert.equal((await f.admin(`/api/admin/providers/${registered.id}`, { approved: true }, 'PATCH')).status, 200);
   assert.deepEqual(await visible(), ['تصوير أ', 'تصوير ب']);
+  assert.equal((await request()).status, 201);
 });
 
 test('demo accounts cannot book, apply or delete themselves through the customer workspace', async (t) => {

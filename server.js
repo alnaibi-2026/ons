@@ -9,6 +9,7 @@ import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterp
 import { createThawaniCredentialStore, ensureThawaniSchema } from './enterprise/thawani.js';
 import { HttpError } from './http-error.js';
 import { sendEmail, sendEmailOtp, sendTwilioSms } from './messaging.js';
+import { backupDatabase } from './database-backup.js';
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
 import { findPublicVenue, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath } from './public-pages.js';
@@ -555,6 +556,22 @@ function seedInitialData(db) {
   for (const venue of INITIAL_VENUES) {
     insertVenue.run(venue.id, nextVenueNumber(db), inferOmanGovernorate(venue.city), venue.name, venue.city, venue.area, venue.capacity, venue.price, venue.rating, venue.reviews, venue.type, JSON.stringify(venue.features), venue.market_code, timestamp, timestamp);
   }
+}
+
+/** Takes the built-in sample venues off the public site once; an administrator can still publish them again. */
+function hideSampleVenues(db) {
+  if (db.prepare("SELECT 1 FROM platform_settings WHERE key='sample_venues_hidden'").get()) return;
+  const samples = db.prepare("SELECT id FROM venues WHERE id IN (SELECT value FROM json_each(?)) OR id LIKE 'demo-hall-%'")
+    .all(JSON.stringify(INITIAL_VENUES.map((venue) => venue.id)));
+  dbTransaction(db, () => {
+    for (const { id } of samples) {
+      // The sample scores were never given by customers: keep only what real reviews add up to.
+      db.prepare(`UPDATE venues SET status='inactive',is_featured=0,updated_at=?,
+        rating=COALESCE((SELECT ROUND(AVG(rating),1) FROM reviews WHERE venue_id=venues.id),0),
+        reviews=(SELECT COUNT(*) FROM reviews WHERE venue_id=venues.id) WHERE id=?`).run(now(), id);
+    }
+    db.prepare("INSERT INTO platform_settings(key,value,updated_at) VALUES('sample_venues_hidden','true',?)").run(now());
+  });
 }
 
 async function passwordHash(password) {
@@ -1642,6 +1659,7 @@ export async function createRiwaqApp({
   },
   oneSignalFetch = fetch,
   emailSender = process.env.NODE_ENV === 'production' ? sendEmail : null,
+  hideSamples = process.env.NODE_ENV === 'production',
   paymentProvider,
   thawaniEncryptionKey = process.env.RIWAQ_THAWANI_ENCRYPTION_KEY,
   thawaniFetch = fetch,
@@ -1677,6 +1695,7 @@ export async function createRiwaqApp({
   const isDemoAccount = (userId) => Object.values(demoAccounts || {}).includes(userId);
   try {
     demoAccounts = await seedDemoAccounts(db, log);
+    if (hideSamples) hideSampleVenues(db);
     seedVenueTypes(db);
   } catch (error) {
     db.close();
@@ -2897,6 +2916,7 @@ export async function createRiwaqApp({
         const service = db.prepare(`SELECT s.*,ct.commission_rate AS category_commission_rate FROM provider_services s JOIN users u ON u.id=s.provider_id
           JOIN provider_categories pc ON pc.user_id=s.provider_id AND pc.category=s.category
           JOIN provider_category_types ct ON ct.key=s.category
+          JOIN provider_commissions c ON c.provider_id=s.provider_id
           WHERE s.id=? AND s.active=1 AND u.active=1`).get(body.service_id);
         httpErrorIf(!service, 404, 'الخدمة غير متاحة.', 'not_found');
         httpErrorIf(service.provider_id === user.id, 403, 'لا يمكنك حجز خدمتك الخاصة.', 'own_service');
@@ -4752,7 +4772,16 @@ export async function start() {
     console.log(`Ons is listening on ${host}:${port}`);
     console.log(`Payment mode: ${process.env.RIWAQ_PAYMENT_MODE === 'external' ? 'external' : 'sandbox (no real charges)'}.`);
   });
-  const close = () => server.close(() => db.close());
+  const backup = () => backupDatabase(db, path.join(dataDirectory, 'backups'))
+    .then((name) => { if (name) console.log(`Database backup saved: ${name}`); })
+    .catch((error) => console.error('Database backup failed:', error.message));
+  backup();
+  const backupTimer = setInterval(backup, 60 * 60 * 1000);
+  backupTimer.unref();
+  const close = () => {
+    clearInterval(backupTimer);
+    server.close(() => db.close());
+  };
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
 }
