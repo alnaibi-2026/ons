@@ -944,8 +944,14 @@ function audit() {
 }
 
 function render() {
+  // The whole layout is rebuilt, so keep the sidebar where the administrator left it.
+  const sidebarScroll = $('.sidebar')?.scrollTop || 0;
   $('#app').innerHTML = state.user && state.data ? layoutView() : loginView();
   translateTree($('#app'));
+  const sidebar = $('.sidebar');
+  if (!sidebar) return;
+  sidebar.scrollTop = sidebarScroll;
+  $('.nav button.active')?.scrollIntoView({ block: 'nearest' });
 }
 
 // ---------- dialogs ----------
