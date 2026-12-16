@@ -2,6 +2,14 @@
 
 (() => {
   const translations = new Map(Object.entries({
+    'مرحبًا بك في ': 'Welcome to ',
+    'الموقع في وضع الصيانة': 'The site is under maintenance',
+    'يرجى المحاولة لاحقًا.': 'Please try again later.',
+    'الإلغاء غير متاح لهذا الحجز.': 'Cancellation is not available for this booking.',
+    'الإلغاء غير متاح للحجوزات الجديدة.': 'Cancellation is not available for new bookings.',
+    'حجز الخدمات متوقف حاليًا.': 'Service booking is currently unavailable.',
+    'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع.': 'Your request was automatically approved and is ready for payment.',
+    'بريد الدعم:': 'Support email:',
     'أنس': 'Ons',
     'لكل مناسبة، مكان يليق بها': 'A place for every occasion',
     'حيث تبدأ حكاية الفرح': 'Where every celebration begins',
@@ -23,6 +31,27 @@
     'الإعدادات': 'Settings',
     'الحجوزات': 'Bookings',
     'القاعات': 'Venues',
+    'الصور الحالية': 'Current images',
+    'صورة الغلاف الحالية': 'Current cover image',
+    'صور المعرض الحالية': 'Current gallery images',
+    'حذف الصورة': 'Delete image',
+    'تم حذف الصورة.': 'Image deleted.',
+    'هل تريد حذف هذه الصورة؟ يُحفظ الحذف فورًا.': 'Delete this image? The deletion takes effect immediately.',
+    'هل تريد طلب حذف هذه الصورة؟ لن يُنشر الحذف قبل موافقة المدير.': 'Request deletion of this image? It will remain published until an administrator approves.',
+    'مسودة غير مرسلة': 'Unsubmitted draft',
+    'التعديلات بانتظار الموافقة': 'Changes awaiting approval',
+    'أكمل التعديلات واحفظها لإرسالها للمراجعة.': 'Complete and save your changes to submit them for review.',
+    'تبقى البيانات المنشورة دون تغيير حتى موافقة المدير.': 'Published information stays unchanged until administrator approval.',
+    'إلغاء التعديلات': 'Discard changes',
+    'ستُحذف التعديلات غير المعتمدة وتبقى بيانات القاعة المنشورة كما هي.': 'Unapproved changes will be discarded; the published venue stays unchanged.',
+    'أُلغيت التعديلات غير المعتمدة.': 'Unapproved changes discarded.',
+    'يوجد رفع جارٍ أو متعثر.': 'An upload is in progress or stalled.',
+    'إلغاء الرفع': 'Cancel uploads',
+    'ستُلغى عمليات الرفع الجارية أو المتعطلة لهذه القاعة.': 'In-progress or stalled uploads for this venue will be cancelled.',
+    'أُلغيت عمليات الرفع.': 'Uploads cancelled.',
+    'أُضيف الحذف إلى المسودة؛ احفظ النموذج لإرسالها.': 'The deletion is in the draft; save the form to submit it.',
+    'أُرسل طلب حذف الصورة للمراجعة.': 'The image deletion was submitted for review.',
+    'أُرسلت التعديلات للمراجعة؛ تبقى النسخة المنشورة كما هي حتى الاعتماد.': 'Changes submitted for review; the published version remains unchanged until approval.',
     'الإعلانات': 'Ads',
     'العملاء': 'Customers',
     'المدفوعات والتسويات': 'Payments & settlements',
@@ -880,9 +909,9 @@
     });
   }
 
-  function setLanguage(nextLanguage) {
+  function setLanguage(nextLanguage, persist = true) {
     language = nextLanguage === 'en' ? 'en' : 'ar';
-    localStorage.setItem('ons.language', language);
+    if (persist) localStorage.setItem('ons.language', language);
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'en' ? 'ltr' : 'rtl';
     document.documentElement.dataset.language = language;

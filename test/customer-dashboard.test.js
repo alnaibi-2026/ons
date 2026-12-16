@@ -49,6 +49,158 @@ test('customer overview appears in My Bookings instead of Discover', async () =>
   assert.doesNotMatch(discoverPage, /customer-overview/);
 });
 
+test('customer settings expose the owner application status and approved workspace switch', async () => {
+  const context = await customerApp();
+  context.localStorage = { getItem: () => null };
+  context.window.onsI18n.getLanguage = () => 'ar';
+  vm.runInContext(`
+    state.user = { id: 'customer-1', role: 'customer', name: 'Customer', email: 'customer@example.test' };
+    state.data = { markets: [], notifications: [], venues: [], bookings: [] };
+    state.ownerApplication = null;
+    state.ownerRoleAvailable = false;
+  `, context);
+
+  let html = vm.runInContext('renderCustomerSettings()', context);
+  assert.match(html, /data-action="owner-application"/);
+  assert.match(html, /باستخدام حسابك الحالي/);
+
+  vm.runInContext(`state.ownerApplication = { status: 'pending', rejection_reason: '' }; state.ownerApplicationImageCount = 2;`, context);
+  html = vm.runInContext('renderCustomerSettings()', context);
+  assert.match(html, /قيد مراجعة الإدارة/);
+  assert.match(html, /data-action="owner-application-images"/);
+  assert.match(html, /2 من 8/);
+  assert.doesNotMatch(html, /data-action="owner-application"/);
+
+  vm.runInContext(`state.ownerApplication = { status: 'approved', rejection_reason: '' }; state.ownerRoleAvailable = true;`, context);
+  html = vm.runInContext('renderCustomerSettings()', context);
+  assert.match(html, /data-action="switch-role" data-role="owner"/);
+});
+
+test('owner venue cards show incomplete approval drafts without placeholder prices or capacity', async () => {
+  const context = await customerApp();
+  vm.runInContext(`
+    state.user = { id: 'owner-1', role: 'owner' };
+    state.data = { favorites: [], markets: [] };
+    state.compareVenueIds = [];
+    state.search = '';
+  `, context);
+
+  const html = vm.runInContext(`venueCard({
+    id: 'draft-1', name: 'قاعة سمير', city: 'السيب', governorate: 'مسقط', area: 'الموالح',
+    type: 'قاعة مناسبات', image: '', features: [], status: 'review', setup_complete: false,
+    rating: 0, reviews: 0, capacity: 1, price: 1, market_code: 'OM', latitude: 23, longitude: 58,
+  })`, context);
+  assert.match(html, /أكمل بيانات القاعة/);
+  assert.match(html, /أكمل السعة/);
+  assert.match(html, /أكمل السعر/);
+  assert.doesNotMatch(html, /حتى 1 ضيف|1 OMR/);
+});
+
+test('owner submits a venue revision only after all selected files upload', async () => {
+  const context = await customerApp();
+  context.File = File;
+  context.document.getElementById = () => null;
+  context.document.querySelector = () => null;
+  context.document.querySelectorAll = () => [];
+  vm.runInContext(`
+    state.user = { id: 'owner-1', role: 'owner' };
+    state.data = { markets: [{ code: 'OM', active: true }], venueTypes: [] };
+    openDialog = (options) => { globalThis.editor = options; };
+    initializeVenueMapPicker = () => {};
+    closeDialog = () => {};
+    refresh = async () => {};
+    fileToDataUrl = async () => 'data:image/png;base64,test';
+    globalThis.calls = [];
+    api = async (path, options) => {
+      calls.push({ path, body: options.body });
+      if (path.endsWith('/edit/submit')) return {};
+      if (path.endsWith('/image')) return { edit_revision: 'cover-revision' };
+      if (path.endsWith('/media')) return { edit_revision: 'file-revision' };
+      return { venue: { id: 'venue-1' }, edit_revision: 'data-revision' };
+    };
+    addOrEditVenue({ id: 'venue-1', name: 'Hall', status: 'active', type: 'Hall', city: 'City', area: 'Area',
+      features: [], image: '', media: [], market_code: 'OM', packages: [{ name: 'Basic', price: 250 }] });
+  `, context);
+  const values = {
+    name: 'Hall', governorate: 'مسقط', city: 'السيب', area: 'Area', type: 'Hall', market_code: 'OM',
+    booking_start: '17:00', booking_end: '23:00', deposit: '0', cancellation_policy: 'non_refundable',
+    cancellation_days: '1', capacity: '100', bank_name: 'Bank', bank_account_name: 'Owner', bank_iban: 'OM1234567890123',
+    image: new File(['cover'], 'cover.png', { type: 'image/png' }),
+  };
+  const lists = {
+    gallery: [new File(['gallery'], 'gallery.png', { type: 'image/png' })], attachments: [],
+    package_name: ['Basic'], package_price: ['250'], package_includes: ['Hall'],
+  };
+  const form = { get: (name) => values[name] ?? '', getAll: (name) => lists[name] ?? [] };
+  await context.editor.onSubmit(form);
+  assert.deepEqual(Array.from(context.calls, (call) => call.path), [
+    '/api/venues/venue-1', '/api/venues/venue-1/image', '/api/venues/venue-1/media', '/api/venues/venue-1/edit/submit',
+  ]);
+  assert.equal(context.calls[3].body.revision, 'file-revision');
+
+  vm.runInContext(`
+    calls = [];
+    globalThis.lastToast = '';
+    toast = (message) => { lastToast = message; };
+    api = async (path, options) => {
+      calls.push({ path, body: options.body });
+      if (path.endsWith('/media')) throw new Error('upload failed');
+      if (path.endsWith('/image')) return { edit_revision: 'cover-revision' };
+      return { venue: { id: 'venue-1' }, edit_revision: 'data-revision' };
+    };
+  `, context);
+  await context.editor.onSubmit(form);
+  assert.equal(context.calls.some((call) => call.path.endsWith('/edit/submit')), false);
+  assert.match(context.lastToast, /مسودة غير مرسلة/);
+});
+
+test('owner venue editor previews existing images with delete controls', async () => {
+  const context = await customerApp();
+  context.document.getElementById = () => null;
+  context.document.querySelector = () => null;
+  context.document.querySelectorAll = () => [];
+  vm.runInContext(`
+    state.user = { id: 'owner-1', role: 'owner' };
+    state.data = { markets: [{ code: 'OM', active: true }], venueTypes: [] };
+    openDialog = (options) => { globalThis.dialogBody = options.body; };
+    addOrEditVenue({
+      id: 'venue-1', name: 'قاعة', type: 'قاعة', city: 'السيب', area: 'المنطقة',
+      features: [], image: '/media/cover.png', market_code: 'OM',
+      media: [{ id: 'image-1', kind: 'image', name: 'gallery', path: '/media/gallery.png' }],
+    });
+  `, context);
+  assert.match(context.dialogBody, /src="\/media\/cover\.png"/);
+  assert.match(context.dialogBody, /src="\/media\/gallery\.png"/);
+  assert.equal((context.dialogBody.match(/data-delete-venue-image=/g) || []).length, 2);
+});
+
+test('dialog errors show once and disappear after the notification timeout', async () => {
+  const context = await customerApp();
+  const notifications = [];
+  const timeouts = [];
+  const dialog = { open: true };
+  const authError = { hidden: true, textContent: '' };
+  const region = { append: (item) => notifications.push(item) };
+  context.console = { error() {} };
+  context.window.setTimeout = (callback, delay) => timeouts.push({ callback, delay });
+  context.document.getElementById = (id) => ({
+    'app-dialog': dialog, 'dialog-toast-region': region, 'auth-error': authError,
+  })[id];
+  context.document.querySelectorAll = () => [];
+  context.document.createElement = () => ({
+    setAttribute() {},
+    remove() { notifications.splice(notifications.indexOf(this), 1); },
+  });
+
+  await vm.runInContext("run(async () => { throw new Error('تحقق من المرافق الأخرى.'); })", context);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].textContent, 'تحقق من المرافق الأخرى.');
+  assert.equal(authError.hidden, true);
+  assert.equal(timeouts[0].delay, 4500);
+  timeouts[0].callback();
+  assert.equal(notifications.length, 0);
+});
+
 test('login page keeps email-only login without Google or Apple', async () => {
   const context = await customerApp();
   context.location = { hostname: 'localhost', protocol: 'http:' };
@@ -178,6 +330,18 @@ test('customer settings include the password change action', async () => {
   assert.match(settingsPage, /data-action="change-password"/);
   assert.match(settingsPage, /settings-row-key-icon/);
   assert.match(settingsPage, /حدّث كلمة المرور لحماية حسابك/);
+});
+
+test('owner registration selects its map location instead of entering a map URL', async () => {
+  const context = await customerApp();
+  const html = vm.runInContext("ownerRegistrationFields('otp')", context);
+  assert.match(html, /id="otp-location-map"/);
+  assert.match(html, /id="otp-latitude" name="latitude" type="hidden"/);
+  assert.match(html, /id="otp-longitude" name="longitude" type="hidden"/);
+  assert.match(html, /id="otp-map-url" name="map_url" type="hidden"/);
+  assert.match(html, /name="venue_images" type="file"/);
+  assert.match(html, /حدد موقع القاعة بالضغط على النقطة المطلوبة/);
+  assert.doesNotMatch(html, /name="map_url" type="url"/);
 });
 
 test('customer discovery separates active ads, featured, luxury, offer and newest venues', async () => {

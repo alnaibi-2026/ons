@@ -2,11 +2,31 @@
 
 ## Enterprise foundation
 
-The Enterprise add-on is initialized with idempotent `CREATE TABLE IF NOT EXISTS` statements and keeps the existing venue, booking, and payment tables and routes unchanged. It does not create an organization automatically; administrators create organizations from the **Organizations & branches** section of the admin panel.
+The Enterprise add-on is initialized with idempotent `CREATE TABLE IF NOT EXISTS` statements and keeps the existing venue, booking, and payment tables and routes unchanged. It does not create an organization automatically.
 
 Authenticated Enterprise endpoints are rooted at `/api/enterprise/`. The organization directory is available at `/api/enterprise/organizations`; module collections are `branches`, `crm`, `contracts`, `quotations`, `employees`, `attendance`, `workflows`, `tasks`, `resources`, `invoices`, `integrations`, `insights`, and `loyalty`. Collections support listing and item create/read/update/delete operations where applicable. Access is restricted to administrators and owners, and owners can only access organizations assigned to or shared with their account. Customer bootstrap responses contain no organization CRM or staff data.
 
-The current admin UI adds organization creation and summary views for organizations, branches, and CRM contacts. Integration records are configuration scaffolding only; provider adapters and operational workflows are not enabled. Integration configuration rejects credential-like fields so secrets should remain in server environment settings.
+The admin panel does not expose the organizations and branches section; existing Enterprise data and endpoints remain available. Integration records are configuration scaffolding only; provider adapters and operational workflows are not enabled. Integration configuration rejects credential-like fields so secrets should remain in server environment settings.
+
+## Owner applications
+
+Customers can submit a venue-owner application from account settings without creating a second account. Applications can include up to eight JPEG, PNG, or WebP venue photos, each up to 2 MiB. Existing pending applications can add photos later from settings; administrators see the application photos in the owner application details. Approving an application creates an unpublished venue draft for the owner and carries over the application photos. The owner must complete the venue capacity, package pricing, and publishing details before the draft can be submitted for review; previously approved applications without a venue are repaired when the owner loads their dashboard.
+
+For published or inactive venues, owner edits to venue details and media are saved separately from the live venue. The owner submits the completed draft for review; administrators compare the current and proposed data, images, location, and attachments, then approve or reject the specific revision. If the live venue changes meanwhile, the administrator must reject the conflicting draft and the owner can submit a new one. Draft uploads are restricted to the owner and administrators until approved. Owners can discard unapproved changes and cancel stalled uploads. Manually opening or blocking booking dates remains immediate.
+
+The owner edit API returns `edit_revision` for staged updates and uploads. After all files have uploaded, clients must `POST /api/venues/:id/edit/submit` with that revision; a failed upload leaves an unsubmitted draft that can be resumed or discarded. Administrators approve or reject at `/api/venues/:id/edit/approve` or `/api/venues/:id/edit/reject` with the reviewed revision; rejection also requires a reason.
+
+## System settings
+
+The admin settings page shows effective settings; previously saved values for formerly inactive settings do not take effect until an administrator explicitly saves them. Existing password and provider portfolio limits continue to apply. Session duration applies to new sessions, and login attempts are limited per address and email in each server process over a 15-minute window.
+
+Automatic venue approval applies to new venues added directly by approved owners, not applications or subsequent edits to published venues. Automatic booking approval moves new venue and service bookings to awaiting payment. Cancellation availability and the stricter of the general and venue/service refund deadlines are recorded on new bookings and disclosed before booking; changing these settings does not change existing bookings. A general deadline of zero adds no restriction. Guest browsing remains available, but booking requires an account; phone verification is not currently offered.
+
+The platform name is displayed in the main page header, the support email in the contact form, and the default language applies to visitors without a stored preference. Venue dates use their market's time zone and event services use Muscat time; changing a global time zone is not available.
+
+Administrators may enable authenticator-based two-factor sign-in from system settings. Configure `RIWAQ_ADMIN_2FA_KEY` as a stable, randomly generated base64-encoded 32-byte key before enrollment, and back it up securely separately from the database. Losing the key prevents authenticator verification; a remaining recovery code can still be used to sign in and disable two-factor authentication. Setup requires the administrator's password and an authenticator code; enrollment revokes other sessions. Ten recovery codes are shown once and each can be used once. Disabling two-factor authentication requires both the password and an authenticator or recovery code.
+
+Administrators can view and end their own other active sessions in system settings. New administrator sessions record a limited browser user-agent string; older sessions show an unknown device. The current session is ended using sign-out.
 
 ## Owner calendar
 

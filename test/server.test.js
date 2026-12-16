@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp, HttpError } from '../server.js';
 import { createThawaniCredentialStore } from '../enterprise/thawani.js';
+import * as OTPAuth from 'otpauth';
 
 const ADMIN_EMAIL = 'admin@example.test';
 const ADMIN_PASSWORD = 'correct-horse-battery-2026';
@@ -35,6 +36,17 @@ async function registerBookingCustomer(client) {
     body: { name: 'عميل مسجل', email: 'booking-customer@example.test', password: 'booking-customer-password-2026', role: 'customer' },
   });
   assert.equal(result.status, 201);
+}
+
+async function approveVenueDraft(fixture, owner, venueId, admin = null) {
+  if (!admin) {
+    admin = fixture.client();
+    assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  }
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venueId);
+  assert.ok(venue?.edit_revision);
+  assert.equal((await owner.request(`/api/venues/${venueId}/edit/submit`, { method: 'POST', body: { revision: venue.edit_revision } })).status, 200);
+  assert.equal((await admin.request(`/api/venues/${venueId}/edit/approve`, { method: 'POST', body: { revision: venue.edit_revision } })).status, 200);
 }
 
 async function createFixture(options = {}) {
@@ -66,6 +78,29 @@ async function createFixture(options = {}) {
     let panel = false;
     return {
       get csrf() { return csrf; },
+      async download(route, { includePanel = true } = {}) {
+        const headers = {};
+        if (cookie) headers.cookie = cookie;
+        if (panel && includePanel) headers['x-ons-panel'] = 'admin';
+        return fetch(`${baseUrl}${route}`, { headers });
+      },
+      startUpload(route, body) {
+        const payload = JSON.stringify(body);
+        const request = httpRequest(`${baseUrl}${route}`, {
+          method: 'POST',
+          headers: { origin: baseUrl, cookie, 'x-csrf-token': csrf, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+        });
+        const response = new Promise((resolve, reject) => {
+          request.on('error', reject);
+          request.on('response', async (incoming) => {
+            const chunks = [];
+            for await (const chunk of incoming) chunks.push(chunk);
+            resolve({ status: incoming.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) });
+          });
+        });
+        request.write(payload.slice(0, 1));
+        return { finish: () => request.end(payload.slice(1)), abort: () => request.destroy(), response };
+      },
       async request(route, { method = 'GET', body, origin = baseUrl, omitCsrf = false } = {}) {
         if (route === '/api/admin/login' || route === '/api/admin/demo-login') panel = true;
         const headers = { origin };
@@ -153,10 +188,10 @@ test('providers register and privately manage multiple service categories', asyn
   assert.deepEqual(data.bookings, []);
   const other = fixture.client();
   await other.request('/api/auth/otp/request', {
-    method: 'POST', body: { channel: 'phone', identifier: '+96891234444', purpose: 'register' },
+    method: 'POST', body: { channel: 'email', identifier: 'other-provider@example.test', purpose: 'register' },
   });
   const otp = await other.request('/api/auth/otp/register', {
-    method: 'POST', body: { channel: 'phone', identifier: '+96891234444', code, name: 'مقدم آخر', role: 'provider' },
+    method: 'POST', body: { channel: 'email', identifier: 'other-provider@example.test', code, name: 'مقدم آخر', role: 'provider' },
   });
   assert.equal(otp.status, 201);
   assert.deepEqual((await other.request('/api/bootstrap')).body.providerCategories, []);
@@ -767,22 +802,276 @@ test('pending owners and providers require an administrator decision and approve
         governorate: 'محافظة مسقط',
         city: 'السيب',
         village: 'الموالح',
-        map_url: 'https://maps.example.test/samir',
+        latitude: 23.681234,
+        longitude: 58.182345,
         venue_area: 900,
         rooms: 4,
         bathrooms: 6,
         amenities: 'مواقف، ضيافة',
+        images: [{ name: 'قاعة سمير.png', data_url: 'data:image/png;base64,iVBORw0KGgo=' }],
       },
     },
   });
   assert.equal(ownerSignup.status, 201, JSON.stringify(ownerSignup.body));
   assert.equal(ownerSignup.body.pending_approval, true);
   const ownerApplication = fixture.db.prepare('SELECT * FROM owner_applications WHERE status=?').get('pending');
+  assert.equal(ownerApplication.latitude, 23.681234);
+  assert.equal(ownerApplication.longitude, 58.182345);
+  assert.match(ownerApplication.map_url, /23\.681234/);
+  assert.match(ownerApplication.map_url, /58\.182345/);
   assert.equal(fixture.db.prepare('SELECT active FROM users WHERE id=?').get(ownerApplication.user_id).active, 0);
+  const pendingOwnerData = await admin.request('/api/bootstrap');
+  const pendingOwner = pendingOwnerData.body.ownerApplications.find((item) => item.id === ownerApplication.id);
+  assert.equal(pendingOwner.media.length, 1);
+  assert.equal(pendingOwner.media[0].name, 'قاعة سمير.png');
   const approveOwner = await admin.request(`/api/admin/owner-applications/${ownerApplication.id}/approve`, { method: 'POST', body: {} });
   assert.equal(approveOwner.status, 200);
   assert.equal(fixture.db.prepare('SELECT active FROM users WHERE id=?').get(ownerApplication.user_id).active, 1);
-  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM venues WHERE owner_id=?').get(ownerApplication.user_id).n, 0);
+  let draft = fixture.db.prepare('SELECT * FROM venues WHERE owner_id=?').get(ownerApplication.user_id);
+  assert.ok(draft);
+  assert.equal(draft.name, ownerApplication.venue_name_ar);
+  assert.equal(draft.status, 'review');
+  assert.equal(draft.setup_complete, 0);
+  assert.equal(draft.image_path, pendingOwner.media[0].path);
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM venues WHERE owner_id=?').get(ownerApplication.user_id).n, 1);
+  const publishIncomplete = await admin.request(`/api/venues/${draft.id}`, {
+    method: 'PATCH',
+    body: { status: 'active' },
+  });
+  assert.equal(publishIncomplete.status, 409);
+  assert.equal(publishIncomplete.body.code, 'venue_setup_incomplete');
+
+  const ownerLogin = await owner.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: ownerEmail, password: 'owner-pending-passphrase-2026' },
+  });
+  assert.equal(ownerLogin.status, 200);
+  const ownerBootstrap = await owner.request('/api/bootstrap');
+  assert.equal(ownerBootstrap.status, 200);
+  let ownerVenue = ownerBootstrap.body.venues.find((venue) => venue.id === draft.id);
+  assert.equal(ownerVenue.setup_complete, false);
+  assert.equal(ownerVenue.media.length, 1);
+  assert.equal(ownerVenue.media[0].path, pendingOwner.media[0].path);
+
+  fixture.db.prepare('DELETE FROM venues WHERE id=?').run(draft.id);
+  const recoveredBootstrap = await owner.request('/api/bootstrap');
+  assert.equal(recoveredBootstrap.status, 200);
+  ownerVenue = recoveredBootstrap.body.venues[0];
+  assert.ok(ownerVenue);
+  assert.equal(ownerVenue.setup_complete, false);
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM venues WHERE owner_id=?').get(ownerApplication.user_id).n, 1);
+
+  const incompleteUpdate = await owner.request(`/api/venues/${ownerVenue.id}`, {
+    method: 'PATCH',
+    body: { name: ownerApplication.venue_name_ar },
+  });
+  assert.equal(incompleteUpdate.status, 400);
+  assert.equal(incompleteUpdate.body.code, 'venue_setup_incomplete');
+  const completedUpdate = await owner.request(`/api/venues/${ownerVenue.id}`, {
+    method: 'PATCH',
+    body: {
+      capacity: 180,
+      price: 250,
+      packages: [{ name: 'الباقة الأساسية', price: 250, includes: ['استخدام القاعة'] }],
+      bank_iban: 'OM123456789012345678',
+    },
+  });
+  assert.equal(completedUpdate.status, 200, JSON.stringify(completedUpdate.body));
+  assert.equal(completedUpdate.body.venue.setup_complete, true);
+  assert.equal(completedUpdate.body.venue.status, 'review');
+});
+
+test('customers can apply for owner access and switch roles only after administrator approval', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+
+  const customer = fixture.client();
+  const signup = await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'عميل صاحب قاعة', email: 'dual-role-customer@example.test', password: 'customer-private-passphrase-2026', role: 'customer' },
+  });
+  assert.equal(signup.status, 201);
+  const application = {
+    owner_type: 'individual', owner_full_name: 'سمير حسن علي', owner_phone: '+96891880022',
+    bank_name: 'بنك ظفار', bank_account_number: '555000222', bank_alias: 'قاعة سمير', bank_iban: '',
+    account_holder_english: 'SAMIR HASSAN ALI', venue_name_ar: 'قاعة سمير', venue_name_en: 'Samir Venue',
+    venue_description_ar: '', venue_description_en: '', property_email: 'venue-owner-property@example.test',
+    license_number: 'LIC-OWN-001', contact_phone_1: '+96891880022', contact_phone_2: '',
+    property_type: 'قاعة مناسبات', country: 'سلطنة عُمان', governorate: 'محافظة مسقط',
+    city: 'السيب', village: 'الموالح', latitude: 23.681234, longitude: 58.182345,
+    venue_area: 900, rooms: 4, bathrooms: 6, amenities: 'مواقف، ضيافة',
+  };
+  assert.equal((await customer.request('/api/auth/role', { method: 'POST', body: { role: 'owner' } })).status, 403);
+  const imageDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+  const submitted = await customer.request('/api/customer/owner-application', {
+    method: 'POST', body: { application: { ...application, images: [{ name: 'قاعة.png', data_url: imageDataUrl }] } },
+  });
+  assert.equal(submitted.status, 201, JSON.stringify(submitted.body));
+  const pending = fixture.db.prepare('SELECT * FROM owner_applications WHERE user_id=?').get(signup.body.user.id);
+  assert.equal(pending.property_email, application.property_email);
+  assert.equal((await customer.request('/api/customer/owner-application', { method: 'POST', body: { application } })).status, 409);
+  const applicationState = await customer.request('/api/customer/owner-application');
+  assert.equal(applicationState.body.imageCount, 1);
+  const additionalImage = await customer.request('/api/customer/owner-application/images', {
+    method: 'POST', body: { images: [{ name: 'قاعة-داخلية.png', data_url: imageDataUrl }] },
+  });
+  assert.equal(additionalImage.status, 201, JSON.stringify(additionalImage.body));
+  assert.equal((await customer.request('/api/customer/owner-application')).body.imageCount, 2);
+  const adminBootstrap = await admin.request('/api/bootstrap');
+  const adminApplication = adminBootstrap.body.ownerApplications.find((item) => item.id === pending.id);
+  assert.equal(adminApplication.media.length, 2);
+  const imageResponse = await fetch(`${fixture.baseUrl}${adminApplication.media[0].path}`);
+  assert.equal(imageResponse.status, 200);
+  assert.equal(imageResponse.headers.get('content-type'), 'image/png');
+
+  assert.equal((await admin.request(`/api/admin/owner-applications/${pending.id}/reject`, {
+    method: 'POST', body: { reason: 'يرجى استكمال الوثائق' },
+  })).status, 200);
+  assert.equal(fixture.db.prepare('SELECT active FROM users WHERE id=?').get(signup.body.user.id).active, 1);
+  assert.equal((await customer.request('/api/customer/owner-application', { method: 'POST', body: { application } })).status, 201);
+  assert.equal((await admin.request(`/api/admin/owner-applications/${pending.id}/approve`, { method: 'POST', body: {} })).status, 200);
+  assert.ok(fixture.db.prepare("SELECT 1 FROM user_roles WHERE user_id=? AND role='owner'").get(signup.body.user.id));
+  const approvedDraft = fixture.db.prepare('SELECT * FROM venues WHERE owner_id=?').get(signup.body.user.id);
+  assert.ok(approvedDraft);
+  assert.equal(approvedDraft.status, 'review');
+  assert.equal(approvedDraft.setup_complete, 0);
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM venue_media WHERE venue_id=?').get(approvedDraft.id).n, 2);
+  assert.equal((await customer.request('/api/bootstrap')).status, 200);
+
+  const switchedOwner = await customer.request('/api/auth/role', { method: 'POST', body: { role: 'owner' } });
+  assert.equal(switchedOwner.status, 200);
+  assert.equal(switchedOwner.body.user.role, 'owner');
+  assert.equal((await customer.request('/api/bootstrap')).status, 200);
+  const ownerDraft = fixture.db.prepare('SELECT id FROM venues WHERE owner_id=?').get(signup.body.user.id);
+  const coverImage = await customer.request(`/api/venues/${ownerDraft.id}/image`, {
+    method: 'POST',
+    body: { data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScJvL1EAAAAASUVORK5CYII=' },
+  });
+  assert.equal(coverImage.status, 201);
+  const completedImage = await customer.request(`/api/venues/${ownerDraft.id}/media`, {
+    method: 'POST',
+    body: {
+      name: 'صورة-بعد-اكتمال-البيانات.png',
+      kind: 'image',
+      data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScJvL1EAAAAASUVORK5CYII=',
+    },
+  });
+  assert.equal(completedImage.status, 201);
+  const license = await customer.request(`/api/venues/${ownerDraft.id}/media`, {
+    method: 'POST',
+    body: { name: 'license.pdf', kind: 'attachment', data_url: `data:application/pdf;base64,${Buffer.from('%PDF-1.4\nlicense').toString('base64')}` },
+  });
+  assert.equal(license.status, 201);
+  const refreshedAdmin = await admin.request('/api/bootstrap');
+  const approvedApplication = refreshedAdmin.body.ownerApplications.find((item) => item.id === pending.id);
+  assert.equal(approvedApplication.media.filter((item) => item.mime_type?.startsWith('image/')).length, 4);
+  const completedVenue = refreshedAdmin.body.venues.find((venue) => venue.owner_id === signup.body.user.id);
+  assert.equal(completedVenue.latitude, application.latitude);
+  assert.equal(completedVenue.longitude, application.longitude);
+  assert.ok(completedVenue.media.some((item) => item.path === license.body.media.path && item.kind === 'attachment'));
+  const licenseResponse = await fetch(`${fixture.baseUrl}${license.body.media.path}`);
+  assert.equal(licenseResponse.status, 200);
+  assert.equal(licenseResponse.headers.get('content-type'), 'application/pdf');
+  const otherOwner = fixture.client();
+  assert.equal((await otherOwner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } })).status, 200);
+  const galleryRoute = `/api/venues/${ownerDraft.id}/media/${completedImage.body.media.id}`;
+  assert.equal((await otherOwner.request(galleryRoute, { method: 'DELETE' })).status, 403);
+  assert.equal((await customer.request(`/api/venues/${ownerDraft.id}/image`, {
+    method: 'DELETE', body: { image_path: '/media/old.png' },
+  })).status, 409);
+  assert.equal((await customer.request(galleryRoute, { method: 'DELETE' })).status, 200);
+  assert.equal((await customer.request(galleryRoute, { method: 'DELETE' })).status, 404);
+  assert.equal((await admin.request(`/api/venues/${ownerDraft.id}/image`, {
+    method: 'DELETE', body: { image_path: coverImage.body.image },
+  })).status, 200);
+  const afterDelete = await admin.request('/api/bootstrap');
+  const afterVenue = afterDelete.body.venues.find((venue) => venue.id === ownerDraft.id);
+  const afterApplication = afterDelete.body.ownerApplications.find((item) => item.id === pending.id);
+  assert.equal(afterVenue.image, '');
+  assert.ok(!afterVenue.media.some((item) => item.path === completedImage.body.media.path));
+  assert.ok(!afterApplication.media.some((item) => [coverImage.body.image, completedImage.body.media.path].includes(item.path)));
+  assert.equal((await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === ownerDraft.id).image, '');
+
+  const switchedCustomer = await customer.request('/api/auth/role', { method: 'POST', body: { role: 'customer' } });
+  assert.equal(switchedCustomer.status, 200);
+  assert.equal(switchedCustomer.body.user.role, 'customer');
+
+  const ownerLogin = fixture.client();
+  const login = await ownerLogin.request('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'dual-role-customer@example.test', password: 'customer-private-passphrase-2026', role: 'owner' },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.role, 'owner');
+});
+
+test('approved customer owners stay disabled after restart, stay assignable and unpublish venues on deletion', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-restart-'));
+  const dbPath = path.join(directory, 'test.sqlite3');
+  const fixture = await createFixture({ dbPath });
+  t.after(async () => {
+    await fixture.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const customer = fixture.client();
+  const credentials = { email: 'approved-owner@example.test', password: 'customer-private-passphrase-2026' };
+  const signup = await customer.request('/api/auth/register', {
+    method: 'POST', body: { ...credentials, name: 'عميل مالك', role: 'customer' },
+  });
+  assert.equal(signup.status, 201);
+  const userId = signup.body.user.id;
+  const submitted = await customer.request('/api/customer/owner-application', {
+    method: 'POST',
+    body: { application: {
+      owner_type: 'individual', owner_full_name: 'سالم حسن علي', owner_phone: '+96891880033',
+      bank_name: 'بنك ظفار', bank_account_number: '555000333', bank_alias: 'قاعة سالم', bank_iban: '',
+      account_holder_english: 'SALIM HASSAN ALI', venue_name_ar: 'قاعة سالم', venue_name_en: 'Salim Venue',
+      property_email: 'salim-venue@example.test', license_number: 'LIC-OWN-002', contact_phone_1: '+96891880033',
+      property_type: 'قاعة مناسبات', country: 'سلطنة عُمان', governorate: 'محافظة مسقط', city: 'السيب',
+      village: 'الموالح', latitude: 23.68, longitude: 58.18, venue_area: 900, rooms: 4, bathrooms: 6, amenities: 'مواقف',
+    } },
+  });
+  assert.equal(submitted.status, 201, JSON.stringify(submitted.body));
+  assert.equal((await admin.request(`/api/admin/owner-applications/${submitted.body.application.id}/approve`, { method: 'POST', body: {} })).status, 200);
+  const venueId = fixture.db.prepare('SELECT id FROM venues WHERE owner_id=?').get(userId).id;
+
+  const listed = (await admin.request('/api/bootstrap')).body.users.find((item) => item.id === userId);
+  assert.deepEqual(listed.roles, ['customer', 'owner']);
+  const setOwner = (ownerId) => admin.request(`/api/venues/${venueId}`, { method: 'PATCH', body: { owner_id: ownerId } });
+  const ownerOf = () => fixture.db.prepare('SELECT owner_id FROM venues WHERE id=?').get(venueId).owner_id;
+  // Finish setup so the venue passes the package validation applied to every update.
+  fixture.db.prepare("UPDATE venues SET setup_complete=1,capacity=200,price=250,packages=? WHERE id=?")
+    .run(JSON.stringify([{ name: 'أساسية', price: 250, includes: ['القاعة'] }]), venueId);
+  const unassigned = await setOwner('');
+  assert.equal(unassigned.status, 200, JSON.stringify(unassigned.body));
+  assert.equal(ownerOf(), null);
+  const reassigned = await setOwner(userId);
+  assert.equal(reassigned.status, 200, JSON.stringify(reassigned.body));
+  assert.equal(ownerOf(), userId);
+  const plain = await fixture.client().request('/api/auth/register', {
+    method: 'POST', body: { name: 'عميل عادي', email: 'plain@example.test', password: credentials.password, role: 'customer' },
+  });
+  assert.equal((await setOwner(plain.body.user.id)).status, 400);
+
+  const setActive = (active) => admin.request(`/api/admin/users/${userId}`, { method: 'PATCH', body: { active } });
+  assert.equal((await setActive(false)).status, 200);
+  const restarted = await createRiwaqApp({
+    dbPath, uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: ADMIN_EMAIL, adminPassword: ADMIN_PASSWORD, log: () => {},
+  });
+  restarted.db.close();
+  assert.equal(fixture.db.prepare('SELECT active FROM users WHERE id=?').get(userId).active, 0);
+
+  assert.equal((await setActive(true)).status, 200);
+  fixture.db.prepare("UPDATE venues SET status='active' WHERE id=?").run(venueId);
+  const returning = fixture.client();
+  assert.equal((await returning.request('/api/auth/login', { method: 'POST', body: { ...credentials, role: 'customer' } })).status, 200);
+  assert.equal((await returning.request('/api/account/delete', { method: 'POST', body: { confirm: true } })).status, 200);
+  assert.equal(fixture.db.prepare('SELECT status FROM venues WHERE id=?').get(venueId).status, 'inactive');
 });
 
 test('email OTP registration rejects existing emails and uses email only', async (t) => {
@@ -833,37 +1122,37 @@ test('email OTP registration rejects existing emails and uses email only', async
   assert.equal(duplicateRequest.body.code, 'email_exists');
 });
 
-test('phone OTP registration preserves name and role, and phone login works afterward', async (t) => {
+test('email OTP registration preserves name and role, and email login works afterward', async (t) => {
   let latestCode = '';
   const fixture = await createFixture({
     verificationCodeSender: ({ code }) => { latestCode = code; },
   });
   t.after(fixture.close);
   const customer = fixture.client();
-  const phone = '+96891234567';
+  const email = 'otp-owner@example.test';
 
   assert.equal((await customer.request('/api/auth/otp/request', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, purpose: 'register' },
+    body: { channel: 'email', identifier: email, purpose: 'register' },
   })).status, 200);
   const registration = await customer.request('/api/auth/otp/register', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, code: latestCode, name: 'نور العُمانية', role: 'owner' },
+    body: { channel: 'email', identifier: email, code: latestCode, name: 'نور العُمانية', role: 'owner' },
   });
   assert.equal(registration.status, 201);
   assert.equal(registration.body.user.name, 'نور العُمانية');
   assert.equal(registration.body.user.role, 'owner');
-  assert.equal(registration.body.user.phone, phone);
-  assert.equal(registration.body.user.phone_verified, true);
+  assert.equal(registration.body.user.email, email);
+  assert.equal(registration.body.user.email_verified, true);
 
   const login = fixture.client();
   assert.equal((await login.request('/api/auth/otp/request', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, purpose: 'login' },
+    body: { channel: 'email', identifier: email, purpose: 'login' },
   })).status, 200);
   const verified = await login.request('/api/auth/otp/verify', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, code: latestCode },
+    body: { channel: 'email', identifier: email, code: latestCode },
   });
   assert.equal(verified.status, 200);
   assert.equal(verified.body.user.id, registration.body.user.id);
@@ -964,29 +1253,29 @@ test('startup permanently deletes existing booking conversations', async (t) => 
   assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM notifications WHERE title='رسالة جديدة عن حجزك'`).get().count, 0);
 });
 
-test('phone OTP registration allows a new account to finish after a login request', async (t) => {
+test('email OTP registration allows a new account to finish after a login request', async (t) => {
   let latestCode = '';
   const fixture = await createFixture({
     verificationCodeSender: ({ code }) => { latestCode = code; },
   });
   t.after(fixture.close);
   const client = fixture.client();
-  const phone = '+96892345678';
+  const email = 'otp-new@example.test';
 
   await client.request('/api/auth/otp/request', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, purpose: 'login' },
+    body: { channel: 'email', identifier: email, purpose: 'login' },
   });
   const verification = await client.request('/api/auth/otp/verify', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, code: latestCode },
+    body: { channel: 'email', identifier: email, code: latestCode },
   });
   assert.equal(verification.status, 200);
   assert.equal(verification.body.new_account, true);
 
   const registration = await client.request('/api/auth/otp/register', {
     method: 'POST',
-    body: { channel: 'phone', identifier: phone, code: latestCode, name: 'ليان', role: 'customer' },
+    body: { channel: 'email', identifier: email, code: latestCode, name: 'ليان', role: 'customer' },
   });
   assert.equal(registration.status, 201);
   assert.equal(registration.body.user.name, 'ليان');
@@ -1033,65 +1322,22 @@ test('OTP rejects incorrect, exhausted, and expired codes', async (t) => {
   assert.equal(expired.status, 400);
 });
 
-test('phone OTP uses Twilio Messaging API without returning the verification code', async (t) => {
-  const accountSid = `AC${'a'.repeat(32)}`;
-  const authToken = 'test-auth-token';
-  const requestDetails = {};
+test('phone OTP is rejected without sending an SMS or storing a code', async (t) => {
+  let smsRequests = 0;
   const fixture = await createFixture({
-    twilioConfig: { accountSid, authToken, fromNumber: '+15005550006', messagingServiceSid: '' },
-    twilioFetch: async (url, options) => {
-      requestDetails.url = url;
-      requestDetails.options = options;
-      return { ok: true, status: 201 };
-    },
+    twilioConfig: { accountSid: `AC${'a'.repeat(32)}`, authToken: 'test-auth-token', fromNumber: '+15005550006', messagingServiceSid: '' },
+    twilioFetch: async () => { smsRequests += 1; return { ok: true, status: 201 }; },
   });
   t.after(fixture.close);
   const client = fixture.client();
-  const phone = '+96894567890';
-  const requested = await client.request('/api/auth/otp/request', {
-    method: 'POST',
-    body: { channel: 'phone', identifier: phone, purpose: 'login' },
-  });
-
-  assert.equal(requested.status, 200);
-  assert.equal(requested.body.sent, true);
-  assert.equal(Object.hasOwn(requested.body, 'dev_code'), false);
-  assert.equal(requestDetails.url, `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`);
-  assert.equal(requestDetails.options.method, 'POST');
-  assert.equal(Buffer.from(requestDetails.options.headers.authorization.slice('Basic '.length), 'base64').toString(), `${accountSid}:${authToken}`);
-  const form = new URLSearchParams(requestDetails.options.body);
-  assert.equal(form.get('To'), phone);
-  assert.equal(form.get('From'), '+15005550006');
-  assert.match(form.get('Body'), /رمز التحقق الخاص بك في أنس/);
-  const code = form.get('Body').match(/\d{6}/)[0];
-
-  const verified = await client.request('/api/auth/otp/verify', {
-    method: 'POST',
-    body: { channel: 'phone', identifier: phone, code },
-  });
-  assert.equal(verified.status, 200);
-  assert.equal(verified.body.new_account, true);
-});
-
-test('failed Twilio delivery returns an error and removes the unusable OTP', async (t) => {
-  const fixture = await createFixture({
-    twilioConfig: {
-      accountSid: `AC${'b'.repeat(32)}`,
-      authToken: 'test-auth-token',
-      fromNumber: '+15005550006',
-      messagingServiceSid: '',
-    },
-    twilioFetch: async () => ({ ok: false, status: 401 }),
-  });
-  t.after(fixture.close);
-  const client = fixture.client();
-  const result = await client.request('/api/auth/otp/request', {
-    method: 'POST',
-    body: { channel: 'phone', identifier: '+96895678901', purpose: 'login' },
-  });
-
-  assert.equal(result.status, 502);
-  assert.equal(result.body.code, 'sms_delivery_failed');
+  for (const purpose of ['login', 'register', 'verify']) {
+    const result = await client.request('/api/auth/otp/request', {
+      method: 'POST', body: { channel: 'phone', identifier: '+96894567890', purpose },
+    });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, 'email_only');
+  }
+  assert.equal(smsRequests, 0);
   assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM verification_codes').get().count, 0);
 });
 
@@ -1160,6 +1406,212 @@ test('password minimum setting accepts 8 characters and rejects invalid ranges',
   assert.equal((await admin.request('/api/admin/settings', {
     method: 'PUT', body: { password_min_length: 7 },
   })).status, 400);
+});
+
+test('legacy dormant settings require explicit confirmation before they affect behavior', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  fixture.db.prepare("INSERT INTO platform_settings(key,value,updated_at) VALUES('platform',?,?)").run(
+    JSON.stringify({ maintenance_mode: true, allow_registration: false, session_days: 2, password_min_length: 8 }), new Date().toISOString(),
+  );
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  const settings = (await admin.request('/api/bootstrap')).body.platformSettings;
+  assert.equal(settings.maintenance_mode, false);
+  assert.equal(settings.allow_registration, true);
+  assert.equal(settings.session_days, 7);
+  assert.equal(settings.password_min_length, 8);
+  assert.equal((await admin.request('/api/admin/settings', { method: 'PUT', body: { login_attempt_limit: 3 } })).status, 200);
+  assert.equal((await fixture.client().request('/api/public-config')).status, 200);
+  assert.equal((await admin.request('/api/bootstrap')).body.platformSettings.maintenance_mode, false);
+});
+
+test('security settings enforce registration, verification, session duration and maintenance', async (t) => {
+  let code;
+  const fixture = await createFixture({ verificationCodeSender: async (message) => { code = message.code; return { sent: true }; } });
+  t.after(fixture.close);
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const legacy = fixture.client();
+  const legacyRegistration = { name: 'حساب قديم', email: 'legacy-unverified@example.test', password: 'testing-password-2026', role: 'customer' };
+  assert.equal((await legacy.request('/api/auth/register', { method: 'POST', body: legacyRegistration })).body.user.email_verified, false);
+  const verifyRequest = await legacy.request('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: legacyRegistration.email, purpose: 'verify' } });
+  assert.equal(verifyRequest.status, 200);
+  const verified = await legacy.request('/api/auth/otp/verify', { method: 'POST', body: { channel: 'email', identifier: legacyRegistration.email, code, otp_receipt: verifyRequest.body.otp_receipt } });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.user.email_verified, true);
+  assert.equal((await admin.request('/api/admin/settings', {
+    method: 'PUT', body: { require_email_verification: true, session_days: 2, login_attempt_limit: 3 },
+  })).status, 200);
+  const customer = fixture.client();
+  const registration = { name: 'عميل اختبار', email: 'settings-customer@example.test', password: 'testing-password-2026', role: 'customer' };
+  assert.equal((await customer.request('/api/auth/register', { method: 'POST', body: registration })).body.code, 'email_verification_required');
+  const otp = await customer.request('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: registration.email, purpose: 'register' } });
+  assert.equal(otp.status, 200);
+  const registered = await customer.request('/api/auth/otp/register', {
+    method: 'POST', body: { ...registration, channel: 'email', identifier: registration.email, code, otp_receipt: otp.body.otp_receipt },
+  });
+  assert.equal(registered.status, 201);
+  assert.equal(registered.body.user.email_verified, true);
+  const login = await fetch(`${fixture.baseUrl}/api/auth/login`, {
+    method: 'POST', headers: { origin: fixture.baseUrl, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: registration.email, password: registration.password }),
+  });
+  assert.ok(login.headers.getSetCookie().every((cookie) => cookie.includes('Max-Age=172800')));
+  const wrong = fixture.client();
+  for (let i = 0; i < 3; i++) assert.equal((await wrong.request('/api/auth/login', { method: 'POST', body: { email: registration.email, password: 'wrong' } })).status, 401);
+  assert.equal((await wrong.request('/api/auth/login', { method: 'POST', body: { email: registration.email, password: 'wrong' } })).status, 429);
+  await admin.request('/api/admin/settings', { method: 'PUT', body: { allow_registration: false } });
+  assert.equal((await fixture.client().request('/api/auth/otp/request', {
+    method: 'POST', body: { channel: 'email', identifier: 'other@example.test', purpose: 'register' },
+  })).body.code, 'registration_disabled');
+  await admin.request('/api/admin/settings', { method: 'PUT', body: { maintenance_mode: true } });
+  assert.equal((await customer.request('/api/bootstrap')).status, 503);
+  assert.equal((await admin.request('/api/bootstrap')).status, 200);
+  assert.equal((await admin.request('/api/admin/settings', { method: 'PUT', body: { maintenance_mode: false } })).status, 200);
+});
+
+test('administrator two-factor enrollment protects login and uses recovery codes once', async (t) => {
+  let time = Date.now();
+  const fixture = await createFixture({ adminTwoFactorKey: Buffer.alloc(32, 3).toString('base64'), clock: () => new Date(time) });
+  t.after(fixture.close);
+  const admin = fixture.client(), otherSession = fixture.client();
+  for (const client of [admin, otherSession]) {
+    assert.equal((await client.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  }
+  assert.equal((await admin.request('/api/admin/two-factor/setup', { method: 'POST', body: { password: 'wrong' } })).status, 401);
+  const setup = await admin.request('/api/admin/two-factor/setup', { method: 'POST', body: { password: ADMIN_PASSWORD } });
+  assert.equal(setup.status, 200);
+  assert.match(setup.body.qr, /^data:image\/png;base64,/);
+  assert.ok(!fixture.db.prepare('SELECT ciphertext FROM admin_two_factor WHERE user_id=?').get((await admin.request('/api/bootstrap')).body.user.id).ciphertext.includes(setup.body.secret));
+  const totp = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(setup.body.secret) });
+  assert.equal((await otherSession.request('/api/admin/two-factor/enable', { method: 'POST', body: { code: totp.generate({ timestamp: time }) } })).status, 409);
+  const enabled = await admin.request('/api/admin/two-factor/enable', { method: 'POST', body: { code: totp.generate({ timestamp: time }) } });
+  assert.equal(enabled.status, 200);
+  assert.equal(enabled.body.recovery_codes.length, 10);
+  assert.equal((await otherSession.request('/api/bootstrap')).status, 401);
+  const login = fixture.client();
+  const credentials = { email: ADMIN_EMAIL, password: ADMIN_PASSWORD };
+  assert.equal((await login.request('/api/admin/login', { method: 'POST', body: credentials })).body.two_factor_required, true);
+  assert.equal((await login.request('/api/bootstrap')).status, 401);
+  assert.equal((await login.request('/api/admin/login', { method: 'POST', body: { ...credentials, two_factor_code: '123456' } })).status, 401);
+  assert.equal((await login.request('/api/admin/login', { method: 'POST', body: { ...credentials, two_factor_code: enabled.body.recovery_codes[0] } })).status, 200);
+  const reuse = fixture.client();
+  assert.equal((await reuse.request('/api/admin/login', { method: 'POST', body: { ...credentials, two_factor_code: enabled.body.recovery_codes[0] } })).status, 401);
+  time += 30000;
+  assert.equal((await reuse.request('/api/admin/login', { method: 'POST', body: { ...credentials, two_factor_code: totp.generate({ timestamp: time }) } })).status, 200);
+  assert.equal((await admin.request('/api/admin/two-factor/disable', { method: 'POST', body: { password: ADMIN_PASSWORD, code: enabled.body.recovery_codes[1] } })).status, 200);
+  assert.equal((await reuse.request('/api/bootstrap')).status, 401);
+  const after = await fixture.client().request('/api/admin/login', { method: 'POST', body: credentials });
+  assert.equal(after.status, 200);
+  assert.ok(after.body.csrf);
+});
+
+test('administrator two-factor setup requires a configured encryption key', async (t) => {
+  const fixture = await createFixture({ adminTwoFactorKey: '' });
+  t.after(fixture.close);
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const setup = await admin.request('/api/admin/two-factor/setup', { method: 'POST', body: { password: ADMIN_PASSWORD } });
+  assert.equal(setup.status, 503);
+  assert.equal(setup.body.code, 'two_factor_key_missing');
+  assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM admin_two_factor').get().n, 0);
+});
+
+test('administrator can view and revoke only their other active sessions', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client(), other = fixture.client(), customer = fixture.client();
+  for (const client of [admin, other]) {
+    assert.equal((await client.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  }
+  await registerBookingCustomer(customer);
+  const original = fixture.db.prepare('SELECT * FROM users WHERE email=?').get(ADMIN_EMAIL);
+  fixture.db.prepare(`INSERT INTO users(id,name,email,password_hash,role,created_at)
+    VALUES(?,?,?,?,?,?)`).run('another-admin', 'Another', 'another-admin@example.test', original.password_hash, 'admin', new Date().toISOString());
+  const another = fixture.client();
+  assert.equal((await another.request('/api/admin/login', { method: 'POST', body: { email: 'another-admin@example.test', password: ADMIN_PASSWORD } })).status, 200);
+  const sessions = (await admin.request('/api/bootstrap')).body.adminSessions;
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions.filter((s) => s.is_current).length, 1);
+  assert.ok(sessions.every((s) => s.display_id && !('token_hash' in s)));
+  const otherId = sessions.find((s) => !s.is_current).display_id;
+  const currentId = sessions.find((s) => s.is_current).display_id;
+  const foreignId = (await another.request('/api/bootstrap')).body.adminSessions[0].display_id;
+  assert.equal((await admin.request(`/api/admin/sessions/${currentId}`, { method: 'DELETE' })).status, 400);
+  assert.equal((await admin.request(`/api/admin/sessions/${foreignId}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await customer.request(`/api/admin/sessions/${otherId}`, { method: 'DELETE' })).status, 403);
+  assert.equal((await admin.request(`/api/admin/sessions/${otherId}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await other.request('/api/bootstrap')).status, 401);
+  assert.equal((await another.request('/api/bootstrap')).status, 200);
+  assert.equal((await admin.request('/api/bootstrap')).status, 200);
+});
+
+test('automatic venue approval affects new venues but not published owner edits', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client(), owner = fixture.client(), customer = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await registerBookingCustomer(customer);
+  await admin.request('/api/admin/settings', { method: 'PUT', body: { auto_approve_venues: true } });
+  const created = await owner.request('/api/venues', { method: 'POST', body: {
+    name: 'قاعة جديدة', type: 'قاعة مناسبات', governorate: 'محافظة ظفار', city: 'صلالة', area: 'الحافة',
+    capacity: 100, price: 200, booking_start: '17:00', booking_end: '23:00', market_code: 'OM',
+    bank_name: 'بنك مسقط', bank_account_name: 'مالك القاعة', bank_iban: 'OM12TEST000000000000000002',
+  } });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.venue.status, 'active');
+  const edited = await owner.request(`/api/venues/${created.body.venue.id}`, { method: 'PATCH', body: { name: 'اسم معدل' } });
+  assert.equal(edited.status, 200);
+  assert.ok(edited.body.edit_revision);
+  assert.equal((await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === created.body.venue.id).name, 'قاعة جديدة');
+});
+
+test('booking settings snapshot cancellation conditions and preserve existing bookings', async (t) => {
+  const fixture = await createFixture({ clock: () => new Date('2031-02-01T04:00:00Z') });
+  t.after(fixture.close);
+  const admin = fixture.client(), provider = fixture.client(), customer = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  for (const [client, email, role] of [[provider, 'settings-provider@example.test', 'provider'], [customer, 'settings-booker@example.test', 'customer']]) {
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+  }
+  await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['hospitality'] } });
+  const service = (await provider.request('/api/provider/services', { method: 'POST', body: {
+    category: 'hospitality', name: 'ضيافة', description: '', price: 250, start: '17:00', end: '20:00', cancellation_policy: 'deadline', cancellation_days: 2, active: true,
+  } })).body.service;
+  const providerId = (await provider.request('/api/auth/me')).body.user.id;
+  await admin.request(`/api/admin/provider-commissions/${providerId}`, { method: 'PUT', body: { rate: 10 } });
+  const request = { service_id: service.id, service_name: service.name, description: '', vehicle_type: '', decoration_package: '', date: '2031-02-05', price: 250, start: '17:00', end: '20:00', cancellation_policy: 'deadline', cancellation_days: 2 };
+  const old = await customer.request('/api/service-bookings', { method: 'POST', body: request });
+  assert.equal(old.status, 201);
+  const venue = (await admin.request('/api/bootstrap')).body.venues.find((item) => item.status === 'active');
+  assert.equal((await admin.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { cancellation_policy: 'deadline', cancellation_days: 2 } })).status, 200);
+  const venueRequest = { venue_id: venue.id, date: '2031-02-10', guests: 10, package: venue.packages[0].name, deposit: venue.deposit, cancellation_policy: 'deadline', cancellation_days: 2 };
+  const oldVenue = await customer.request('/api/bookings', { method: 'POST', body: venueRequest });
+  assert.equal(oldVenue.status, 201);
+  await admin.request('/api/admin/settings', { method: 'PUT', body: { cancellation_window_days: 5, allow_cancellations: false, auto_approve_bookings: true, notify_admin_new_booking: false, notify_owner_booking: false } });
+  assert.equal((await customer.request('/api/service-bookings', { method: 'POST', body: { ...request, date: '2031-02-06' } })).status, 409);
+  const displayed = (await customer.request('/api/bootstrap')).body.providerServices.find((item) => item.id === service.id);
+  assert.equal(displayed.cancellation_days, 5);
+  assert.equal(displayed.cancellation_allowed, false);
+  const next = await customer.request('/api/service-bookings', { method: 'POST', body: { ...request, date: '2031-02-06', cancellation_days: 5, cancellation_allowed: false } });
+  assert.equal(next.status, 201);
+  assert.equal(fixture.db.prepare('SELECT status,cancellation_days,cancellation_allowed FROM service_bookings WHERE id=?').get(next.body.id).status, 'awaiting_payment');
+  assert.equal((await customer.request(`/api/service-bookings/${old.body.id}/cancel`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await customer.request(`/api/service-bookings/${next.body.id}/cancel`, { method: 'POST', body: {} })).body.code, 'cancellation_disabled');
+  const displayedVenue = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(displayedVenue.cancellation_days, 5);
+  assert.equal(displayedVenue.cancellation_allowed, false);
+  const newVenue = await customer.request('/api/bookings', { method: 'POST', body: { ...venueRequest, date: '2031-02-11', cancellation_days: 5, cancellation_allowed: false } });
+  assert.equal(newVenue.status, 201);
+  assert.equal(newVenue.body.booking.status, 'awaiting_payment');
+  assert.equal(newVenue.body.booking.cancellation_days, 5);
+  assert.equal((await customer.request(`/api/bookings/${oldVenue.body.booking.id}/cancel`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await customer.request(`/api/bookings/${newVenue.body.booking.id}/cancel`, { method: 'POST', body: {} })).body.code, 'cancellation_disabled');
+  assert.equal(fixture.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE title='طلب حجز جديد' AND detail LIKE ?").get(`%${newVenue.body.booking.id}%`).n, 0);
+  await admin.request('/api/admin/settings', { method: 'PUT', body: { service_booking_enabled: false } });
+  assert.equal((await customer.request('/api/service-bookings', { method: 'POST', body: {} })).body.code, 'service_booking_disabled');
 });
 
 test('accounts are hashed, roles are server-assigned, and private routes require a session', async (t) => {
@@ -2179,6 +2631,7 @@ test('bookings use owner-defined times and preserve the original times after cha
   assert.equal((await owner.request(`/api/venues/${venue.id}`, {
     method: 'PATCH', body: { booking_start: '15:30', booking_end: '21:45' },
   })).status, 200);
+  await approveVenueDraft(fixture, owner, venue.id);
   const request = { venue_id: venue.id, date: futureDate(12), guests: 10, package: venue.packages[0].name };
   const booking = await customer.request('/api/bookings', { method: 'POST', body: request });
   assert.equal(booking.status, 201);
@@ -2187,6 +2640,7 @@ test('bookings use owner-defined times and preserve the original times after cha
   assert.equal((await owner.request(`/api/venues/${venue.id}`, {
     method: 'PATCH', body: { booking_start: '16:00', booking_end: '22:00' },
   })).status, 200);
+  await approveVenueDraft(fixture, owner, venue.id);
   const stale = await customer.request('/api/bookings', {
     method: 'POST', body: { ...request, date: futureDate(13), start: '15:30', end: '21:45' },
   });
@@ -2219,6 +2673,7 @@ test('venue deposit is visible, validated, and snapshotted into new bookings', a
     assert.equal(invalid.status, 400);
     assert.equal(invalid.body.code, 'invalid_deposit');
   }
+  await approveVenueDraft(fixture, owner, venue.id);
   const customerVenue = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
   assert.equal(customerVenue.deposit, 35.25);
   const stale = await customer.request('/api/bookings', {
@@ -2306,6 +2761,7 @@ test('deposit objection requires completion, owner report and admin review witho
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
   await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 40 } });
+  await approveVenueDraft(fixture, owner, venue.id, admin);
   const date = futureDate(14);
   const created = await customer.request('/api/bookings', {
     method: 'POST', body: { venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 40,
@@ -2351,6 +2807,7 @@ test('paid cancellation refunds the entire deposit and applies the snapshotted r
   await registerBookingCustomer(customer);
   const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
   await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 40, cancellation_policy: 'deadline', cancellation_days: 5 } });
+  await approveVenueDraft(fixture, owner, venue.id);
   const date = futureDate(14);
   const created = await customer.request('/api/bookings', { method: 'POST', body: {
     venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 40,
@@ -2358,6 +2815,7 @@ test('paid cancellation refunds the entire deposit and applies the snapshotted r
   } });
   const booking = created.body.booking, id = booking.id;
   await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { cancellation_policy: 'non_refundable' } });
+  await approveVenueDraft(fixture, owner, venue.id);
   await owner.request(`/api/bookings/${id}/approve`, { method: 'POST', body: {} });
   await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
   currentTime = new Date(`${futureDate(10)}T08:00:00Z`);
@@ -2380,6 +2838,7 @@ test('owner approval and deadline cancellation each create a single full simulat
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
   await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 20, cancellation_policy: 'deadline', cancellation_days: 5 } });
+  await approveVenueDraft(fixture, owner, venue.id, admin);
   async function book(date) {
     const result = await customer.request('/api/bookings', { method: 'POST', body: {
       venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 20,
@@ -2418,6 +2877,7 @@ test('full damage award has no refund and is not subject to commission', async (
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
   await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 25 } });
+  await approveVenueDraft(fixture, owner, venue.id, admin);
   const result = await customer.request('/api/bookings', { method: 'POST', body: {
     venue_id: venue.id, date: futureDate(17), guests: 10, package: venue.packages[0].name, deposit: 25,
     cancellation_policy: 'non_refundable', cancellation_days: 1,
@@ -3051,7 +3511,7 @@ test('booking availability, approval, and payment are enforced transactionally b
     body: { data_url: `data:image/png;base64,${largePng.toString('base64')}` },
   });
   assert.equal(largeImage.status, 201);
-  const uploadedImage = await fetch(`${fixture.baseUrl}${largeImage.body.image}`);
+  const uploadedImage = await owner.download(largeImage.body.image);
   assert.equal(Number(uploadedImage.headers.get('content-length')), largePng.length);
 
   const galleryImage = await owner.request(`/api/venues/${venueId}/media`, {
@@ -3084,6 +3544,7 @@ test('booking availability, approval, and payment are enforced transactionally b
     },
   });
   assert.equal(municipalLicense.status, 201);
+  await approveVenueDraft(fixture, owner, venueId, admin);
   fixture.db.prepare('DELETE FROM venue_media WHERE venue_id=? AND kind=?').run(venueId, 'image');
   const insertMedia = fixture.db.prepare(`INSERT INTO venue_media(id,venue_id,name,path,mime_type,size,kind,created_at)
     VALUES(?,?,?,?,?,?,?,?)`);
@@ -3100,6 +3561,7 @@ test('booking availability, approval, and payment are enforced transactionally b
     },
   });
   assert.equal(thirtyImages.status, 201);
+  await approveVenueDraft(fixture, owner, venueId, admin);
   const brochureFile = await fetch(`${fixture.baseUrl}${brochure.body.media.path}`);
   assert.equal(brochureFile.status, 200);
   assert.match(brochureFile.headers.get('content-type'), /application\/pdf/);
@@ -3111,4 +3573,135 @@ test('booking availability, approval, and payment are enforced transactionally b
   const inaccessibleHall = await customer.request(`/api/venues/${venueId}/favorite`, { method: 'POST' });
   assert.equal(inaccessibleHall.status, 200);
   assert.ok((await customer.request('/api/bootstrap')).body.favorites.includes(venueId));
+});
+
+test('published venue edits are isolated until the reviewed revision is approved', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client(), admin = fixture.client(), customer = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } })).status, 200);
+  assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  await registerBookingCustomer(customer);
+  assert.equal((await admin.request('/api/admin/settings', { method: 'PUT', body: { auto_approve_venues: true } })).status, 200);
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  const route = `/api/venues/${venue.id}`;
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==';
+  const oldCover = await admin.request(`${route}/image`, { method: 'POST', body: { data_url: png } });
+  assert.equal(oldCover.status, 201);
+  const oldImage = await admin.request(`${route}/media`, { method: 'POST', body: { kind: 'image', name: 'old.png', data_url: png } });
+  assert.equal(oldImage.status, 201);
+  const changed = await owner.request(route, { method: 'PATCH', body: { name: 'قاعة جديدة', deposit: 35, latitude: 23.2, longitude: 58.2 } });
+  assert.equal(changed.status, 200);
+  assert.equal((await owner.request(`${route}/image`, { method: 'DELETE', body: { image_path: oldCover.body.image } })).status, 200);
+  const removed = await owner.request(`${route}/media/${oldImage.body.media.id}`, { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  const upload = await owner.request(`${route}/media`, { method: 'POST', body: { kind: 'image', name: 'new.png', data_url: png } });
+  assert.equal(upload.status, 201);
+  const license = await owner.request(`${route}/media`, { method: 'POST', body: {
+    kind: 'attachment', name: 'new-license.pdf', data_url: `data:application/pdf;base64,${Buffer.from('%PDF-1.4\nlicense').toString('base64')}`,
+  } });
+  assert.equal(license.status, 201);
+  assert.equal((await fetch(`${fixture.baseUrl}${upload.body.media.path}`)).status, 404);
+  assert.equal((await fetch(`${fixture.baseUrl}${license.body.media.path}`)).status, 404);
+  assert.equal((await owner.download(upload.body.media.path)).status, 200);
+  assert.equal((await admin.download(upload.body.media.path, { includePanel: false })).status, 200);
+  assert.equal((await admin.download(license.body.media.path, { includePanel: false })).status, 200);
+  assert.equal((await customer.download(upload.body.media.path)).status, 404);
+  assert.equal((await owner.request(`${route}/edit/submit`, { method: 'POST', body: { revision: changed.body.edit_revision } })).status, 409);
+  assert.equal((await admin.request(`${route}/edit/approve`, { method: 'POST', body: { revision: license.body.edit_revision } })).status, 409);
+  assert.equal((await owner.request(`${route}/edit/submit`, { method: 'POST', body: { revision: license.body.edit_revision } })).status, 200);
+  const current = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(current.name, venue.name);
+  assert.equal(current.deposit, venue.deposit);
+  assert.equal(current.image, oldCover.body.image);
+  assert.ok(current.media.some((item) => item.id === oldImage.body.media.id));
+  assert.ok(!current.media.some((item) => item.id === upload.body.media.id));
+  assert.equal(current.pending_edit, undefined);
+  const pending = (await admin.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id).pending_edit;
+  assert.equal(pending.fields.name, 'قاعة جديدة');
+  assert.equal(pending.fields.latitude, 23.2);
+  assert.equal(pending.fields.image_path, null);
+  assert.equal(pending.media.some((item) => item.id === oldImage.body.media.id), false);
+  const date = futureDate(28);
+  assert.equal((await owner.request(`${route}/unavailable-dates`, { method: 'PUT', body: { date, blocked: true } })).status, 200);
+  const booking = await customer.request('/api/bookings', { method: 'POST', body: {
+    venue_id: venue.id, date: futureDate(29), guests: 10, package: venue.packages[0].name,
+  } });
+  assert.equal(booking.status, 201);
+  assert.equal(booking.body.booking.deposit, venue.deposit);
+  assert.equal((await customer.request(`${route}/edit/approve`, { method: 'POST', body: { revision: license.body.edit_revision } })).status, 403);
+  assert.equal((await admin.request(`${route}/edit/approve`, { method: 'POST', body: { revision: license.body.edit_revision } })).status, 200);
+  const published = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(published.name, 'قاعة جديدة');
+  assert.equal(published.deposit, 35);
+  assert.equal(published.image, '');
+  assert.equal(fixture.db.prepare('SELECT latitude FROM venues WHERE id=?').get(venue.id).latitude, 23.2);
+  assert.equal(published.media.some((item) => item.id === oldImage.body.media.id), false);
+  assert.ok(published.media.some((item) => item.id === upload.body.media.id));
+  assert.equal((await fetch(`${fixture.baseUrl}${upload.body.media.path}`)).status, 200);
+  assert.equal((await fetch(`${fixture.baseUrl}${license.body.media.path}`)).status, 200);
+  assert.equal(fixture.db.prepare('SELECT 1 FROM venue_unavailable_dates WHERE venue_id=? AND date=?').get(venue.id, date) !== undefined, true);
+});
+
+test('venue edit rejects stale approvals and conflicts without publishing uploads', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client(), admin = fixture.client(), customer = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  await registerBookingCustomer(customer);
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  const route = `/api/venues/${venue.id}`;
+  const first = await owner.request(route, { method: 'PATCH', body: { name: 'الاقتراح الأول' } });
+  await owner.request(`${route}/edit/submit`, { method: 'POST', body: { revision: first.body.edit_revision } });
+  const invalid = await owner.request(`${route}/image`, { method: 'POST', body: { data_url: 'invalid' } });
+  assert.equal(invalid.status, 400);
+  const afterFailure = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(afterFailure.edit_status, 'editing');
+  assert.equal((await admin.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id).pending_edit, undefined);
+  const second = await owner.request(route, { method: 'PATCH', body: { name: 'الاقتراح الثاني' } });
+  assert.equal((await admin.request(`${route}/edit/approve`, { method: 'POST', body: { revision: first.body.edit_revision } })).status, 409);
+  const upload = await owner.request(`${route}/image`, { method: 'POST', body: {
+    data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==',
+  } });
+  assert.equal(second.status, 200);
+  assert.equal(upload.status, 201);
+  await owner.request(`${route}/edit/submit`, { method: 'POST', body: { revision: upload.body.edit_revision } });
+  assert.equal((await admin.request(route, { method: 'PATCH', body: { name: 'تعديل المدير' } })).status, 200);
+  const conflict = await admin.request(`${route}/edit/approve`, { method: 'POST', body: { revision: upload.body.edit_revision } });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.code, 'venue_edit_conflict');
+  assert.equal((await admin.request(`${route}/edit/reject`, { method: 'POST', body: { revision: upload.body.edit_revision, reason: 'أعد التعديل' } })).status, 200);
+  assert.equal((await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id).name, 'تعديل المدير');
+  assert.equal((await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id).edit_status, undefined);
+  assert.equal((await fetch(`${fixture.baseUrl}${upload.body.image}`)).status, 404);
+});
+
+test('venue uploads block submission and a discarded upload cannot revive a draft', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client(), admin = fixture.client();
+  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  const route = `/api/venues/${venue.id}`;
+  const upload = owner.startUpload(`${route}/image`, {
+    data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL6WQAAAABJRU5ErkJggg==',
+  });
+  t.after(() => upload.abort());
+  for (let attempt = 0; attempt < 100 && !fixture.db.prepare('SELECT 1 FROM venue_edit_uploads WHERE venue_id=?').get(venue.id); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(fixture.db.prepare('SELECT 1 FROM venue_edit_uploads WHERE venue_id=?').get(venue.id));
+  const draft = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  const submit = await owner.request(`${route}/edit/submit`, { method: 'POST', body: { revision: draft.edit_revision } });
+  assert.equal(submit.status, 409);
+  assert.equal(submit.body.code, 'venue_upload_in_progress');
+  assert.equal((await admin.request(`${route}/edit/approve`, { method: 'POST', body: { revision: draft.edit_revision } })).status, 409);
+  assert.equal((await owner.request(`${route}/edit/discard`, { method: 'POST', body: { revision: draft.edit_revision } })).status, 200);
+  upload.finish();
+  const result = await upload.response;
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, 'venue_upload_cancelled');
+  assert.equal(fixture.db.prepare('SELECT 1 FROM venue_edit_drafts WHERE venue_id=?').get(venue.id), undefined);
 });
