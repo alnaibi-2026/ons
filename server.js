@@ -1514,6 +1514,41 @@ function loadBootstrap(db, user, currentTime = new Date()) {
   };
 }
 
+/** Figures for the admin dashboard, counted over every venue booking (the bootstrap list is capped). Months follow Oman time. */
+function loadReports(db, now) {
+  const summary = db.prepare(`SELECT COUNT(*) AS bookings,
+    SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
+    SUM(CASE WHEN status='awaiting_payment' THEN 1 ELSE 0 END) AS awaiting_payment,
+    SUM(CASE WHEN status='confirmed' THEN 1 ELSE 0 END) AS confirmed,
+    SUM(CASE WHEN payment_status='paid' THEN total ELSE 0 END) AS paid_total
+    FROM bookings`).get();
+  const currency = db.prepare("SELECT currency_code FROM markets ORDER BY code='OM' DESC, code LIMIT 1").get()?.currency_code || 'OMR';
+  const paid = db.prepare("SELECT currency,SUM(total) AS amount FROM bookings WHERE payment_status='paid' GROUP BY currency ORDER BY currency=? DESC,currency").all(currency);
+  const today = new Date(now.getTime() + 4 * 3600000);
+  const monthKey = (back) => new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - back, 1)).toISOString().slice(0, 7);
+  const month = "strftime('%Y-%m',created_at,'+4 hours')";
+  const totals = `COUNT(*) AS bookings,COALESCE(SUM(CASE WHEN payment_status='paid' AND currency=? THEN total ELSE 0 END),0) AS paid`;
+  const byMonth = new Map(db.prepare(`SELECT ${month} AS month,${totals} FROM bookings WHERE ${month}>=? GROUP BY 1`)
+    .all(currency, monthKey(11)).map((row) => [row.month, row]));
+  const monthly = Array.from({ length: 12 }, (_, index) => {
+    const key = monthKey(11 - index);
+    return { month: key, bookings: byMonth.get(key)?.bookings || 0, paid: byMonth.get(key)?.paid || 0 };
+  });
+  // Same days of last month, so a month that has just started is not compared with a full one.
+  const previous = db.prepare(`SELECT ${totals} FROM bookings WHERE ${month}=? AND CAST(strftime('%d',created_at,'+4 hours') AS INTEGER)<=?`)
+    .get(currency, monthKey(1), today.getUTCDate());
+  const periods = Object.fromEntries([3, 6, 12].map((months) => {
+    const from = monthKey(months - 1);
+    return [months, {
+      statuses: Object.fromEntries(db.prepare(`SELECT status,COUNT(*) AS n FROM bookings WHERE ${month}>=? GROUP BY status`).all(from).map((row) => [row.status, row.n])),
+      top_venues: db.prepare(`SELECT v.name,COUNT(*) AS bookings FROM bookings b JOIN venues v ON v.id=b.venue_id
+        WHERE ${month.replace('created_at', 'b.created_at')}>=? AND b.status NOT IN ('rejected','cancelled')
+        GROUP BY v.id ORDER BY bookings DESC,v.name LIMIT 5`).all(from),
+    }];
+  }));
+  return { summary, currency, paid, monthly, previous, periods };
+}
+
 const PANEL_FILES = {
   '/admin': ['admin/index.html', 'text/html; charset=utf-8'],
   '/admin/': ['admin/index.html', 'text/html; charset=utf-8'],
@@ -1535,6 +1570,7 @@ function renderStaticFile(res, pathname, host = '') {
     '/app-account.js': ['app-account.js', 'text/javascript; charset=utf-8'],
     '/app-map-picker.js': ['app-map-picker.js', 'text/javascript; charset=utf-8'],
     '/app-legal.js': ['app-legal.js', 'text/javascript; charset=utf-8'],
+    ...Object.fromEntries(['arabic-400', 'arabic-600', 'latin-400', 'latin-600'].map((name) => [`/fonts/plex-${name}.woff2`, [`fonts/plex-${name}.woff2`, 'font/woff2']])),
     '/hall-hero.svg': ['hall-hero.svg', 'image/svg+xml; charset=utf-8'],
     '/ons-logo.jpg': ['ons-logo.jpg', 'image/jpeg'],
     '/ons-logo-transparent.png': ['ons-logo-transparent.png', 'image/png'],
@@ -1554,6 +1590,7 @@ function renderStaticFile(res, pathname, host = '') {
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
     };
+    if (file[1] === 'font/woff2') headers['Cache-Control'] = 'public, max-age=31536000, immutable';
     if (pathname === '/OneSignalSDKWorker.js') headers['Service-Worker-Allowed'] = '/';
     res.writeHead(200, headers);
     res.end(contents);
@@ -4522,13 +4559,7 @@ export async function createRiwaqApp({
 
     if (method === 'GET' && pathname === '/api/reports') {
       requireRole(user, ['admin']);
-      const summary = db.prepare(`SELECT COUNT(*) AS bookings,
-        SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending,
-        SUM(CASE WHEN status='awaiting_payment' THEN 1 ELSE 0 END) AS awaiting_payment,
-        SUM(CASE WHEN status='confirmed' THEN 1 ELSE 0 END) AS confirmed,
-        SUM(CASE WHEN payment_status='paid' THEN total ELSE 0 END) AS paid_total
-        FROM bookings`).get();
-      return jsonResponse(res, 200, { summary });
+      return jsonResponse(res, 200, loadReports(db, getNow()));
     }
 
     throw new HttpError(404, 'المسار المطلوب غير موجود.', 'not_found');

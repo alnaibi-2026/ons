@@ -6,6 +6,50 @@
 
 const LANGUAGE_KEY = 'ons.language';
 const ENGLISH = {
+  'مقدمو الخدمات': 'Service providers',
+  'الحسابات والصلاحيات': 'Accounts & permissions',
+  'إعدادات النظام': 'System settings',
+  'مطلوب قرارك': 'Needs your decision',
+  'مركز الإجراءات اليوم': 'Today’s action centre',
+  'حجوزات مطلوبة': 'Requested bookings',
+  'بانتظار المراجعة': 'Awaiting review',
+  'طلبات الملاك': 'Owner applications',
+  'قاعات للمراجعة': 'Venues to review',
+  'إيصالات الدفع': 'Payment receipts',
+  'كل شيء على المسار': 'All on track',
+  'لا توجد مهام عاجلة': 'No urgent tasks',
+  'حالة الحجوزات': 'Booking status',
+  'أنس': 'Ons',
+  'التشغيل': 'Operations',
+  'المالية': 'Finance',
+  'الحسابات': 'Accounts',
+  'الإعدادات': 'Settings',
+  'حجوزات القاعات هذا الشهر': 'Venue bookings this month',
+  'المدفوعات هذا الشهر': 'Payments this month',
+  'إجمالي حجوزات القاعات': 'Total venue bookings',
+  'بعملات أخرى': 'In other currencies',
+  'القاعات المنشورة': 'Published venues',
+  'الفترة نفسها من الشهر الماضي': 'Same period last month',
+  'أداء المنصة': 'Platform performance',
+  'آخر 3 أشهر': 'Last 3 months',
+  'آخر 6 أشهر': 'Last 6 months',
+  'آخر 12 شهرًا': 'Last 12 months',
+  'حجوزات القاعات حسب الشهر': 'Venue bookings by month',
+  'المدفوعات حسب شهر الحجز': 'Payments by booking month',
+  'المدفوعات': 'Payments',
+  'الشهر': 'Month',
+  'عرض الأرقام في جدول': 'Show figures as a table',
+  'أكثر القاعات حجزًا': 'Most booked venues',
+  'لا توجد حجوزات في هذه الفترة.': 'No bookings in this period.',
+  'لا توجد نتائج مطابقة.': 'No matching results.',
+  'البحث في القاعات': 'Search venues',
+  'اسم القاعة أو المدينة أو المالك': 'Venue, city or owner',
+  'البحث في الحجوزات': 'Search bookings',
+  'رقم الحجز أو القاعة أو العميل أو التاريخ': 'Booking number, venue, customer or date',
+  'تعرض القائمة ويشمل البحث أحدث الحجوزات فقط:': 'The list and search cover the latest bookings only:',
+  'السابق': 'Previous',
+  'التالي': 'Next',
+  'تنقل الصفحات': 'Pagination',
   'مهلة رد صاحب القاعة أو مقدم الخدمة (ساعة)': 'Owner or provider response time (hours)',
   'مهلة الدفع بعد الموافقة (ساعة)': 'Payment time after approval (hours)',
   'يُلغى الطلب تلقائيًا ويُفتح تاريخه إذا انتهت مهلة الرد أو الدفع. يطبّق تغيير المهل على الطلبات والموافقات التالية فقط.': 'Requests are cancelled automatically and their date reopens when the response or payment time runs out. Changes apply only to later requests and approvals.',
@@ -195,7 +239,7 @@ const ENGLISH = {
   'قاعة مميزة': 'Featured venue',
 };
 const state = {
-  user: null, data: null, thawani: null, summary: null, page: 'overview', filters: {},
+  user: null, data: null, thawani: null, summary: null, reports: {}, chartMonths: 6, listPages: {}, page: 'overview', filters: {},
   language: (() => { try { return localStorage.getItem(LANGUAGE_KEY) === 'en' ? 'en' : 'ar'; } catch { return 'ar'; } })(),
 };
 
@@ -214,6 +258,7 @@ function translateText(value) {
   if (counted && ENGLISH[counted[1]]) return `${ENGLISH[counted[1]]} (${counted[2]})`;
   const patterns = [
     [/^الكل \((.+)\)$/, 'All ($1)'],
+    [/^(\d+) مهمة$/, '$1 tasks'],
     [/^الحجز (.+)$/, 'Booking $1'],
     [/^إعادة تعيين كلمة مرور (.+)$/, 'Reset password for $1'],
     [/^تحويل لمالك (.+)$/, 'Payout to owner $1'],
@@ -268,30 +313,39 @@ function setLanguage(language) {
   render();
 }
 
-const PAGES = [
-  ['overview', 'نظرة عامة'],
-  ['venues', 'القاعات'],
-  ['bookings', 'الحجوزات'],
-  ['users', 'الحسابات والصلاحيات'],
-  ['support', 'الدعم والرسائل'],
-  ['ads', 'الإعلانات'],
-  ['payouts', 'التحويلات المالية'],
-  ['types', 'أنواع القاعات'],
-  ['markets', 'الأسواق والضرائب'],
-  ['commissions', 'عمولات مقدمي الخدمات'],
-  ['payments', 'بوابات وعمليات الدفع'],
-  ['legal', 'المستندات القانونية'],
-  ['settings', 'إعدادات النظام'],
-  ['providers', 'مقدمو الخدمات'],
-  ['audit', 'سجل النشاط'],
+const PAGE_GROUPS = [
+  ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
+  ['المالية', [['payouts', 'التحويلات المالية'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
+  ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
+  ['الإعدادات', [['types', 'أنواع القاعات'], ['legal', 'المستندات القانونية'], ['settings', 'إعدادات النظام']]],
 ];
+const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
+
+const ICONS = {
+  overview: '<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/>',
+  venues: '<path d="M3 21h18M5 21V10l7-6 7 6v11M10 21v-6h4v6"/>',
+  bookings: '<path d="M4 6h16v15H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/>',
+  providers: '<path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18"/>',
+  support: '<path d="M4 5h16v12H9l-5 4z"/>',
+  ads: '<path d="M4 10v4h4l8 5V5L8 10zM20 9v6"/>',
+  payouts: '<path d="M4 8h15l-4-4M20 16H5l4 4"/>',
+  payments: '<path d="M3 6h18v13H3zM3 10h18M7 15h4"/>',
+  commissions: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
+  markets: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 4 4 14 0 18M12 3c-4 4-4 14 0 18"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-8 13-8 13 0M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 1 3.5 2.5 3.5 5.5"/>',
+  audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  types: '<path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/>',
+  legal: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/>',
+  settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+};
+const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
 const BOOKING_STATUS = {
   pending: ['بانتظار الموافقة', 'warn'],
-  awaiting_payment: ['بانتظار الدفع', 'warn'],
+  awaiting_payment: ['بانتظار الدفع', 'info'],
   confirmed: ['مؤكد', 'ok'],
   rejected: ['مرفوض', 'bad'],
-  cancelled: ['ملغي', 'bad'],
+  cancelled: ['ملغي', 'mute'],
 };
 const VENUE_STATUS = { active: ['منشورة', 'ok'], review: ['قيد المراجعة', 'warn'], inactive: ['موقوفة', 'bad'] };
 const PAYMENT_METHODS = { bank_card: 'بطاقة بنكية', digital_wallet: 'محفظة رقمية', apple_pay: 'Apple Pay', samsung_pay: 'Samsung Pay', bank_transfer: 'تحويل بنكي' };
@@ -372,6 +426,7 @@ async function refresh() {
   }
   state.user = data.user;
   state.summary = reports.summary;
+  state.reports = reports;
   render();
 }
 
@@ -397,6 +452,28 @@ const empty = (text) => `<div class="empty">${h(text)}</div>`;
 function table(heads, rows, emptyText = 'لا توجد عناصر.') {
   if (!rows.length) return empty(emptyText);
   return `<div class="table-wrap"><table><thead><tr>${heads.map((x) => `<th>${h(x)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+}
+
+const PAGE_SIZE = 20;
+
+/** Cuts a filtered list to the current page and returns it with its pager. */
+function paginate(name, items) {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const page = Math.min(state.listPages[name] || 1, pages);
+  const start = (page - 1) * PAGE_SIZE;
+  const step = (label, target, disabled) => `<button class="btn small" type="button" data-action="list-page" data-list="${name}" data-target="${target}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  return {
+    items: items.slice(start, start + PAGE_SIZE),
+    pager: pages === 1 ? '' : `<nav class="pager" aria-label="تنقل الصفحات">${step('السابق', page - 1, page === 1)}<span dir="ltr">${start + 1}–${Math.min(start + PAGE_SIZE, items.length)} / ${items.length}</span>${step('التالي', page + 1, page === pages)}</nav>`,
+  };
+}
+
+const searchBox = (name, label, placeholder) =>
+  `<label class="field list-search"><span>${h(label)}</span><input type="search" data-list-search="${name}" value="${h(state.filters[name] || '')}" placeholder="${h(placeholder)}" /></label>`;
+
+function matchesSearch(name, values) {
+  const q = String(state.filters[name] || '').trim().toLowerCase();
+  return !q || values.some((value) => String(value ?? '').toLowerCase().includes(q));
 }
 
 const btn = (label, action, data = {}, cls = '') =>
@@ -500,11 +577,11 @@ function layoutView() {
   const openSupport = state.data.counts?.open_support || 0;
   const activePage = PAGES.find(([key]) => key === state.page)?.[1] || 'نظرة عامة';
   const todayLabel = new Intl.DateTimeFormat(state.language === 'en' ? 'en-GB' : 'ar-OM', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
-  const nav = PAGES.map(([key, label]) =>
-    `<button type="button" class="${state.page === key ? 'active' : ''}" data-action="nav" data-page="${key}">${h(label)}${key === 'support' && openSupport ? `<span class="badge">${openSupport}</span>` : ''}</button>`).join('');
+  const nav = PAGE_GROUPS.map(([caption, pages]) => `<div class="nav-caption">${h(caption)}</div>${pages.map(([key, label]) =>
+    `<button type="button" class="${state.page === key ? 'active' : ''}" ${state.page === key ? 'aria-current="page"' : ''} data-action="nav" data-page="${key}">${icon(key)}<span>${h(label)}</span>${key === 'support' && openSupport ? `<span class="badge">${openSupport}</span>` : ''}</button>`).join('')}`).join('');
   return `<div class="layout"><aside class="sidebar">
     <div class="brand"><img src="/ons-logo.jpg" alt="" /><span><strong>أنس</strong><small>لكل مناسبة، مكان يليق بها</small></span></div>
-    <div class="nav-caption">مساحة الإدارة</div><nav class="nav">${nav}</nav>
+    <nav class="nav" aria-label="مساحة الإدارة">${nav}</nav>
     <div class="sidebar-foot"><span class="avatar">${h(state.user.name.slice(0, 1))}</span><span class="user-details"><strong>${h(state.user.name)}</strong><small>${h(state.user.email)}</small></span>
       <button class="btn small logout" type="button" data-action="logout">تسجيل الخروج</button></div></aside>
     <button class="sidebar-backdrop" type="button" data-action="close-menu" aria-label="إغلاق القائمة" hidden></button>
@@ -520,6 +597,66 @@ function pageView() {
 const head = (title, actions = '') => `<div class="page-head"><h1>${h(title)}</h1>${actions}</div>`;
 const panel = (title, body) => `<section class="panel">${title ? `<h2>${h(title)}</h2>` : ''}${body}</section>`;
 
+const note = (label, value) => `<small class="stat-note"><span>${h(label)}</span> <b>${h(value)}</b></small>`;
+const statCard = (label, value, extra = '') => `<article class="stat"><span>${h(label)}</span><strong>${h(value)}</strong>${extra}</article>`;
+
+/** Compares this month so far with the same days of last month; no percentage without a base. */
+function comparison(value, previous, previousLabel) {
+  const change = previous > 0 ? Math.round(((value - previous) / previous) * 100) : null;
+  const badge = change === null ? '' : `<em class="trend ${change > 0 ? 'up' : change < 0 ? 'down' : ''}" dir="ltr">${change > 0 ? '▲' : change < 0 ? '▼' : '='} ${Math.abs(change)}%</em>`;
+  return `<small class="stat-note">${badge}<span>الفترة نفسها من الشهر الماضي</span> <b>${h(previousLabel)}</b></small>`;
+}
+
+const compactNumber = (value) => (value >= 10000 ? `${+(value / 1000).toFixed(1)}K` : String(+Number(value).toFixed(2)));
+
+/** Round axis ticks from zero that cover the highest value. */
+function axisTicks(highest) {
+  if (!(highest > 0)) return [0, 1];
+  const rough = highest / 4;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = Math.max(1, [1, 2, 5, 10].find((factor) => factor * power >= rough) * power);
+  return Array.from({ length: Math.ceil(highest / step) + 1 }, (_, index) => index * step);
+}
+
+function monthLabel(key, style) {
+  return new Intl.DateTimeFormat(state.language === 'en' ? 'en-GB' : 'ar-OM-u-nu-latn', style === 'long' ? { month: 'long', year: 'numeric', timeZone: 'UTC' } : { month: 'short', timeZone: 'UTC' })
+    .format(new Date(`${key}-01T00:00:00Z`));
+}
+
+function columnChart(title, measure, rows, format) {
+  const ticks = axisTicks(Math.max(...rows.map((row) => row.value)));
+  const top = ticks.at(-1);
+  const peak = rows.reduce((best, row) => (row.value > best.value ? row : best), rows[0]);
+  const labelled = (row) => row.value > 0 && (row === peak || row === rows.at(-1));
+  return `<section class="panel chart-panel"><h2>${h(title)}</h2>
+    <div class="columns ${rows.length > 6 ? 'dense' : ''}">
+      <div class="axis" aria-hidden="true">${ticks.map((tick) => `<span style="bottom:${(tick / top) * 100}%"><i>${compactNumber(tick)}</i></span>`).join('')}</div>
+      <div class="plot">${rows.map((row) => `<div class="column" tabindex="0" role="img" aria-label="${h(`${monthLabel(row.month, 'long')}: ${format(row.value)}`)}">
+        <span class="bar" style="height:${(row.value / top) * 100}%">${labelled(row) ? `<b dir="ltr">${compactNumber(row.value)}</b>` : ''}</span>
+        <span class="column-label">${h(monthLabel(row.month))}</span><span class="tip"><b>${h(format(row.value))}</b><span>${h(monthLabel(row.month, 'long'))}</span></span></div>`).join('')}</div>
+    </div>
+    <details class="chart-data"><summary>عرض الأرقام في جدول</summary>${table(['الشهر', measure], rows.map((row) => `<tr><td>${h(monthLabel(row.month, 'long'))}</td><td>${h(format(row.value))}</td></tr>`))}</details></section>`;
+}
+
+function barList(title, rows, emptyText) {
+  const top = Math.max(1, ...rows.map((row) => row.value));
+  return `<section class="panel chart-panel"><h2>${h(title)}</h2>${rows.some((row) => row.value > 0) ? `<div class="bar-chart">${rows.map((row) =>
+    `<div class="bar-row"><span>${h(row.label)}</span><span class="bar-track">${row.value ? `<i class="${row.tone}" style="width:${(row.value / top) * 100}%"></i>` : ''}</span><strong>${h(row.value)}</strong></div>`).join('')}</div>` : empty(emptyText)}</section>`;
+}
+
+function chartsSection(reports, currency) {
+  const months = state.chartMonths;
+  const rows = reports.monthly.slice(-months);
+  const period = reports.periods?.[months] || { statuses: {}, top_venues: [] };
+  return `<div class="charts-head"><h2>أداء المنصة</h2>${chips([['3', 'آخر 3 أشهر'], ['6', 'آخر 6 أشهر'], ['12', 'آخر 12 شهرًا']], String(months), 'chart-months')}</div>
+    <div class="charts-grid">
+      ${columnChart('حجوزات القاعات حسب الشهر', 'الحجوزات', rows.map((row) => ({ month: row.month, value: row.bookings })), (value) => String(value))}
+      ${columnChart('المدفوعات حسب شهر الحجز', 'المدفوعات', rows.map((row) => ({ month: row.month, value: row.paid })), (value) => money(value, currency))}
+      ${barList('أكثر القاعات حجزًا', period.top_venues.map((venue) => ({ label: venue.name, value: venue.bookings, tone: 'brand' })), 'لا توجد حجوزات في هذه الفترة.')}
+      ${barList('حالة الحجوزات', Object.entries(BOOKING_STATUS).map(([key, [label, tone]]) => ({ label, value: period.statuses[key] || 0, tone })), 'لا توجد حجوزات في هذه الفترة.')}
+    </div>`;
+}
+
 function overview() {
   const d = state.data;
   const s = state.summary || {};
@@ -531,74 +668,58 @@ function overview() {
     ['طلبات مقدمي الخدمات', providerApplications, 'providers', 'nav', 'providers', 'purple'],
     ['قاعات للمراجعة', d.venues.filter((item) => item.status === 'review').length, 'venues', 'nav', 'venues', 'gold'],
     ['تعديلات قاعات للمراجعة', d.venues.filter((item) => item.pending_edit).length, 'venues', 'nav', 'venues', 'gold'],
-    ['حجوزات مطلوبة', d.bookings.filter((item) => item.status === 'pending').length, 'pending', 'nav', 'bookings', 'blue'],
+    ['حجوزات مطلوبة', d.bookings.filter((item) => item.status === 'pending').length, 'bookings', 'nav', 'bookings', 'blue'],
     ['إيصالات الدفع', d.bookings.filter((item) => item.payment_review_status === 'pending_review').length, 'payments', 'nav', 'payments', 'green'],
   ].filter(([, count]) => count > 0);
   const actionCenterMarkup = actionCenter.length
-    ? `<section class="panel action-center"><div class="action-center-head"><div><span class="eyebrow">مطلوب قرارك</span><h2>مركز الإجراءات اليوم</h2></div><span class="action-count">${actionCenter.reduce((sum, [, count]) => sum + count, 0)} مهمة</span></div><div class="action-card-grid">${actionCenter.map(([label, count, icon, action, page, tone]) => `
+    ? `<section class="panel action-center"><div class="action-center-head"><div><span class="eyebrow">مطلوب قرارك</span><h2>مركز الإجراءات اليوم</h2></div><span class="action-count">${actionCenter.reduce((sum, [, count]) => sum + count, 0)} مهمة</span></div><div class="action-card-grid">${actionCenter.map(([label, count, iconName, action, page, tone]) => `
       <button type="button" class="action-card ${tone}" data-action="${action}" data-page="${page}">
         <span class="action-card-badge" aria-label="${count} طلب">${count}</span>
-        <span class="action-card-icon">${icon === 'users' ? '♙' : icon === 'providers' ? '☆' : icon === 'venues' ? '⌂' : icon === 'pending' ? '▤' : '◉'}</span>
+        <span class="action-card-icon">${icon(iconName)}</span>
         <span class="action-card-copy"><strong>${h(label)}</strong><small>بانتظار المراجعة</small></span>
       </button>`).join('')}</div></section>`
     : '<section class="panel action-center clear"><div class="action-center-head"><div><span class="eyebrow">كل شيء على المسار</span><h2>لا توجد مهام عاجلة</h2></div><span class="action-count ok">مكتمل</span></div></section>';
-  const ringStat = (label, value, tone = 'rose', displayValue = null) => `
-    <article class="stat ring-stat ${tone}">
-      <div class="metric-ring" aria-label="${h(label)}: ${h(displayValue ?? value)}">
-        <strong>${h(displayValue ?? value)}</strong>
-      </div>
-      <span>${h(label)}</span>
-    </article>`;
   const reviewing = d.venues.filter((v) => v.status === 'review');
   const pendingVenueEdits = d.venues.filter((v) => v.pending_edit);
   const pendingBookings = d.bookings.filter((b) => b.status === 'pending');
   const receipts = d.bookings.filter((b) => b.payment_review_status === 'pending_review');
-  const bookingStatusCounts = Object.fromEntries(Object.keys(BOOKING_STATUS).map((key) => [key, d.bookings.filter((b) => b.status === key).length]));
-  const venueStatusCounts = Object.fromEntries(Object.keys(VENUE_STATUS).map((key) => [key, d.venues.filter((v) => v.status === key).length]));
-  const maxBookingCount = Math.max(1, ...Object.values(bookingStatusCounts));
-  const maxVenueCount = Math.max(1, ...Object.values(venueStatusCounts));
-  const donut = (title, items) => {
-    const total = items.reduce((sum, [, value]) => sum + value, 0);
-    const palette = ['#59172e', '#c89b68', '#36816a', '#7b9fc7', '#b15a53', '#9b84b5'];
-    let cursor = 0;
-    const segments = items.map(([, value], index) => {
-      const start = total ? (cursor / total) * 100 : 0;
-      cursor += value;
-      const end = total ? (cursor / total) * 100 : 0;
-      return `${palette[index % palette.length]} ${start}% ${end}%`;
-    }).join(', ');
-    const legend = items.map(([label, value, , tone], index) =>
-      `<div class="donut-legend-row"><i class="donut-dot" style="background:${palette[index % palette.length]}"></i><span>${h(label)}</span><strong>${value}</strong></div>`).join('');
-    return `<section class="panel chart-panel donut-panel"><h2>${h(title)}</h2><div class="donut-layout"><div class="donut-chart" style="background:conic-gradient(${segments || '#eee3e1 0 100%'})"><div class="donut-center"><strong>${total}</strong><span>الإجمالي</span></div></div><div class="donut-legend">${legend}</div></div></section>`;
-  };
+  const reports = state.reports || {};
+  const monthly = reports.monthly || [];
+  const currentMonth = monthly.at(-1) || { bookings: 0, paid: 0 };
+  const previous = reports.previous || { bookings: 0, paid: 0 };
+  const mainCurrency = reports.currency || currency;
+  const paid = reports.paid || [];
+  const mainPaid = paid.find((item) => item.currency === mainCurrency)?.amount || 0;
+  const otherPaid = paid.filter((item) => item.currency !== mainCurrency).map((item) => money(item.amount, item.currency)).join(' · ');
+  const venueCount = (status) => d.venues.filter((v) => v.status === status).length;
   return `${head('نظرة عامة')}${actionCenterMarkup}<div class="grid">
-    ${ringStat('المستخدمون', d.counts?.users || 0, 'rose')}
-    ${ringStat('طلبات الدعم المفتوحة', d.counts?.open_support || 0, 'red')}
-    ${ringStat('إجمالي الحجوزات', s.bookings || 0, 'gold')}
-    ${ringStat('بانتظار الموافقة', s.pending || 0, 'orange')}
-    ${ringStat('بانتظار الدفع', s.awaiting_payment || 0, 'blue')}
-    ${ringStat('حجوزات مؤكدة', s.confirmed || 0, 'green')}
-    ${ringStat('إجمالي المدفوعات', s.paid_total || 0, 'purple', money(s.paid_total, currency))}
-    ${ringStat('القاعات', d.venues.length, 'rose')}</div>
-    <div class="charts-grid">
-      ${donut('حالة الحجوزات', Object.entries(BOOKING_STATUS).map(([key,[label]]) => [label, bookingStatusCounts[key] || 0, maxBookingCount, key]))}
-      ${donut('حالة القاعات', Object.entries(VENUE_STATUS).map(([key,[label]]) => [label, venueStatusCounts[key] || 0, maxVenueCount, key]))}
-    </div>
-    ${panel(`قاعات بانتظار المراجعة (${reviewing.length})`, table(['القاعة', 'المدينة', 'الإجراء'], reviewing.map((v) =>
-      `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td class="actions">${btn('اعتماد', 'publish-venue', { id: v.id }, 'primary')}${btn('تعديل', 'edit-venue', { id: v.id })}</td></tr>`), 'لا توجد قاعات بانتظار المراجعة.'))}
-    ${panel('تعديلات قاعات للمراجعة', table(['القاعة', 'المدينة', 'الإجراء'], pendingVenueEdits.map((v) =>
-      `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td>${btn('مراجعة التعديلات', 'review-venue-edit', { id: v.id }, 'primary')}</td></tr>`), 'لا توجد تعديلات قاعات بانتظار المراجعة.'))}
-    ${panel(`إيصالات تحويل للمراجعة (${receipts.length})`, table(['الحجز', 'القاعة', 'العميل', ''], receipts.map((b) =>
-      `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.customer)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`), 'لا توجد إيصالات بانتظار المراجعة.'))}
-    ${panel(`طلبات حجز بانتظار الموافقة (${pendingBookings.length})`, table(['الحجز', 'القاعة', 'التاريخ', ''], pendingBookings.slice(0, 8).map((b) =>
-      `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.date)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`), 'لا توجد طلبات معلّقة.'))}`;
+    ${statCard('حجوزات القاعات هذا الشهر', currentMonth.bookings, comparison(currentMonth.bookings, previous.bookings, previous.bookings))}
+    ${statCard('المدفوعات هذا الشهر', money(currentMonth.paid, mainCurrency), comparison(currentMonth.paid, previous.paid, money(previous.paid, mainCurrency)))}
+    ${statCard('إجمالي حجوزات القاعات', s.bookings || 0, note('حجوزات مؤكدة', s.confirmed || 0))}
+    ${statCard('إجمالي المدفوعات', money(mainPaid, mainCurrency), otherPaid ? note('بعملات أخرى', otherPaid) : '')}
+    ${statCard('بانتظار الدفع', s.awaiting_payment || 0, note('بانتظار الموافقة', s.pending || 0))}
+    ${statCard('القاعات المنشورة', venueCount('active'), `${note('قيد المراجعة', venueCount('review'))}${note('موقوفة', venueCount('inactive'))}`)}
+    ${statCard('المستخدمون', d.counts?.users || 0)}
+    ${statCard('طلبات الدعم المفتوحة', d.counts?.open_support || 0)}</div>
+    ${monthly.length ? chartsSection(reports, mainCurrency) : ''}
+    ${reviewing.length ? panel(`قاعات بانتظار المراجعة (${reviewing.length})`, table(['القاعة', 'المدينة', 'الإجراء'], reviewing.map((v) =>
+      `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td class="actions">${btn('اعتماد', 'publish-venue', { id: v.id }, 'primary')}${btn('تعديل', 'edit-venue', { id: v.id })}</td></tr>`))) : ''}
+    ${pendingVenueEdits.length ? panel('تعديلات قاعات للمراجعة', table(['القاعة', 'المدينة', 'الإجراء'], pendingVenueEdits.map((v) =>
+      `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td>${btn('مراجعة التعديلات', 'review-venue-edit', { id: v.id }, 'primary')}</td></tr>`))) : ''}
+    ${receipts.length ? panel(`إيصالات تحويل للمراجعة (${receipts.length})`, table(['الحجز', 'القاعة', 'العميل', ''], receipts.map((b) =>
+      `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.customer)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`))) : ''}
+    ${pendingBookings.length ? panel(`طلبات حجز بانتظار الموافقة (${pendingBookings.length})`, table(['الحجز', 'القاعة', 'التاريخ', ''], pendingBookings.slice(0, 8).map((b) =>
+      `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.date)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`))) : ''}`;
 }
 
 function venues() {
   const d = state.data;
   const filter = state.filters.venues || '';
-  const rows = d.venues.filter((v) => !filter || v.status === filter).map((v) => {
-    const owner = d.users.find((u) => u.id === v.owner_id);
+  const ownerOf = (v) => d.users.find((u) => u.id === v.owner_id);
+  const list = paginate('venues', d.venues.filter((v) => (!filter || v.status === filter)
+    && matchesSearch('venueSearch', [v.name, v.city, v.type, ownerOf(v)?.name])));
+  const rows = list.items.map((v) => {
+    const owner = ownerOf(v);
     return `<tr><td><strong>${h(v.name)}</strong><small>${h(v.city)} · ${h(v.type)}</small></td>
       <td>${h(owner ? owner.name : 'إدارة المنصة')}</td><td>${v.capacity}</td><td>${money(v.price, currencyOf(v))}</td>
       <td>${h(v.commission_rate)}%${v.is_featured ? ' · مميزة' : ''}</td><td>${statusPill(VENUE_STATUS, v.status)}${v.pending_edit ? '<small>تعديلات بانتظار المراجعة</small>' : v.edit_in_progress ? '<small>مسودة غير مرسلة</small>' : ''}</td>
@@ -610,27 +731,35 @@ function venues() {
   });
   return `${head('القاعات', '<button class="btn primary" type="button" data-action="new-venue">إضافة قاعة</button>')}
     ${chips([['', `الكل (${d.venues.length})`], ...Object.entries(VENUE_STATUS).map(([k, [label]]) => [k, `${label} (${d.venues.filter((v) => v.status === k).length})`])], filter, 'filter-venues')}
-    ${panel('', table(['القاعة', 'المالك', 'السعة', 'السعر', 'العمولة', 'الحالة', ''], rows))}`;
+    ${searchBox('venueSearch', 'البحث في القاعات', 'اسم القاعة أو المدينة أو المالك')}
+    ${panel('', table(['القاعة', 'المالك', 'السعة', 'السعر', 'العمولة', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}`;
 }
 
 function bookings() {
   const d = state.data;
   const filter = state.filters.bookings || '';
-  const rows = d.bookings.filter((b) => !filter || b.status === filter).map((b) =>
+  const list = paginate('bookings', d.bookings.filter((b) => (!filter || b.status === filter)
+    && matchesSearch('bookingSearch', [b.id, b.venue, b.customer, b.customer_email, b.date])));
+  const serviceList = paginate('serviceBookings', d.serviceBookings.filter((b) =>
+    matchesSearch('bookingSearch', [b.service_name, b.provider_name, b.customer_name, b.date])));
+  const total = Number(state.summary?.bookings || 0);
+  const rows = list.items.map((b) =>
     `<tr><td>${h(b.id)}</td><td>${h(b.venue)}<small>${h(b.customer)}</small></td><td>${h(b.date)}</td><td>${money(b.total, b.currency)}</td>
      <td>${statusPill(BOOKING_STATUS, b.status)}${b.payment_review_status === 'pending_review' ? '<small>إيصال للمراجعة</small>' : ''}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`);
-  const serviceRows = d.serviceBookings.map((b) =>
+  const serviceRows = serviceList.items.map((b) =>
     `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}<small>${h(b.customer_name)}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}</td></tr>`);
   return `${head('الحجوزات')}${chips([['', `الكل (${d.bookings.length})`], ...Object.entries(BOOKING_STATUS).map(([k, [label]]) => [k, `${label} (${d.bookings.filter((b) => b.status === k).length})`])], filter, 'filter-bookings')}
-    ${panel('', table(['الرقم', 'القاعة والعميل', 'التاريخ', 'الإجمالي', 'الحالة', ''], rows))}
-    ${panel('حجوزات الخدمات', table(['الخدمة', 'المزوّد والعميل', 'التاريخ', 'السعر', 'الحالة'], serviceRows, 'لا توجد حجوزات خدمات.'))}`;
+    ${searchBox('bookingSearch', 'البحث في الحجوزات', 'رقم الحجز أو القاعة أو العميل أو التاريخ')}
+    ${total > d.bookings.length ? `<p class="list-note"><span>تعرض القائمة ويشمل البحث أحدث الحجوزات فقط:</span> <b dir="ltr">${d.bookings.length} / ${total}</b></p>` : ''}
+    ${panel('', table(['الرقم', 'القاعة والعميل', 'التاريخ', 'الإجمالي', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}
+    ${panel('حجوزات الخدمات', table(['الخدمة', 'المزوّد والعميل', 'التاريخ', 'السعر', 'الحالة'], serviceRows, 'لا توجد حجوزات خدمات.') + serviceList.pager)}`;
 }
 
 function users() {
   const d = state.data;
   const roleFilter = state.filters.accountRole || '';
   const statusFilter = state.filters.accountStatus || '';
-  const filtered = filteredAccountRows();
+  const accountList = paginate('accounts', filteredAccountRows());
   const ownerApplications = d.ownerApplications || [];
   const ownerApplicationRows = ownerApplications.map((application) =>
     `<tr><td><strong>${h(application.owner_full_name)}</strong><small>${h(application.account_email)}</small></td>
@@ -656,7 +785,7 @@ function users() {
       <label class="field"><span>الدور</span><select data-account-role><option value="">كل الأدوار</option>${Object.entries(ROLES).map(([v,l]) => `<option value="${v}" ${roleFilter === v ? 'selected' : ''}>${h(l)}</option>`).join('')}</select></label>
       <label class="field"><span>الحالة</span><select data-account-status><option value="">جميع الحالات</option><option value="active" ${statusFilter === 'active' ? 'selected' : ''}>نشط</option><option value="inactive" ${statusFilter === 'inactive' ? 'selected' : ''}>غير نشط</option></select></label>
     </div>
-    ${panel('', table(['الحساب', 'الدور والصلاحية', 'التحقق', 'الجلسات', 'الحالة', ''], filtered.map((u) =>
+    ${panel('', table(['الحساب', 'الدور والصلاحية', 'التحقق', 'الجلسات', 'الحالة', ''], accountList.items.map((u) =>
       `<tr><td><strong>${h(u.name)}</strong><small>${h(u.email)}${u.phone ? ` · ${h(u.phone)}` : ''}</small><small>تسجيل: ${h(String(u.created_at).slice(0, 10))}</small></td>
        <td>${h(ROLES[u.role] || u.role)}<small>${u.role === 'admin' ? 'صلاحيات إدارة كاملة' : u.role === 'owner' ? 'إدارة القاعات والحجوزات' : u.role === 'provider' ? 'إدارة الخدمات والتحويلات' : 'البحث والحجز والتقييمات'}</small>${extraRoles(u).length ? `<small>أدوار إضافية: ${extraRoles(u).map((role) => h(ROLES[role])).join('، ')}</small>` : ''}</td>
        <td>${u.email_verified ? pill('البريد موثق', 'ok') : pill('البريد غير موثق', 'warn')} ${u.phone_verified ? pill('الهاتف موثق', 'ok') : ''}</td>
@@ -665,7 +794,7 @@ function users() {
        <td class="actions">${u.id === state.user.id ? '' : btn('تعديل', 'edit-user', { id: u.id })}${u.id === state.user.id ? '' : btn(u.active ? 'تعطيل' : 'تفعيل', 'toggle-user', { id: u.id, active: u.active ? '0' : '1' }, u.active ? 'danger' : 'primary')}
        ${u.id === state.user.id ? '' : btn('إعادة تعيين كلمة المرور', 'reset-password', { id: u.id, name: u.name })}
         ${u.id === state.user.id || u.role === 'admin' ? '' : btn('حذف', 'delete-user', { id: u.id, name: u.name }, 'danger')}
-       ${u.id === state.user.id || !u.session_count ? '' : btn('إنهاء الجلسات', 'revoke-user-sessions', { id: u.id }, 'danger')}</td></tr>`), 'لا توجد حسابات مطابقة للفلاتر.'))}`;
+       ${u.id === state.user.id || !u.session_count ? '' : btn('إنهاء الجلسات', 'revoke-user-sessions', { id: u.id }, 'danger')}</td></tr>`), 'لا توجد حسابات مطابقة للفلاتر.') + accountList.pager)}`;
 }
 
 function venueMapUrl(latitude, longitude) {
@@ -1376,6 +1505,7 @@ const handlers = {
   nav: async ({ page }) => {
     const thawani = page === 'payments' ? await api('/api/admin/thawani/sandbox') : null;
     state.page = page;
+    state.listPages = {};
     state.thawani = thawani;
     render();
     scrollTo(0, 0);
@@ -1460,8 +1590,14 @@ const handlers = {
     $('.sidebar').classList.remove('mobile-open');
     $('.sidebar-backdrop').hidden = true;
   },
-  'filter-venues': ({ key }) => { state.filters.venues = key; render(); },
-  'filter-bookings': ({ key }) => { state.filters.bookings = key; render(); },
+  'filter-venues': ({ key }) => { state.filters.venues = key; state.listPages = {}; render(); },
+  'filter-bookings': ({ key }) => { state.filters.bookings = key; state.listPages = {}; render(); },
+  'chart-months': ({ key }) => { state.chartMonths = Number(key); render(); },
+  'list-page': ({ list, target }) => {
+    state.listPages[list] = Number(target);
+    render();
+    if (list !== 'serviceBookings') scrollTo(0, 0);
+  },
   logout: async () => {
     try { await post('/api/auth/logout'); } catch { /* the session may already be gone */ }
     state.user = null;
@@ -1800,10 +1936,12 @@ document.addEventListener('change', (event) => {
   if (event.target.matches('[data-language-select]')) setLanguage(event.target.value);
   if (event.target.matches('[data-account-role]')) {
     state.filters.accountRole = event.target.value;
+    state.listPages = {};
     render();
   }
   if (event.target.matches('[data-account-status]')) {
     state.filters.accountStatus = event.target.value;
+    state.listPages = {};
     render();
   }
 });
@@ -1811,9 +1949,20 @@ document.addEventListener('change', (event) => {
 document.addEventListener('input', (event) => {
   if (event.target.matches('[data-account-search]')) {
     state.filters.accounts = event.target.value;
+    state.listPages = {};
     const cursor = event.target.selectionStart;
     render();
     const replacement = $('[data-account-search]');
+    replacement?.focus();
+    replacement?.setSelectionRange(cursor, cursor);
+  }
+  if (event.target.matches('[data-list-search]')) {
+    const name = event.target.dataset.listSearch;
+    state.filters[name] = event.target.value;
+    state.listPages = {};
+    const cursor = event.target.selectionStart;
+    render();
+    const replacement = $(`[data-list-search="${name}"]`);
     replacement?.focus();
     replacement?.setSelectionRange(cursor, cursor);
   }

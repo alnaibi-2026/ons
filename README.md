@@ -76,6 +76,10 @@ Every published venue has a link at `/venues/:id` with its own title, descriptio
 
 Customers, owners and providers can reset a forgotten password with a six-digit email code from the sign-in page; all their sessions end. The response does not reveal whether an address has an account. Administrator passwords cannot be reset this way. Each address can request at most five codes in 15 minutes.
 
+## Admin dashboard
+
+`GET /api/reports` counts every venue booking by Oman month: 12 months of bookings and payments, the same days of last month, and booking status and top venues for 3, 6 and 12 months. Payments are grouped by the month the booking was made, in the main market currency. The booking list itself loads the latest 300 bookings, and its search covers those only. The panel font (IBM Plex Sans Arabic, SIL Open Font License) is served from `fonts/`.
+
 ## Source layout
 
 `server.js` holds the HTTP routes. Schema and migrations are in `database-schema.js`, email and SMS in `messaging.js`, deadlines and the email queue in `booking-lifecycle.js`, Thawani checkout in `thawani-checkout.js`, venue pages in `public-pages.js`, and password recovery in `password-recovery.js`. The site loads `app-*.js` before `app.js`; they are plain scripts sharing one scope, so a new file must also be added to `index.html` and to the file list in `renderStaticFile`.
