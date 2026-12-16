@@ -21,6 +21,8 @@ const state = {
   ownerApplication: null,
   ownerApplicationImageCount: 0,
   ownerRoleAvailable: false,
+  providerApplication: null,
+  providerRoleAvailable: false,
   oneSignalConfigured: false,
   demoAccountsEnabled: true,
   demoProviderEnabled: false,
@@ -126,6 +128,8 @@ const roles = {
     ],
   },
 };
+
+const WORKSPACES = { customer: 'مساحة العميل', owner: 'مساحة صاحب القاعة', provider: 'مساحة مقدم الخدمة' };
 
 const allPages = {
   dashboard: renderAdminDashboard,
@@ -381,6 +385,7 @@ function saveComparisons() {
 
 async function loadData({ keepPage = true } = {}) {
   state.data = await api('/api/bootstrap');
+  if (!state.user.is_guest && state.data.user?.roles) state.user.roles = state.data.user.roles;
   if (state.user.is_guest) {
     const storedFavorites = localStorage.getItem(`${customerPreferenceKey()}favorites`) || '';
     state.data.favorites = storedFavorites.split('|').filter((id) =>
@@ -471,6 +476,18 @@ function clearValidationMessage(event) {
 document.addEventListener('input', clearValidationMessage, true);
 document.addEventListener('change', clearValidationMessage, true);
 
+async function switchWorkspace(role) {
+  const result = await api('/api/auth/role', { method: 'POST', body: { role } });
+  state.user = result.user;
+  state.csrf = result.csrf;
+  state.ownerApplication = null;
+  state.ownerRoleAvailable = result.user.roles?.includes('owner') || false;
+  state.providerApplication = null;
+  state.providerRoleAvailable = result.user.roles?.includes('provider') || false;
+  await loadData({ keepPage: false });
+  toast(`انتقلت إلى ${WORKSPACES[state.user.role]}.`);
+}
+
 function renderHeader() {
   const role = roles[state.user.role];
   const languageSelect = document.getElementById('app-language');
@@ -495,10 +512,11 @@ function renderHeader() {
   document.getElementById('workspace-caption').textContent =
     state.user.role === 'admin' ? 'مساحة الإدارة' : state.user.role === 'owner' ? 'مساحة القاعة' : state.user.role === 'provider' ? 'مساحة مقدم الخدمات' : 'مساحة العميل';
   const workspaceAccount = document.getElementById('workspace-identity');
-  const switchRole = state.user.role === 'customer' ? 'owner' : 'customer';
-  const switchLabel = switchRole === 'owner' ? 'مساحة صاحب القاعة' : 'مساحة العميل';
-  workspaceAccount.innerHTML = !state.user.is_guest && state.user.roles?.includes(switchRole)
-    ? `<button class="workspace-switch" type="button" data-action="switch-role" data-role="${switchRole}">↔ ${switchLabel}</button>`
+  const workspaces = state.user.is_guest ? [] : Object.keys(WORKSPACES).filter((key) => state.user.roles?.includes(key));
+  workspaceAccount.hidden = workspaces.length < 2;
+  workspaceAccount.innerHTML = workspaces.length > 1
+    ? `<label class="workspace-menu"><span>التبديل بين المساحات</span><select id="workspace-select">${workspaces.map((key) =>
+      `<option value="${key}" ${state.user.role === key ? 'selected' : ''}>${WORKSPACES[key]}</option>`).join('')}</select></label>`
     : '';
 
   const unread = state.data.notifications.filter((item) => !item.read).length;
@@ -648,6 +666,16 @@ function setupOwnerLocationFields(prefix) {
   syncGovernorates();
 }
 
+function setupCommercialRecordField(prefix) {
+  const select = document.getElementById(`${prefix}-has-commercial-record`);
+  select?.addEventListener?.('change', () => {
+    const field = document.querySelector(`#${prefix}-provider-registration-fields [name="commercial_record_number"]`);
+    if (!field) return;
+    field.required = select.value === 'yes';
+    field.closest('.form-field')?.classList.toggle('is-required', field.required);
+  });
+}
+
 function providerRegistrationFields(prefix = '') {
   const id = (name) => prefix ? `${prefix}-${name}` : name;
   const categories = PROVIDER_CATEGORIES.map(([key, label]) =>
@@ -793,17 +821,7 @@ function renderAuth() {
     roleOptions.forEach((option) => option.addEventListener('change', syncOwnerFields));
     syncOwnerFields();
   }
-  const commercialSelect = document.getElementById('auth-has-commercial-record');
-  if (commercialSelect) {
-    const syncCommercialRecord = () => {
-      const field = document.querySelector('#auth-provider-registration-fields [name="commercial_record_number"]');
-      if (!field) return;
-      const required = commercialSelect.value === 'yes';
-      field.required = required;
-      field.closest('.form-field')?.classList.toggle('is-required', required);
-    };
-    commercialSelect.addEventListener?.('change', syncCommercialRecord);
-  }
+  setupCommercialRecordField('auth');
   setupOwnerLocationFields('auth');
 }
 
@@ -835,6 +853,10 @@ function renderServices() {
   const venueBooking = customerActiveVenueBookings().find((booking) => booking.id === state.serviceVenueBookingId);
   const venueContext = venueBooking
     ? `<article class="panel service-venue-context"><div class="panel-header"><div class="panel-heading"><h2>خدمات لمناسبتك</h2><p>${h(venueBooking.venue)} · ${h(venueBooking.date)} · ${h(venueBooking.id)}</p><p>سيُختار حجز القاعة وتاريخه تلقائيًا، ويمكنك اختيار حجز مستقل.</p></div><button class="button button-soft button-small" data-action="clear-service-venue">حجز خدمة مستقل</button></div></article>` : '';
+  if (!state.data.providerServices.length) {
+    return `${heading('المناسبات', 'خدمات المناسبات', 'التصوير والضيافة وسيارات الأفراح. الدفع محاكاة فقط.')}
+      ${venueContext}<article class="panel empty-state"><strong>لا توجد خدمات متاحة حاليًا</strong><p>لم ينشر مقدمو الخدمات عروضهم بعد. ستظهر هنا فور توفرها.</p></article>`;
+  }
   const filters = state.serviceFilters;
   const serviceSearchForm = `<form class="panel service-search-filters" id="service-search-form">
     <label class="form-field"><span>ترتيب السعر</span><select id="service-price-sort"><option value="" ${!filters.sortPrice ? 'selected' : ''}>الترتيب الافتراضي</option><option value="asc" ${filters.sortPrice === 'asc' ? 'selected' : ''}>الأقل سعرًا أولًا</option><option value="desc" ${filters.sortPrice === 'desc' ? 'selected' : ''}>الأعلى سعرًا أولًا</option></select></label>
@@ -868,7 +890,7 @@ function renderServiceOfferCard(service) {
     <dl class="service-booking-details"><div><dt>السعر</dt><dd>${money(service.price, 'OMR')}</dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(service.start)}–${h(service.end)}</span></dd></dl>
     ${serviceOptionDetails(service) ? `<p class="service-booking-note">${h(serviceOptionDetails(service))}</p>` : ''}
     ${service.description ? `<p class="service-booking-note">${h(service.description)}</p>` : ''}${gallery}</div>
-    ${service.booking_enabled === false ? '<p class="help-text">حجز الخدمات متوقف حاليًا.</p>' : `<button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button>`}</article>`;
+    ${service.provider_id === state.user.id ? '<p class="help-text own-listing">هذه خدمتك، ولا يمكنك حجزها.</p>' : service.booking_enabled === false ? '<p class="help-text">حجز الخدمات متوقف حاليًا.</p>' : `<button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button>`}</article>`;
 }
 
 function sortItemsByPrice(items, sortPrice) {
@@ -1364,7 +1386,7 @@ function venueCard(venue, index = 0, customer = false) {
     ? `<div class="venue-admin-identifiers"><span>رقم القاعة <bdi>${h(venue.venue_number || '—')}</bdi></span><span>رقم الترخيص <bdi>${h(venue.license_number || 'غير مسجل')}</bdi></span></div>`
     : '';
   const footerActions = customer
-    ? `<button class="button button-soft button-small" data-action="venue-details" data-id="${h(venue.id)}">التفاصيل</button><button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button>`
+    ? `<button class="button button-soft button-small" data-action="venue-details" data-id="${h(venue.id)}">التفاصيل</button>${isOwnVenue(venue) ? '<span class="own-listing">قاعتك</span>' : `<button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button>`}`
     : `<a class="action-button" href="${mapUrl}" target="_blank" rel="noopener noreferrer" aria-label="عرض الموقع على خريطة مفتوحة">${icon('pin')}</a>${state.user.role === 'owner' ? `<button class="action-button" data-action="manage-availability" data-id="${h(venue.id)}" aria-label="إدارة تواريخ إشغال القاعة">${icon('calendar')}</button>` : ''}<button class="action-button" data-action="edit-venue" data-id="${h(venue.id)}" aria-label="تعديل القاعة">${icon('edit')}</button>${state.user.role === 'admin' && venue.status === 'review' ? `<button class="action-button" data-action="publish-venue" data-id="${h(venue.id)}" aria-label="اعتماد القاعة">${icon('check')}</button>` : ''}`;
   const setupIncomplete = venue.setup_complete === false;
   const promoTag = venue.edit_status === 'editing'
@@ -1632,12 +1654,21 @@ function renderCustomerSettings() {
   const markets = state.data.markets.filter((market) => market.active);
   const marketOptions = markets.map((market) => `<option value="${h(market.code)}" ${preferences.marketCode === market.code ? 'selected' : ''}>${h(market.name)}</option>`).join('');
   const ownerApplication = state.user.is_guest ? '' : `<article class="panel settings-panel owner-application-panel"><h2>إدارة قاعاتك</h2>
-    ${state.ownerApplication ? `<p>${state.ownerApplication.status === 'pending' ? `طلب صاحب القاعة قيد مراجعة الإدارة. الصور المرفقة: ${number(state.ownerApplicationImageCount)} من 8.` : state.ownerApplication.status === 'rejected' ? `رُفض الطلب: ${h(state.ownerApplication.rejection_reason || 'يمكنك تعديل البيانات وإعادة الإرسال.')}` : 'تمت الموافقة على طلب صاحب القاعة.'}</p>` : '<p>قدّم طلب صاحب قاعة باستخدام حسابك الحالي؛ سيبقى حساب العميل متاحًا أثناء المراجعة وبعدها.</p>'}
+    ${state.ownerApplication ? `<p>${state.ownerApplication.status === 'pending' ? `طلب صاحب القاعة قيد مراجعة الإدارة. الصور المرفقة: ${number(state.ownerApplicationImageCount)} من 8.` : state.ownerApplication.status === 'rejected' ? `رُفض الطلب: ${h(state.ownerApplication.rejection_reason || 'يمكنك تعديل البيانات وإعادة الإرسال.')}` : 'تمت الموافقة على طلب صاحب القاعة.'}</p>` : state.ownerRoleAvailable ? '<p>حسابك معتمد كصاحب قاعة.</p>' : '<p>قدّم طلب صاحب قاعة باستخدام حسابك الحالي؛ سيبقى حساب العميل متاحًا أثناء المراجعة وبعدها.</p>'}
     ${state.ownerRoleAvailable ? '<button class="button button-primary" data-action="switch-role" data-role="owner">الانتقال إلى مساحة صاحب القاعة</button>' : state.ownerApplication?.status === 'pending' ? state.ownerApplicationImageCount < 8 ? '<button class="button button-soft" data-action="owner-application-images">إضافة صور القاعة</button>' : '' : '<button class="button button-primary" data-action="owner-application">تقديم طلب صاحب قاعة</button>'}
+  </article>`;
+  const providerStatus = state.providerApplication?.status;
+  const providerApplication = state.user.is_guest ? '' : `<article class="panel settings-panel provider-application-panel"><h2>تقديم خدمات المناسبات</h2>
+    <p>${state.providerRoleAvailable ? 'حسابك معتمد كمقدم خدمة.'
+    : providerStatus === 'pending' ? 'طلب مقدم الخدمة قيد مراجعة الإدارة.'
+      : providerStatus === 'rejected' ? `رُفض الطلب: ${h(state.providerApplication.rejection_reason || 'يمكنك تعديل البيانات وإعادة الإرسال.')}`
+        : 'قدّم طلب مقدم خدمة بحسابك الحالي لعرض خدمات مثل التصوير والضيافة. يبقى حساب العميل متاحًا أثناء المراجعة وبعدها.'}</p>
+    ${state.providerRoleAvailable ? '<button class="button button-primary" data-action="switch-role" data-role="provider">الانتقال إلى مساحة مقدم الخدمة</button>'
+    : providerStatus === 'pending' ? '' : '<button class="button button-primary" data-action="provider-application">تقديم طلب مقدم خدمة</button>'}
   </article>`;
   return `${heading('حسابك وتفضيلاتك', 'الإعدادات', 'تحكم في معلومات حسابك وخيارات استخدام أنس.') }
     <article class="panel settings-profile"><span class="avatar">${h(state.user.name.slice(0, 1))}</span><div><strong>${h(state.user.name)}</strong><small>${h(state.user.email)}</small></div><button class="button button-soft button-small" data-action="edit-profile">تعديل المعلومات</button></article>
-    ${ownerApplication}
+    ${ownerApplication}${providerApplication}
     <section class="settings-grid"><article class="panel settings-panel"><h2>الحساب</h2>
       <button class="settings-row" data-action="edit-profile"><span><strong>المعلومات الشخصية</strong><small>تعديل الاسم المرتبط بحسابك</small></span><b>←</b></button>
       <button class="settings-row" data-action="change-password"><span><strong><span class="settings-row-key-icon">${icon('key')}</span>تغيير كلمة المرور</strong><small>حدّث كلمة المرور لحماية حسابك.</small></span><b>←</b></button>
@@ -1655,6 +1686,34 @@ function renderCustomerSettings() {
       <label class="settings-row settings-row-select"><span><strong>الدولة</strong><small>السوق المفعّل حاليًا: عُمان</small></span><select id="customer-country">${marketOptions}</select></label>
       <button class="settings-row danger-row" data-action="logout"><span><strong>تسجيل الخروج</strong><small>الخروج من حساب أنس على هذا الجهاز</small></span><b>↪</b></button>
     </article></section>`;
+}
+
+async function openProviderApplication() {
+  if (state.user?.role !== 'customer' || state.user.is_guest) {
+    return toast('سجّل الدخول بحساب عميل لتقديم طلب مقدم خدمة.', true);
+  }
+  const status = await api('/api/customer/provider-application');
+  state.providerApplication = status.application;
+  state.providerRoleAvailable = status.providerRoleAvailable;
+  if (status.providerRoleAvailable || status.application?.status === 'pending') {
+    render();
+    return toast(status.providerRoleAvailable ? 'حسابك معتمد كمقدم خدمة.' : 'طلبك قيد المراجعة بالفعل.');
+  }
+  openDialog({
+    title: 'طلب الانضمام كمقدم خدمة',
+    eyebrow: 'يُحفظ طلبك على حسابك الحالي',
+    body: `<p class="help-text">لن تحتاج إلى إنشاء حساب جديد، وستبقى حجوزاتك محفوظة. تراجع الإدارة بياناتك قبل أن تتمكن من عرض خدماتك.</p>${providerRegistrationFields('provider-application').replace('data-provider-fields hidden', 'data-provider-fields')}`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الطلب', className: 'button-primary', submit: true, action: 'submit' }],
+    wide: true,
+    onSubmit: async (form) => {
+      const result = await api('/api/customer/provider-application', { method: 'POST', body: { application: Object.fromEntries(form.entries()) } });
+      state.providerApplication = result.application;
+      closeDialog();
+      render();
+      toast('تم إرسال طلبك إلى الإدارة، ويمكنك متابعة حالته من الإعدادات.');
+    },
+  });
+  setupCommercialRecordField('provider-application');
 }
 
 async function openOwnerApplication() {
@@ -2468,8 +2527,13 @@ function packageServiceSuggestion(item) {
   return `<p class="help-text">غير مشمول في هذه الباقة: ${missing.map(([, label]) => h(label)).join('، ')}. يمكنك طلبها من مقدمي الخدمات عبر التطبيق. استعراض الخدمات يغلق نموذج القاعة دون حفظه.</p><button class="button button-soft button-small" type="button" data-action="show-service-directory">استعراض خدمات المناسبات</button>`;
 }
 
+function isOwnVenue(venue) {
+  return Boolean(venue.owner_id) && venue.owner_id === state.user?.id;
+}
+
 function createBooking(venue) {
   if (state.user?.is_guest) return openGuestRegistration();
+  if (isOwnVenue(venue)) return toast('لا يمكنك حجز قاعتك الخاصة.', true);
   const market = state.data.markets.find((item) => item.code === venue.market_code);
   const bookingDateMin = state.discoveryFilters.dateFrom || localFutureDate(1);
   const bookingDateMax = state.discoveryFilters.dateTo
@@ -2641,7 +2705,8 @@ function openVenueDetails(venue) {
     wide: true,
     venueDetail: true,
     body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
-    buttons: [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
+    buttons: isOwnVenue(venue) ? [{ label: 'إغلاق', action: 'close' }]
+      : [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
   setVenueLink(venue);
   return Promise.all([
@@ -3512,16 +3577,12 @@ async function handleVenueAction(button) {
     case 'owner-application-images':
       openOwnerApplicationImages();
       break;
-    case 'switch-role': {
-      const result = await api('/api/auth/role', { method: 'POST', body: { role: button.dataset.role } });
-      state.user = result.user;
-      state.csrf = result.csrf;
-      state.ownerApplication = null;
-      state.ownerRoleAvailable = result.user.roles?.includes('owner') || false;
-      await loadData({ keepPage: false });
-      toast(state.user.role === 'owner' ? 'انتقلت إلى مساحة صاحب القاعة.' : 'انتقلت إلى مساحة العميل.');
+    case 'switch-role':
+      await switchWorkspace(button.dataset.role);
       break;
-    }
+    case 'provider-application':
+      await openProviderApplication();
+      break;
     case 'edit-provider-categories':
       if (state.user.role !== 'provider') return toast('هذه الصفحة متاحة لمقدمي الخدمات فقط.', true);
       openProviderCategories();
@@ -4010,13 +4071,7 @@ function openOtpRegistration(channel, identifier, code) {
     roleSelect.addEventListener('change', sync);
     sync();
     setupOwnerLocationFields('otp');
-    const commercialSelect = document.getElementById('otp-has-commercial-record');
-    if (commercialSelect) {
-      commercialSelect.addEventListener?.('change', () => {
-        const field = document.querySelector('#otp-provider-registration-fields [name="commercial_record_number"]');
-        if (field) field.required = commercialSelect.value === 'yes';
-      });
-    }
+    setupCommercialRecordField('otp');
   });
 }
 
@@ -4336,12 +4391,15 @@ document.addEventListener('click', (event) => {
     }
     if (state.page === 'settings' && state.user?.role === 'customer' && !state.user.is_guest) {
       void run(async () => {
-        const status = await api('/api/customer/owner-application');
+        const [owner, provider] = await Promise.all([api('/api/customer/owner-application'), api('/api/customer/provider-application')]);
         if (state.page !== 'settings' || state.user?.role !== 'customer') return;
-        state.ownerApplication = status.application;
-        state.ownerApplicationImageCount = status.imageCount || 0;
-        state.ownerRoleAvailable = status.ownerRoleAvailable;
-        if (status.ownerRoleAvailable) state.user.roles = [...new Set([...(state.user.roles || []), 'owner'])];
+        state.ownerApplication = owner.application;
+        state.ownerApplicationImageCount = owner.imageCount || 0;
+        state.ownerRoleAvailable = owner.ownerRoleAvailable;
+        state.providerApplication = provider.application;
+        state.providerRoleAvailable = provider.providerRoleAvailable;
+        state.user.roles = [...new Set([...(state.user.roles || ['customer']),
+          ...(owner.ownerRoleAvailable ? ['owner'] : []), ...(provider.providerRoleAvailable ? ['provider'] : [])])];
         render();
       });
     }
@@ -4478,6 +4536,14 @@ document.addEventListener('change', (event) => {
   if (event.target.matches('#customer-notifications')) {
     saveCustomerPreference('notifications', event.target.checked);
     toast(event.target.checked ? 'فُعّلت الإشعارات داخل التطبيق.' : 'أُوقفت الإشعارات داخل التطبيق.');
+  }
+  if (event.target.matches('#workspace-select')) {
+    const { value } = event.target;
+    if (requestInFlight) return renderHeader();
+    void run(async () => {
+      try { await switchWorkspace(value); } finally { if (state.user && state.data) renderHeader(); }
+    });
+    return;
   }
   if (event.target.matches('#customer-language, #app-language, #app-language-auth')) {
     saveCustomerPreference('language', event.target.value);

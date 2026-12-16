@@ -18,6 +18,12 @@ For published or inactive venues, owner edits to venue details and media are sav
 
 The owner edit API returns `edit_revision` for staged updates and uploads. After all files have uploaded, clients must `POST /api/venues/:id/edit/submit` with that revision; a failed upload leaves an unsubmitted draft that can be resumed or discarded. Administrators approve or reject at `/api/venues/:id/edit/approve` or `/api/venues/:id/edit/reject` with the reviewed revision; rejection also requires a reason.
 
+## Accounts with more than one role
+
+Every non-administrator account has a customer workspace. A customer, venue owner or service provider can apply for the missing role from the customer settings page; an administrator approves owner applications under accounts and provider applications under service providers. Approval adds the role in `user_roles` and keeps the primary role, and rejecting an application only disables an account that was registered for that role. The sidebar menu switches between the available workspaces. Accounts cannot book their own venue or service.
+
+A service is visible to customers only when it and its provider are active, the provider has the category, the category is shown and the provider has a commission row. The service providers page shows the reason when a service is hidden.
+
 ## System settings
 
 The admin settings page shows effective settings; previously saved values for formerly inactive settings do not take effect until an administrator explicitly saves them. Existing password and provider portfolio limits continue to apply. Session duration applies to new sessions, and login attempts are limited per address and email in each server process over a 15-minute window.

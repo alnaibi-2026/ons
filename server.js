@@ -429,12 +429,71 @@ function validateOwnerApplicationImages(images = []) {
   });
 }
 
-function hasUserRole(db, userId, primaryRole, role) {
-  return primaryRole === role || Boolean(db.prepare('SELECT 1 FROM user_roles WHERE user_id=? AND role=?').get(userId, role));
+// Every non-admin account can act as a customer; owner and provider access needs a primary role or an approved one.
+function userRoles(db, userId, primaryRole) {
+  if (primaryRole === 'admin') return ['admin'];
+  return [...new Set([primaryRole, 'customer', ...db.prepare('SELECT role FROM user_roles WHERE user_id=? ORDER BY role').all(userId).map((row) => row.role)])];
 }
 
-function userRoles(db, userId, primaryRole) {
-  return [...new Set([primaryRole, ...db.prepare('SELECT role FROM user_roles WHERE user_id=? ORDER BY role').all(userId).map((row) => row.role)])];
+function hasUserRole(db, userId, primaryRole, role) {
+  return userRoles(db, userId, primaryRole).includes(role);
+}
+
+// SQL condition for a users row aliased as "u".
+const PROVIDER_ACCOUNT = `(u.role='provider' OR (u.role<>'admin' AND EXISTS(SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role='provider')))`;
+
+// Services stay hidden from customers until the provider has a commission row.
+function approveProviderCommission(db, userId) {
+  db.prepare('INSERT OR IGNORE INTO provider_commissions(provider_id,rate) VALUES(?,10)').run(userId);
+}
+
+function validateProviderApplication(application) {
+  httpErrorIf(!application || typeof application !== 'object' || Array.isArray(application), 400, 'أكمل جميع حقول طلب مقدم الخدمة الإجبارية.', 'provider_application_incomplete');
+  const requiredFields = ['provider_full_name','provider_phone','provider_service_type','provider_bank_name','provider_bank_account_number','provider_bank_alias','provider_account_holder_english','has_commercial_record'];
+  for (const field of requiredFields) {
+    httpErrorIf(application[field] === undefined || String(application[field]).trim() === '', 400, 'أكمل جميع حقول طلب مقدم الخدمة الإجبارية.', 'provider_application_incomplete');
+  }
+  const fullName = validateText(application.provider_full_name, 'اسم مقدم الخدمة الثلاثي', { min: 5, max: 120 });
+  httpErrorIf(fullName.split(/\s+/).length < 3, 400, 'اكتب الاسم الثلاثي لمقدم الخدمة.', 'invalid_provider_name');
+  const providerPhone = normalizePhone(application.provider_phone);
+  httpErrorIf(!/^\+968\d{8}$/.test(providerPhone), 400, 'رقم هاتف مقدم الخدمة العُماني غير صالح.', 'invalid_provider_phone');
+  httpErrorIf(!PROVIDER_CATEGORIES.has(application.provider_service_type), 400, 'اختر نوع خدمة صالحًا.', 'invalid_provider_service_type');
+  const hasCommercialRecord = application.has_commercial_record === 'yes';
+  httpErrorIf(application.has_commercial_record !== 'yes' && application.has_commercial_record !== 'no',
+    400, 'اختر هل تمتلك سجلًا تجاريًا.', 'invalid_commercial_record_answer');
+  const commercialRecordNumber = validateText(application.commercial_record_number || '', 'رقم السجل التجاري', { min: hasCommercialRecord ? 2 : 0, max: 80 });
+  httpErrorIf(hasCommercialRecord && !commercialRecordNumber, 400, 'رقم السجل التجاري إلزامي عند الإجابة بنعم.', 'commercial_record_number_required');
+  const bankIban = String(application.provider_bank_iban || '').trim().replace(/\s+/g, '').toUpperCase();
+  httpErrorIf(bankIban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(bankIban), 400, 'رقم الآيبان غير صالح.', 'invalid_iban');
+  return {
+    full_name: fullName,
+    phone: providerPhone,
+    service_type: application.provider_service_type,
+    bank_name: validateText(application.provider_bank_name, 'اسم البنك', { min: 2, max: 120 }),
+    bank_account_number: validateText(application.provider_bank_account_number, 'رقم الحساب البنكي', { min: 3, max: 80 }),
+    bank_alias: validateText(application.provider_bank_alias, 'الاسم المستعار', { min: 2, max: 120 }),
+    bank_iban: bankIban,
+    account_holder_english: validateText(application.provider_account_holder_english, 'اسم صاحب الحساب بالإنجليزية', { min: 2, max: 120 }),
+    has_commercial_record: hasCommercialRecord,
+    commercial_record_number: commercialRecordNumber,
+  };
+}
+
+function saveProviderApplication(db, userId, application, createdAt) {
+  db.prepare(`INSERT INTO provider_applications(
+      id,user_id,provider_full_name,phone,service_type,bank_name,bank_account_number,bank_alias,bank_iban,
+      account_holder_english,has_commercial_record,commercial_record_number,status,created_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'pending',?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      provider_full_name=excluded.provider_full_name,phone=excluded.phone,service_type=excluded.service_type,
+      bank_name=excluded.bank_name,bank_account_number=excluded.bank_account_number,bank_alias=excluded.bank_alias,
+      bank_iban=excluded.bank_iban,account_holder_english=excluded.account_holder_english,
+      has_commercial_record=excluded.has_commercial_record,commercial_record_number=excluded.commercial_record_number,
+      status='pending',rejection_reason='',created_at=excluded.created_at,reviewed_at=NULL`).run(
+    randomId(), userId, application.full_name, application.phone, application.service_type,
+    application.bank_name, application.bank_account_number, application.bank_alias, application.bank_iban,
+    application.account_holder_english, application.has_commercial_record ? 1 : 0, application.commercial_record_number, createdAt,
+  );
 }
 
 function inferOmanGovernorate(wilaya) {
@@ -1432,7 +1491,7 @@ function loadBootstrap(db, user, currentTime = new Date()) {
           (SELECT COUNT(*) FROM provider_services s WHERE s.provider_id=u.id) AS services_count,
           (SELECT COUNT(*) FROM provider_services s WHERE s.provider_id=u.id AND s.active=1) AS active_services_count
           FROM users u LEFT JOIN provider_commissions c ON c.provider_id=u.id
-          WHERE u.role='provider' ORDER BY u.name`).all().map((row) => ({ ...row, active: Boolean(row.active), rate: row.rate === null ? null : Number(row.rate) }))
+          WHERE ${PROVIDER_ACCOUNT} ORDER BY u.name`).all().map((row) => ({ ...row, active: Boolean(row.active), rate: row.rate === null ? null : Number(row.rate) }))
       : [],
     serviceBookings: ['admin', 'customer', 'provider'].includes(user.role)
       ? db.prepare(`SELECT b.*,p.name AS provider_name,u.name AS customer_name,r.rating,r.message AS review,
@@ -1578,6 +1637,7 @@ export async function createRiwaqApp({
     throw makeDefaultAdminError();
   });
   let demoAccounts;
+  const isDemoAccount = (userId) => Object.values(demoAccounts || {}).includes(userId);
   try {
     demoAccounts = await seedDemoAccounts(db, log);
     seedVenueTypes(db);
@@ -1889,35 +1949,7 @@ export async function createRiwaqApp({
         ownerApplicationImages = validateOwnerApplicationImages(body.application.images || []);
       }
       if (body.role === 'provider' && body.application) {
-        const application = body.application;
-        const requiredFields = ['provider_full_name','provider_phone','provider_service_type','provider_bank_name','provider_bank_account_number','provider_bank_alias','provider_account_holder_english','has_commercial_record'];
-        for (const field of requiredFields) {
-          httpErrorIf(application[field] === undefined || String(application[field]).trim() === '', 400, 'أكمل جميع حقول طلب مقدم الخدمة الإجبارية.', 'provider_application_incomplete');
-        }
-        const fullName = validateText(application.provider_full_name, 'اسم مقدم الخدمة الثلاثي', { min: 5, max: 120 });
-        httpErrorIf(fullName.split(/\s+/).length < 3, 400, 'اكتب الاسم الثلاثي لمقدم الخدمة.', 'invalid_provider_name');
-        const providerPhone = normalizePhone(application.provider_phone);
-        httpErrorIf(!/^\+968\d{8}$/.test(providerPhone), 400, 'رقم هاتف مقدم الخدمة العُماني غير صالح.', 'invalid_provider_phone');
-        httpErrorIf(!PROVIDER_CATEGORIES.has(application.provider_service_type), 400, 'اختر نوع خدمة صالحًا.', 'invalid_provider_service_type');
-        const hasCommercialRecord = application.has_commercial_record === 'yes';
-        httpErrorIf(application.has_commercial_record !== 'yes' && application.has_commercial_record !== 'no',
-          400, 'اختر هل تمتلك سجلًا تجاريًا.', 'invalid_commercial_record_answer');
-        const commercialRecordNumber = validateText(application.commercial_record_number || '', 'رقم السجل التجاري', { min: hasCommercialRecord ? 2 : 0, max: 80 });
-        httpErrorIf(hasCommercialRecord && !commercialRecordNumber, 400, 'رقم السجل التجاري إلزامي عند الإجابة بنعم.', 'commercial_record_number_required');
-        const bankIban = String(application.provider_bank_iban || '').trim().replace(/\s+/g, '').toUpperCase();
-        httpErrorIf(bankIban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(bankIban), 400, 'رقم الآيبان غير صالح.', 'invalid_iban');
-        providerApplication = {
-          full_name: fullName,
-          phone: providerPhone,
-          service_type: application.provider_service_type,
-          bank_name: validateText(application.provider_bank_name, 'اسم البنك', { min: 2, max: 120 }),
-          bank_account_number: validateText(application.provider_bank_account_number, 'رقم الحساب البنكي', { min: 3, max: 80 }),
-          bank_alias: validateText(application.provider_bank_alias, 'الاسم المستعار', { min: 2, max: 120 }),
-          bank_iban: bankIban,
-          account_holder_english: validateText(application.provider_account_holder_english, 'اسم صاحب الحساب بالإنجليزية', { min: 2, max: 120 }),
-          has_commercial_record: hasCommercialRecord,
-          commercial_record_number: commercialRecordNumber,
-        };
+        providerApplication = validateProviderApplication(body.application);
       }
       let phone = '';
       if (channel === 'email') {
@@ -1952,18 +1984,9 @@ export async function createRiwaqApp({
         return jsonResponse(res, 201, { pending_approval: true, user: asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id)), verified: true });
       }
       if (body.role === 'provider' && providerApplication) {
-        db.prepare(`INSERT INTO provider_applications(
-          id,user_id,provider_full_name,phone,service_type,bank_name,bank_account_number,bank_alias,bank_iban,
-          account_holder_english,has_commercial_record,commercial_record_number,status,created_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-          randomId(), id, providerApplication.full_name, providerApplication.phone, providerApplication.service_type,
-          providerApplication.bank_name, providerApplication.bank_account_number, providerApplication.bank_alias,
-          providerApplication.bank_iban, providerApplication.account_holder_english,
-          providerApplication.has_commercial_record ? 1 : 0, providerApplication.commercial_record_number,
-          'pending', created,
-        );
-        saveAudit(db, id, 'إرسال طلب تسجيل مقدم خدمة وبانتظار موافقة الإدارة');
+        saveProviderApplication(db, id, providerApplication, created);
         notifyAdmins(db, 'طلب انضمام مقدم خدمة جديد', providerApplication.full_name);
+        saveAudit(db, id, 'إرسال طلب تسجيل مقدم خدمة وبانتظار موافقة الإدارة');
         return jsonResponse(res, 201, { pending_approval: true, user: asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id)), verified: true });
       }
       db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
@@ -2269,6 +2292,26 @@ export async function createRiwaqApp({
       }
     }
 
+    if (pathname === '/api/customer/provider-application' && ['GET', 'POST'].includes(method)) {
+      requireRole(user, ['customer']);
+      const current = () => db.prepare(`SELECT id,status,rejection_reason,created_at,reviewed_at
+        FROM provider_applications WHERE user_id=?`).get(user.id) || null;
+      const account = db.prepare('SELECT role FROM users WHERE id=?').get(user.id);
+      const providerRoleAvailable = Boolean(account) && hasUserRole(db, user.id, account.role, 'provider');
+      if (method === 'GET') return jsonResponse(res, 200, { application: current(), providerRoleAvailable });
+      const body = await readJson(req);
+      httpErrorIf(isDemoAccount(user.id), 403, 'سجّل الدخول أو أنشئ حسابًا لتقديم الطلب.', 'registration_required');
+      httpErrorIf(providerRoleAvailable, 409, 'حسابك معتمد كمقدم خدمة بالفعل.', 'provider_already_approved');
+      httpErrorIf(current()?.status === 'pending', 409, 'طلبك قيد المراجعة بالفعل.', 'provider_application_pending');
+      const application = validateProviderApplication(body.application);
+      dbTransaction(db, () => {
+        saveProviderApplication(db, user.id, application, getNow().toISOString());
+        saveAudit(db, user.id, 'إرسال طلب مقدم خدمة من حساب قائم');
+        notifyAdmins(db, 'طلب انضمام مقدم خدمة جديد', application.full_name);
+      });
+      return jsonResponse(res, 201, { application: current() });
+    }
+
     if (method === 'POST' && pathname === '/api/customer/owner-application/images') {
       requireRole(user, ['customer']);
       const application = db.prepare('SELECT id,status FROM owner_applications WHERE user_id=?').get(user.id);
@@ -2282,8 +2325,10 @@ export async function createRiwaqApp({
     }
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
+      const roles = user.is_guest ? ['customer'] : userRoles(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role);
       return jsonResponse(res, 200, {
         ...loadBootstrap(db, user, getNow()),
+        user: { ...user, roles },
         thawaniCheckout: settings.thawani_checkout,
         adminTwoFactor: user.role === 'admin' ? adminTwoFactor.status(user.id) : undefined,
         adminSessions: user.role === 'admin' ? db.prepare(`SELECT display_id, user_agent, created_at, expires_at,
@@ -2436,7 +2481,7 @@ export async function createRiwaqApp({
         const reason = validateText(body.reason || '', 'سبب رفض الطلب', { min: 3, max: 500 });
         db.prepare(`UPDATE provider_applications SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), applicationId);
-        db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
+        if (application.role === 'provider') db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
         createNotification(db, application.user_id, 'تم رفض طلب انضمام مقدم الخدمة', reason);
         saveAudit(db, user.id, `رفض طلب مقدم الخدمة ${application.provider_full_name}`);
         return jsonResponse(res, 200, { ok: true, status: 'rejected' });
@@ -2444,11 +2489,12 @@ export async function createRiwaqApp({
       dbTransaction(db, () => {
         db.prepare(`UPDATE provider_applications SET status='approved',rejection_reason='',reviewed_at=? WHERE id=?`)
           .run(getNow().toISOString(), applicationId);
-        db.prepare('UPDATE users SET active=1,name=? WHERE id=?').run(application.provider_full_name, application.user_id);
+        if (application.role === 'provider') db.prepare('UPDATE users SET active=1,name=? WHERE id=?').run(application.provider_full_name, application.user_id);
+        else db.prepare('INSERT OR IGNORE INTO user_roles(user_id,role,granted_at) VALUES(?,?,?)')
+          .run(application.user_id, 'provider', getNow().toISOString());
         db.prepare('INSERT OR IGNORE INTO provider_categories(user_id,category) VALUES(?,?)')
           .run(application.user_id, application.service_type);
-        db.prepare(`INSERT OR IGNORE INTO provider_commissions(provider_id,rate) VALUES(?,10)`)
-          .run(application.user_id);
+        approveProviderCommission(db, application.user_id);
         createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن إضافة خدماتك وإدارة طلباتها.');
         saveAudit(db, user.id, `وافق على طلب مقدم الخدمة ${application.provider_full_name}`);
       });
@@ -2467,7 +2513,7 @@ export async function createRiwaqApp({
         const reason = validateText(body.reason || '', 'سبب رفض الطلب', { min: 3, max: 500 });
         db.prepare(`UPDATE owner_applications SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), applicationId);
-        if (application.role !== 'customer') db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
+        if (application.role === 'owner') db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
         createNotification(db, application.user_id, 'تم رفض طلب انضمام صاحب القاعة', reason);
         saveAudit(db, user.id, `رفض طلب صاحب القاعة ${application.venue_name_ar}`);
         return jsonResponse(res, 200, { ok: true, status: 'rejected' });
@@ -2475,7 +2521,7 @@ export async function createRiwaqApp({
       dbTransaction(db, () => {
         db.prepare(`UPDATE owner_applications SET status='approved',rejection_reason='',reviewed_at=? WHERE id=?`)
           .run(getNow().toISOString(), applicationId);
-        db.prepare('UPDATE users SET active=1 WHERE id=?').run(application.user_id);
+        if (application.role === 'owner') db.prepare('UPDATE users SET active=1 WHERE id=?').run(application.user_id);
         db.prepare('INSERT OR IGNORE INTO user_roles(user_id,role,granted_at) VALUES(? ,?,?)')
           .run(application.user_id, 'owner', getNow().toISOString());
         createOwnerVenueDraft(db, application, getNow().toISOString());
@@ -2498,6 +2544,7 @@ export async function createRiwaqApp({
       const passwordHashValue = await passwordHash(body.password);
       db.prepare(`INSERT INTO users(id,name,email,password_hash,role,active,created_at)
         VALUES(?,?,?,?,?,?,?)`).run(id, name, email, passwordHashValue, body.role, body.active === false ? 0 : 1, getNow().toISOString());
+      if (body.role === 'provider') approveProviderCommission(db, id);
       saveAudit(db, user.id, `إنشاء حساب ${body.role} ${email}`);
       return jsonResponse(res, 201, { id });
     }
@@ -2533,6 +2580,7 @@ export async function createRiwaqApp({
         db.prepare(`UPDATE users SET name=?,email=?,phone=?,role=?,active=?,email_verified=?,phone_verified=? WHERE id=?`)
           .run(name, email, phone, role, active ? 1 : 0, emailVerified ? 1 : 0, phoneVerified ? 1 : 0, target.id);
         if (!active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
+        if (role === 'provider' && target.role !== 'provider') approveProviderCommission(db, target.id);
         saveAudit(db, user.id, `تحديث حساب ${email}`);
       });
       return jsonResponse(res, 200, { ok: true });
@@ -2801,7 +2849,7 @@ export async function createRiwaqApp({
     if (method === 'POST' && pathname === '/api/service-bookings') {
       requireRole(user, ['customer']);
       httpErrorIf(!settings.service_booking_enabled, 403, 'حجز الخدمات متوقف حاليًا.', 'service_booking_disabled');
-      httpErrorIf(user.id === demoAccounts.customer, 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
+      httpErrorIf(isDemoAccount(user.id), 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
       httpErrorIf(!(payment instanceof TestPaymentProvider), 409, 'حجز الخدمات متاح بالدفع التجريبي فقط.', 'simulation_only');
       const body = await readJson(req);
       httpErrorIf(typeof body.service_id !== 'string' || typeof body.date !== 'string' || !isIsoDate(body.date)
@@ -2814,6 +2862,7 @@ export async function createRiwaqApp({
           JOIN provider_category_types ct ON ct.key=s.category
           WHERE s.id=? AND s.active=1 AND u.active=1`).get(body.service_id);
         httpErrorIf(!service, 404, 'الخدمة غير متاحة.', 'not_found');
+        httpErrorIf(service.provider_id === user.id, 403, 'لا يمكنك حجز خدمتك الخاصة.', 'own_service');
         const cancellationDays = effectiveCancellationDays(service.cancellation_policy, service.cancellation_days, settings);
         httpErrorIf(!settings.allow_cancellations && body.cancellation_allowed !== false, 409, 'الإلغاء غير متاح لهذا الحجز. حدّث الصفحة وراجع الشروط.', 'cancellation_policy_changed');
         httpErrorIf(settings.allow_cancellations && body.cancellation_allowed === false, 409, 'تغيرت شروط الإلغاء. حدّث الصفحة وراجعها.', 'cancellation_policy_changed');
@@ -2911,7 +2960,7 @@ export async function createRiwaqApp({
     const adminProviderMatch = pathname.match(/^\/api\/admin\/providers\/([A-Za-z0-9_-]+)$/);
     if (method === 'PATCH' && adminProviderMatch) {
       requireRole(user, ['admin']);
-      const target = db.prepare("SELECT * FROM users WHERE id=? AND role='provider'").get(adminProviderMatch[1]);
+      const target = db.prepare(`SELECT u.* FROM users u WHERE u.id=? AND ${PROVIDER_ACCOUNT}`).get(adminProviderMatch[1]);
       httpErrorIf(!target, 404, 'مقدم الخدمات غير موجود.', 'not_found');
       const body = await readJson(req);
       dbTransaction(db, () => {
@@ -2933,6 +2982,7 @@ export async function createRiwaqApp({
             WHERE key IN (SELECT category FROM provider_categories WHERE user_id=?)`)
             .run(body.rate, target.id);
         }
+        if (body.approved === true) approveProviderCommission(db, target.id);
         if (Object.prototype.hasOwnProperty.call(body, 'active')) {
           httpErrorIf(typeof body.active !== 'boolean', 400, 'حالة مقدم الخدمة غير صالحة.', 'invalid_status');
           db.prepare('UPDATE users SET active=? WHERE id=?').run(body.active ? 1 : 0, target.id);
@@ -2948,7 +2998,7 @@ export async function createRiwaqApp({
       requireRole(user, ['admin']);
       const providerId = adminProviderServicesMatch[1];
       const serviceId = adminProviderServicesMatch[2];
-      const provider = db.prepare("SELECT id,name,email FROM users WHERE id=? AND role='provider'").get(providerId);
+      const provider = db.prepare(`SELECT u.id,u.name,u.email FROM users u WHERE u.id=? AND ${PROVIDER_ACCOUNT}`).get(providerId);
       httpErrorIf(!provider, 404, 'مقدم الخدمات غير موجود.', 'not_found');
 
       if (method === 'DELETE') {
@@ -3015,7 +3065,7 @@ export async function createRiwaqApp({
     const providerCommissionMatch = pathname.match(/^\/api\/admin\/provider-commissions\/([A-Za-z0-9_-]+)$/);
     if (method === 'PUT' && providerCommissionMatch) {
       requireRole(user, ['admin']);
-      const target = db.prepare("SELECT id FROM users WHERE id=? AND role='provider' AND active=1").get(providerCommissionMatch[1]);
+      const target = db.prepare(`SELECT u.id FROM users u WHERE u.id=? AND u.active=1 AND ${PROVIDER_ACCOUNT}`).get(providerCommissionMatch[1]);
       httpErrorIf(!target, 404, 'مقدم الخدمات غير موجود.', 'not_found');
       const body = await readJson(req);
       httpErrorIf(typeof body.rate !== 'number' || !Number.isFinite(body.rate) || body.rate < 0 || body.rate > 100
@@ -3211,7 +3261,7 @@ export async function createRiwaqApp({
       400, 'أدخل مبلغًا موجبًا صالحًا بمنزلتين عشريتين كحد أقصى.', 'invalid_payout_amount');
       const cents = Math.round(amount * 100);
       const payout = dbTransaction(db, () => {
-        const provider = db.prepare("SELECT id,name FROM users WHERE id=? AND role='provider'").get(providerId);
+        const provider = db.prepare(`SELECT u.id,u.name FROM users u WHERE u.id=? AND ${PROVIDER_ACCOUNT}`).get(providerId);
         httpErrorIf(!provider, 404, 'مقدم الخدمة غير موجود.', 'payout_provider_not_found');
         httpErrorIf(db.prepare('SELECT 1 FROM service_payouts WHERE provider_id=? AND reference=? COLLATE NOCASE').get(providerId, reference),
           409, 'هذا المرجع التجريبي مسجل مسبقًا لمقدم الخدمة.', 'duplicate_payout_reference');
@@ -3477,6 +3527,13 @@ export async function createRiwaqApp({
       requireRole(user, ['customer']);
       const body = await readJson(req);
       httpErrorIf(body.confirm !== true, 400, 'أكّد حذف الحساب للمتابعة.', 'confirmation_required');
+      httpErrorIf([demoAccounts?.owner, demoAccounts?.provider].includes(user.id), 403, 'لا يمكن حذف حساب التجربة.', 'demo_account');
+      const today = localDateTime('Asia/Muscat', getNow()).slice(0, 10);
+      httpErrorIf(db.prepare(`SELECT 1 FROM bookings b JOIN venues v ON v.id=b.venue_id
+          WHERE v.owner_id=? AND b.date>=? AND b.status IN ('pending','awaiting_payment','confirmed') LIMIT 1`).get(user.id, today)
+        || db.prepare(`SELECT 1 FROM service_bookings WHERE provider_id=? AND date>=?
+          AND status IN ('pending','awaiting_payment','confirmed') LIMIT 1`).get(user.id, today),
+      409, 'لديك حجوزات قائمة من عملاء. أنهِها أو تواصل مع الدعم قبل حذف الحساب.', 'active_customer_bookings');
       saveAudit(db, user.id, 'حذف حساب العميل');
       dbTransaction(db, () => {
         db.prepare('DELETE FROM favorites WHERE customer_id=?').run(user.id);
@@ -3484,6 +3541,7 @@ export async function createRiwaqApp({
         db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0 WHERE id=?`)
           .run(`deleted+${user.id}@invalid.local`, randomId(64), user.id);
         db.prepare(`UPDATE venues SET status='inactive' WHERE owner_id=?`).run(user.id);
+        db.prepare('UPDATE provider_services SET active=0 WHERE provider_id=?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
       });
       return jsonResponse(res, 200, { ok: true }, {
@@ -4120,10 +4178,11 @@ export async function createRiwaqApp({
 
     if (method === 'POST' && pathname === '/api/bookings') {
       requireRole(user, ['customer']);
-      httpErrorIf(user.id === demoAccounts.customer, 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
+      httpErrorIf(isDemoAccount(user.id), 403, 'سجّل الدخول أو أنشئ حسابًا قبل إجراء الحجز.', 'registration_required');
       const body = await readJson(req);
       const venue = findVenue(db, validateText(body.venue_id, 'القاعة', { max: 80 }));
       httpErrorIf(!venue || venue.status !== 'active', 404, 'القاعة غير متاحة للحجز.', 'venue_unavailable');
+      httpErrorIf(venue.owner_id === user.id, 403, 'لا يمكنك حجز قاعتك الخاصة.', 'own_venue');
       const market = db.prepare('SELECT * FROM markets WHERE code=? AND active=1').get(venue.market_code);
       httpErrorIf(!market, 400, 'سوق القاعة متوقف حاليًا.', 'market_inactive');
       const date = typeof body.date === 'string' ? body.date : '';

@@ -59,6 +59,13 @@ const ENGLISH = {
   'تفعيل الدفع عبر ثواني': 'Enable Thawani checkout', 'إيقاف الدفع عبر ثواني': 'Disable Thawani checkout',
   'تم تحديث الدفع عبر ثواني.': 'Thawani checkout updated.',
   'لا تستخدم مفاتيح الإنتاج. بعد الحفظ استخدم اختبار الاتصال ثم فعّل الدفع.': 'Do not use production keys. After saving, test the connection, then enable checkout.',
+  'طلبات مقدمي الخدمات': 'Service provider applications', 'المتقدم': 'Applicant', 'البنك والحساب': 'Bank & account', 'السجل التجاري': 'Commercial record',
+  'لا توجد طلبات مقدمي خدمات.': 'No service provider applications.', 'الموافقة على طلب مقدم الخدمة؟': 'Approve this service provider application?',
+  'رفض طلب مقدم الخدمة': 'Reject service provider application', 'اعتماد المقدم': 'Approve provider', 'تم اعتماد مقدم الخدمة.': 'Service provider approved.',
+  'لا تظهر للعملاء': 'Hidden from customers', 'ظاهرة للعملاء': 'Visible to customers', 'الحساب ليس مقدم خدمة': 'The account is not a service provider',
+  'حساب المقدم معطل': 'The provider account is disabled', 'لا توجد نسبة عمولة للمقدم': 'The provider has no commission rate',
+  'التخصص غير مضاف للمقدم': 'The provider does not have this category', 'التخصص مخفي من إدارة التخصصات': 'This category is hidden', 'الخدمة متوقفة': 'The service is paused',
+  'تعطيل الحساب': 'Disable account', 'لهذا الحساب أكثر من دور. سيتوقف الحساب كله، بما فيه مساحة العميل والقاعات. متابعة؟': 'This account has more than one role. The whole account will stop, including its customer workspace and venues. Continue?',
   'الدعم والرسائل': 'Support & messages', 'الإعلانات': 'Ads', 'التحويلات المالية': 'Payouts',
   'أنواع القاعات': 'Venue types', 'الأسواق والضرائب': 'Markets & taxes',
   'عمولات مقدمي الخدمات': 'Service provider commissions', 'بوابات وعمليات الدفع': 'Payments',
@@ -634,8 +641,8 @@ function users() {
        ${application.status === 'pending' ? `${btn('موافقة', 'approve-owner-application', { id: application.id }, 'primary')}${btn('رفض', 'reject-owner-application', { id: application.id }, 'danger')}` : ''}</td></tr>`);
   const counts = {
     customer: d.users.filter((u) => u.role === 'customer').length,
-    owner: d.users.filter((u) => u.role === 'owner').length,
-    provider: d.users.filter((u) => u.role === 'provider').length,
+    owner: d.users.filter((u) => holdsRole(u, 'owner')).length,
+    provider: d.users.filter((u) => holdsRole(u, 'provider')).length,
     admin: d.users.filter((u) => u.role === 'admin').length,
   };
   const exportActions = `<div class="account-export-actions"><button class="btn" type="button" data-action="export-users-excel">تصدير Excel</button><button class="btn" type="button" data-action="export-users-pdf">تصدير PDF</button><button class="btn primary" type="button" data-action="new-user">إضافة حساب</button></div>`;
@@ -651,7 +658,7 @@ function users() {
     </div>
     ${panel('', table(['الحساب', 'الدور والصلاحية', 'التحقق', 'الجلسات', 'الحالة', ''], filtered.map((u) =>
       `<tr><td><strong>${h(u.name)}</strong><small>${h(u.email)}${u.phone ? ` · ${h(u.phone)}` : ''}</small><small>تسجيل: ${h(String(u.created_at).slice(0, 10))}</small></td>
-       <td>${h(ROLES[u.role] || u.role)}<small>${u.role === 'admin' ? 'صلاحيات إدارة كاملة' : u.role === 'owner' ? 'إدارة القاعات والحجوزات' : u.role === 'provider' ? 'إدارة الخدمات والتحويلات' : 'البحث والحجز والتقييمات'}</small></td>
+       <td>${h(ROLES[u.role] || u.role)}<small>${u.role === 'admin' ? 'صلاحيات إدارة كاملة' : u.role === 'owner' ? 'إدارة القاعات والحجوزات' : u.role === 'provider' ? 'إدارة الخدمات والتحويلات' : 'البحث والحجز والتقييمات'}</small>${extraRoles(u).length ? `<small>أدوار إضافية: ${extraRoles(u).map((role) => h(ROLES[role])).join('، ')}</small>` : ''}</td>
        <td>${u.email_verified ? pill('البريد موثق', 'ok') : pill('البريد غير موثق', 'warn')} ${u.phone_verified ? pill('الهاتف موثق', 'ok') : ''}</td>
        <td>${h(u.session_count || 0)} جلسة</td>
        <td>${u.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
@@ -831,6 +838,29 @@ let PROVIDER_CATEGORY_LABELS = {
   wedding_cars: 'تأجير وتزيين السيارات',
 };
 
+/** Why customers cannot see a service; empty when it is visible. */
+function hiddenServiceReason(service) {
+  const d = state.data;
+  const provider = d.providerCommissions.find((item) => item.id === service.provider_id);
+  if (!provider) return 'الحساب ليس مقدم خدمة';
+  if (!provider.active) return 'حساب المقدم معطل';
+  if (provider.rate === null || provider.rate === undefined) return 'لا توجد نسبة عمولة للمقدم';
+  if (!d.providerCategories.some((item) => item.user_id === service.provider_id && item.category === service.category)) return 'التخصص غير مضاف للمقدم';
+  if ((d.providerCategoryTypes || []).some((item) => item.key === service.category && !item.active)) return 'التخصص مخفي من إدارة التخصصات';
+  return service.active ? '' : 'الخدمة متوقفة';
+}
+
+function providerApplicationsPanel() {
+  const applications = state.data.providerApplications || [];
+  return panel(`طلبات مقدمي الخدمات (${applications.filter((item) => item.status === 'pending').length})`, table(['المتقدم', 'التخصص', 'البنك والحساب', 'السجل التجاري', 'الحالة', ''], applications.map((a) =>
+    `<tr><td><strong>${h(a.provider_full_name)}</strong><small>${h(a.account_email)} · <span dir="ltr">${h(a.phone)}</span></small></td>
+     <td>${h(PROVIDER_CATEGORY_LABELS[a.service_type] || a.service_type)}</td>
+     <td>${h(a.bank_name)}<small><span dir="ltr">${h(a.bank_account_number)}</span> · ${h(a.account_holder_english)}</small></td>
+     <td>${a.has_commercial_record ? h(a.commercial_record_number) : 'لا يوجد'}</td>
+     <td>${a.status === 'pending' ? pill('بانتظار الموافقة', 'warn') : a.status === 'approved' ? pill('مقبول', 'ok') : `${pill('مرفوض', 'bad')}<small>${h(a.rejection_reason)}</small>`}</td>
+     <td class="actions">${a.status === 'pending' ? `${btn('موافقة', 'approve-provider-application', { id: a.id }, 'primary')}${btn('رفض', 'reject-provider-application', { id: a.id }, 'danger')}` : ''}</td></tr>`), 'لا توجد طلبات مقدمي خدمات.'));
+}
+
 function providers() {
   const d = state.data;
   const q = String(state.filters.providerSearch || '').trim().toLowerCase();
@@ -839,16 +869,20 @@ function providers() {
   const pendingPortfolio = (d.providerPortfolio || []).filter((item) => item.status === 'pending');
   const pendingReviews = (d.serviceReviewModeration || []).filter((item) => item.status === 'pending');
   return `${head('مقدمو الخدمات', '<button class="btn" type="button" data-action="manage-provider-categories">إدارة التخصصات</button><button class="btn primary" type="button" data-action="new-provider">إضافة مقدم خدمة</button>')}
+    ${providerApplicationsPanel()}
     <div class="provider-toolbar"><label class="field"><span>البحث عن مقدم خدمة</span><input type="search" data-provider-search value="${h(state.filters.providerSearch || '')}" placeholder="الاسم أو البريد أو الهاتف" /></label></div>
     ${panel('', table(['المقدم', 'التخصصات', 'الخدمات', 'الحالة', ''], providersList.map((p) => {
       const categories = d.providerCategories.filter((item) => item.user_id === p.id).map((item) => PROVIDER_CATEGORY_LABELS[item.category] || item.category);
       const services = d.providerServices.filter((item) => item.provider_id === p.id);
+      const hidden = services.filter((item) => hiddenServiceReason(item));
+      const reasons = [...new Set(hidden.map(hiddenServiceReason))];
+      const missingRate = p.rate === null || p.rate === undefined;
       return `<tr><td><strong>${h(p.name)}</strong><small>${h(p.email || '')}${p.phone ? ` · ${h(p.phone)}` : ''}</small></td>
         <td>${categories.length ? categories.map((category) => pill(category)).join(' ') : pill('غير محدد', 'warn')}</td>
-        <td>${h(p.services_count || 0)} إجمالي${p.active_services_count ? ` · ${h(p.active_services_count)} نشطة` : ''}</td>
+        <td>${h(p.services_count || 0)} إجمالي${p.active_services_count ? ` · ${h(p.active_services_count)} نشطة` : ''}${hidden.length ? `<small>${h(hidden.length)} لا تظهر للعملاء: ${reasons.map(h).join('، ')}</small>` : !services.length && missingRate ? '<small>لا توجد نسبة عمولة للمقدم</small>' : ''}</td>
         <td>${p.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
-        <td class="actions">${btn('تعديل', 'edit-provider', { id: p.id })}${btn(p.active ? 'تعطيل' : 'تفعيل', 'toggle-provider', { id: p.id, active: p.active ? '0' : '1' }, p.active ? 'danger' : 'primary')}
-        ${services.length ? btn('الخدمات', 'provider-services', { id: p.id }) : ''}</td></tr>`;
+        <td class="actions">${missingRate ? btn('اعتماد المقدم', 'approve-provider', { id: p.id }, 'primary') : ''}${btn('تعديل', 'edit-provider', { id: p.id })}${btn(p.active ? 'تعطيل' : 'تفعيل', 'toggle-provider', { id: p.id, active: p.active ? '0' : '1' }, p.active ? 'danger' : 'primary')}
+        ${btn('الخدمات', 'provider-services', { id: p.id })}</td></tr>`;
     }), 'لا يوجد مقدمو خدمات مطابقون.'))}
     ${panel(`صور أعمال بانتظار الاعتماد (${pendingPortfolio.length})`, table(['المقدم', 'الصورة', 'الخدمة', ''], pendingPortfolio.map((item) =>
       `<tr><td>${h(item.provider_name)}</td><td><a href="${h(item.path)}" target="_blank" rel="noopener"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:90px;height:58px;object-fit:cover;border-radius:6px" /></a><small>${h(item.name)}</small></td>
@@ -1271,8 +1305,17 @@ function filteredAccountRows() {
   const statusFilter = state.filters.accountStatus || '';
   return d.users.filter((u) =>
     (!q || `${u.name} ${u.email} ${u.phone || ''} ${u.role}`.toLowerCase().includes(q))
-    && (!roleFilter || u.role === roleFilter)
+    && (!roleFilter || holdsRole(u, roleFilter))
     && (!statusFilter || (statusFilter === 'active' ? u.active : !u.active)));
+}
+
+/** Approved roles beyond the primary one; the customer workspace is implied for every account. */
+function extraRoles(u) {
+  return (u.roles || []).filter((role) => role !== u.role && role !== 'customer');
+}
+
+function holdsRole(u, role) {
+  return u.role === role || extraRoles(u).includes(role);
 }
 
 function accountExportRows() {
@@ -1282,6 +1325,7 @@ function accountExportRows() {
     'رقم الهاتف': u.phone || '',
     'الفئة': ROLES[u.role] || u.role || '',
     'الدور البرمجي': u.role || '',
+    'أدوار إضافية': extraRoles(u).map((role) => ROLES[role]).join('، '),
     'الحالة': u.active ? 'نشط' : 'غير نشط',
     'توثيق البريد': u.email_verified ? 'موثق' : 'غير موثق',
     'توثيق الهاتف': u.phone_verified ? 'موثق' : 'غير موثق',
@@ -1529,10 +1573,19 @@ const handlers = {
       },
     });
   },
-  'toggle-provider': ({ id, active }) => act(
-    () => api(`/api/admin/providers/${id}`, { method: 'PATCH', body: { active: active === '1' } }),
-    active === '1' ? 'تم تفعيل مقدم الخدمة.' : 'تم تعطيل مقدم الخدمة.'
-  ),
+  'toggle-provider': ({ id, active }) => {
+    const update = () => api(`/api/admin/providers/${id}`, { method: 'PATCH', body: { active: active === '1' } });
+    const account = state.data.users.find((item) => item.id === id);
+    if (active !== '1' && (account?.role !== 'provider' || account.roles?.includes('owner'))) {
+      return confirmDialog('لهذا الحساب أكثر من دور. سيتوقف الحساب كله، بما فيه مساحة العميل والقاعات. متابعة؟', update, 'تعطيل الحساب');
+    }
+    return act(update, active === '1' ? 'تم تفعيل مقدم الخدمة.' : 'تم تعطيل مقدم الخدمة.');
+  },
+  'approve-provider': ({ id }) => act(() => api(`/api/admin/providers/${id}`, { method: 'PATCH', body: { approved: true } }), 'تم اعتماد مقدم الخدمة.'),
+  'approve-provider-application': ({ id }) => confirmDialog('الموافقة على طلب مقدم الخدمة؟', () =>
+    post(`/api/admin/provider-applications/${encodeURIComponent(id)}/approve`), 'موافقة'),
+  'reject-provider-application': ({ id }) => askReason('رفض طلب مقدم الخدمة', 'سبب الرفض (3 أحرف على الأقل)',
+    `/api/admin/provider-applications/${encodeURIComponent(id)}/reject`),
   'new-provider-service': ({ id }) => {
     const p = state.data.providerCommissions.find((item) => item.id === id);
     const categories = state.data.providerCategories.filter((item) => item.user_id === id).map((item) => item.category);
@@ -1625,7 +1678,7 @@ const handlers = {
       ${table(['الخدمة', 'التصنيف', 'السعر', 'الحالة', 'الإجراء'], services.map((s) =>
         `<tr><td><strong>${h(s.name)}</strong><small>${h(s.description || '')}</small></td>
          <td>${h(PROVIDER_CATEGORY_LABELS[s.category] || s.category)}</td><td>${money(s.price, 'OMR')}</td>
-         <td>${s.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
+         <td>${hiddenServiceReason(s) ? `${pill('لا تظهر للعملاء', 'bad')}<small>${h(hiddenServiceReason(s))}</small>` : pill('ظاهرة للعملاء', 'ok')}</td>
          <td class="actions">${btn('تعديل', 'edit-provider-service', { provider: id, service: s.id })}${btn(s.active ? 'تعطيل' : 'تفعيل', 'toggle-provider-service', { provider: id, service: s.id, active: s.active ? '0' : '1' }, s.active ? 'danger' : 'primary')}${btn('حذف', 'delete-provider-service', { provider: id, service: s.id }, 'danger')}</td></tr>`),
       'لا توجد خدمات مسجلة لهذا المقدم.')}`,
     });
