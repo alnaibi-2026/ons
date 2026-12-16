@@ -2,6 +2,8 @@
 
 ## Enterprise foundation
 
+The Enterprise API is frozen: no interface uses it, and its routes answer 404 unless the server starts with `RIWAQ_ENTERPRISE_ENABLED=true`. Existing tables and data are kept.
+
 The Enterprise add-on is initialized with idempotent `CREATE TABLE IF NOT EXISTS` statements and keeps the existing venue, booking, and payment tables and routes unchanged. It does not create an organization automatically.
 
 Authenticated Enterprise endpoints are rooted at `/api/enterprise/`. The organization directory is available at `/api/enterprise/organizations`; module collections are `branches`, `crm`, `contracts`, `quotations`, `employees`, `attendance`, `workflows`, `tasks`, `resources`, `invoices`, `integrations`, `insights`, and `loyalty`. Collections support listing and item create/read/update/delete operations where applicable. Access is restricted to administrators and owners, and owners can only access organizations assigned to or shared with their account. Customer bootstrap responses contain no organization CRM or staff data.
@@ -28,6 +30,12 @@ Administrators may enable authenticator-based two-factor sign-in from system set
 
 Administrators can view and end their own other active sessions in system settings. New administrator sessions record a limited browser user-agent string; older sessions show an unknown device. The current session is ended using sign-out.
 
+## Booking deadlines and email
+
+Venue and service requests are cancelled automatically, and their date reopens, when the owner or provider does not respond (48 hours by default) or the customer does not pay after approval (24 hours by default), or when the event time arrives first. Administrators change both periods in system settings; a change applies to later requests and approvals. Requests with a bank receipt under review do not expire, and rejecting a receipt starts a new payment period. Requests that were open before this feature receive a full period at the first start.
+
+Booking events are emailed through the same mail provider as verification codes, along with a reminder from 09:00 the day before a confirmed event. Emails are queued in the database, attempted up to five times, and sent only in production. Administrators receive booking emails only for venues without an owner, and can turn booking emails off in system settings.
+
 ## Owner calendar
 
 The owner's calendar shows all pending, awaiting-payment and confirmed venue bookings and manually blocked dates for the selected month. Select a booking to view its details; on smaller screens, scroll the calendar horizontally. The owner-only `GET /api/owner/calendar?month=YYYY-MM` endpoint supplies these records without the bootstrap booking limit.
@@ -50,7 +58,21 @@ Customers can open **Event details** from their venue bookings or the request co
 
 The admin payment page can store Thawani **test** keys using AES-256-GCM. Set `RIWAQ_THAWANI_ENCRYPTION_KEY` to a stable, randomly generated 32-byte base64 key in the server's secret configuration before saving credentials. Back up this key separately from the database; losing it makes stored credentials unreadable. Use HTTPS for any non-local deployment and restrict access to administrators.
 
-This is credential storage only: it does not check the keys, create checkout sessions, process payments, handle webhooks, or enable real payments. The existing payment simulation remains unchanged. Do not enter live keys until a complete integration is implemented and verified with Thawani.
+After saving the keys, use **Test connection**, then enable checkout on the same page (it is off by default). Customers then pay venue bookings by card on Thawani's hosted **test** page. A booking is confirmed only when Thawani's API reports the session as paid for the exact amount; the server also checks open sessions in the background for up to 48 hours, so a customer who closes the page is still confirmed. Payments that arrive after a booking was cancelled, or whose amount differs, are not applied and alert administrators by notification. Service bookings still use the local simulation, and refunds are still recorded manually.
+
+No real money is collected: the code only contacts `uatcheckout.thawani.om`, and production startup still requires `RIWAQ_PAYMENT_MODE=sandbox`. Going live needs a Thawani merchant account, an end-to-end run with their test keys, and a deliberate change to use live keys and the production host.
+
+## Public venue pages
+
+Every published venue has a link at `/venues/:id` with its own title, description and preview image, and opens for visitors without an account. `/sitemap.xml` lists the published venues and `/robots.txt` points to it. Only approximate locations are exposed; the exact location stays hidden until a booking is confirmed. Links use `RIWAQ_PUBLIC_URL`.
+
+## Password recovery
+
+Customers, owners and providers can reset a forgotten password with a six-digit email code from the sign-in page; all their sessions end. The response does not reveal whether an address has an account. Administrator passwords cannot be reset this way. Each address can request at most five codes in 15 minutes.
+
+## Source layout
+
+`server.js` holds the HTTP routes. Schema and migrations are in `database-schema.js`, email and SMS in `messaging.js`, deadlines and the email queue in `booking-lifecycle.js`, Thawani checkout in `thawani-checkout.js`, venue pages in `public-pages.js`, and password recovery in `password-recovery.js`. The site loads `app-*.js` before `app.js`; they are plain scripts sharing one scope, so a new file must also be added to `index.html` and to the file list in `renderStaticFile`.
 
 ## Hostinger Node.js deployment
 

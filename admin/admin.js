@@ -6,6 +6,10 @@
 
 const LANGUAGE_KEY = 'ons.language';
 const ENGLISH = {
+  'مهلة رد صاحب القاعة أو مقدم الخدمة (ساعة)': 'Owner or provider response time (hours)',
+  'مهلة الدفع بعد الموافقة (ساعة)': 'Payment time after approval (hours)',
+  'يُلغى الطلب تلقائيًا ويُفتح تاريخه إذا انتهت مهلة الرد أو الدفع. يطبّق تغيير المهل على الطلبات والموافقات التالية فقط.': 'Requests are cancelled automatically and their date reopens when the response or payment time runs out. Changes apply only to later requests and approvals.',
+  'إرسال إشعارات الحجوزات بالبريد أيضًا': 'Also send booking notifications by email',
   'اسم المنصة في رأس الصفحة': 'Platform name in page header',
   'بريد الدعم في نموذج التواصل': 'Support email in contact form',
   'التحقق بخطوتين للمدير': 'Administrator two-factor authentication',
@@ -48,7 +52,13 @@ const ENGLISH = {
   'المفاتيح التجريبية محفوظة': 'Sandbox keys saved',
   'المفاتيح التجريبية غير محفوظة': 'Sandbox keys not saved',
   'تم حفظ مفاتيح ثواني التجريبية.': 'Thawani sandbox keys saved.',
-  'لم يتم التحقق من المفاتيح أو تفعيل الدفع.': 'Keys have not been verified and payments are not enabled.',
+  'الدفع عبر ثواني مفعّل (بيئة الاختبار)': 'Thawani checkout enabled (test environment)',
+  'الدفع عبر ثواني متوقف': 'Thawani checkout disabled',
+  'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجز القاعة بالبطاقة. لا تُحصَّل أموال حقيقية.': 'When enabled, customers pay venue bookings by card on Thawani’s test page. No real money is collected.',
+  'اختبار الاتصال': 'Test connection', 'نجح الاتصال بثواني.': 'Connected to Thawani.',
+  'تفعيل الدفع عبر ثواني': 'Enable Thawani checkout', 'إيقاف الدفع عبر ثواني': 'Disable Thawani checkout',
+  'تم تحديث الدفع عبر ثواني.': 'Thawani checkout updated.',
+  'لا تستخدم مفاتيح الإنتاج. بعد الحفظ استخدم اختبار الاتصال ثم فعّل الدفع.': 'Do not use production keys. After saving, test the connection, then enable checkout.',
   'الدعم والرسائل': 'Support & messages', 'الإعلانات': 'Ads', 'التحويلات المالية': 'Payouts',
   'أنواع القاعات': 'Venue types', 'الأسواق والضرائب': 'Markets & taxes',
   'عمولات مقدمي الخدمات': 'Service provider commissions', 'بوابات وعمليات الدفع': 'Payments',
@@ -852,8 +862,10 @@ function payments() {
   const d = state.data;
   return `${head('بوابات وعمليات الدفع', '<button class="btn primary" type="button" data-action="new-gateway">بوابة جديدة</button>')}
     ${panel('ثواني - بيئة الاختبار', `<p>${state.thawani?.configured ? pill('المفاتيح التجريبية محفوظة', 'ok') : pill('المفاتيح التجريبية غير محفوظة', 'warn')}</p>
-      <p>لم يتم التحقق من المفاتيح أو تفعيل الدفع.</p>
-      <button class="btn" type="button" data-action="configure-thawani-sandbox">إعداد مفاتيح ثواني التجريبية</button>`)}
+      <p>${d.platformSettings.thawani_checkout ? pill('الدفع عبر ثواني مفعّل (بيئة الاختبار)', 'ok') : pill('الدفع عبر ثواني متوقف', 'warn')}</p>
+      <p>عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجز القاعة بالبطاقة. لا تُحصَّل أموال حقيقية.</p>
+      <button class="btn" type="button" data-action="configure-thawani-sandbox">إعداد مفاتيح ثواني التجريبية</button>
+      ${state.thawani?.configured ? `${btn('اختبار الاتصال', 'test-thawani', {})}${btn(d.platformSettings.thawani_checkout ? 'إيقاف الدفع عبر ثواني' : 'تفعيل الدفع عبر ثواني', 'toggle-thawani', { enable: d.platformSettings.thawani_checkout ? '0' : '1' })}` : ''}`)}
     ${panel('بوابات الدفع', table(['الاسم', 'النوع', 'الحالة', ''], d.paymentGateways.map((g) =>
       `<tr><td>${h(g.name)}</td><td>${h(GATEWAYS[g.provider] || g.provider)}</td><td>${g.active ? pill('مفعّلة', 'ok') : pill('متوقفة', 'warn')}</td>
        <td class="actions">${btn(g.active ? 'إيقاف' : 'تفعيل', 'toggle-gateway', { id: g.id, active: g.active ? '0' : '1' })}${btn('حذف', 'delete-gateway', { id: g.id }, 'danger')}</td></tr>`), 'لا توجد بوابات.'))}
@@ -908,8 +920,10 @@ function settings() {
         ${toggle('اعتماد الحجوزات تلقائيًا', 'auto_approve_bookings', s.auto_approve_bookings)}
         ${toggle('السماح بإلغاء الحجوزات الجديدة', 'allow_cancellations', s.allow_cancellations)}
         ${toggle('تفعيل حجوزات خدمات المناسبات', 'service_booking_enabled', s.service_booking_enabled)}
-      </div><p>تظل تعديلات القاعات المنشورة خاضعة لموافقة المدير. تطبّق مهلة الإلغاء الأشد على الحجوزات الجديدة القابلة للاسترداد فقط؛ صفر يعني عدم إضافة مهلة عامة.</p>
+      </div><p>تظل تعديلات القاعات المنشورة خاضعة لموافقة المدير. تطبّق مهلة الإلغاء الأشد على الحجوزات الجديدة القابلة للاسترداد فقط؛ صفر يعني عدم إضافة مهلة عامة.</p><p>يُلغى الطلب تلقائيًا ويُفتح تاريخه إذا انتهت مهلة الرد أو الدفع. يطبّق تغيير المهل على الطلبات والموافقات التالية فقط.</p>
       <div class="row">${settingField('مهلة الإلغاء العامة بالأيام', 'cancellation_window_days', s.cancellation_window_days, 'number')}
+        ${settingField('مهلة رد صاحب القاعة أو مقدم الخدمة (ساعة)', 'owner_response_hours', s.owner_response_hours, 'number', { min: 1, max: 720, step: 1 })}
+        ${settingField('مهلة الدفع بعد الموافقة (ساعة)', 'payment_hours', s.payment_hours, 'number', { min: 1, max: 720, step: 1 })}
         ${settingField('عدد صور أعمال مقدم الخدمة', 'max_provider_portfolio_images', s.max_provider_portfolio_images, 'number')}
         ${settingField('حجم ملف صورة العمل (ميغابايت)', 'max_provider_upload_mb', s.max_provider_upload_mb, 'number')}</div></section>
       <section class="panel"><h2>الإشعارات والتواصل</h2><div class="settings-toggle-grid">
@@ -918,6 +932,7 @@ function settings() {
         ${toggle('إشعار الإدارة عند رسالة دعم', 'notify_admin_support', s.notify_admin_support)}
         ${toggle('إشعار صاحب القاعة بتغير الحجز', 'notify_owner_booking', s.notify_owner_booking)}
         ${toggle('إشعار العميل بتغير حالة الحجز', 'notify_customer_status', s.notify_customer_status)}
+        ${toggle('إرسال إشعارات الحجوزات بالبريد أيضًا', 'notify_email', s.notify_email)}
       </div></section>
       <div class="settings-actions"><button class="btn primary" type="submit">حفظ إعدادات النظام</button></div>
     </form>`;
@@ -1366,12 +1381,14 @@ const handlers = {
     'رفض طلب صاحب القاعة', 'سبب الرفض (3 أحرف على الأقل)',
     `/api/admin/owner-applications/${encodeURIComponent(id)}/reject`,
   ),
+  'test-thawani': () => act(() => post('/api/admin/thawani/test'), 'نجح الاتصال بثواني.'),
+  'toggle-thawani': ({ enable }) => act(() => api('/api/admin/settings', { method: 'PUT', body: { thawani_checkout: enable === '1' } }), 'تم تحديث الدفع عبر ثواني.'),
   'configure-thawani-sandbox': async () => {
     const status = await api('/api/admin/thawani/sandbox');
     openDialog({
       title: 'إعداد مفاتيح ثواني التجريبية',
       body: `<p>${status.configured ? 'تم حفظ مفاتيح تجريبية مسبقاً. أدخل المفتاحين لاستبدالهما.' : 'لم تحفظ مفاتيح تجريبية بعد.'}</p>
-        <p>لا تستخدم مفاتيح الإنتاج. هذه الإعدادات لا تفعّل الدفع أو اختبار الاتصال بعد.</p>
+        <p>لا تستخدم مفاتيح الإنتاج. بعد الحفظ استخدم اختبار الاتصال ثم فعّل الدفع.</p>
         ${status.encryption_configured ? '' : '<p class="form-error">يجب إعداد مفتاح التشفير على الخادم أولاً.</p>'}
         <label class="field"><span>المفتاح العام التجريبي *</span><input name="public_key" autocomplete="off" required /></label>
         <label class="field"><span>المفتاح السري التجريبي *</span><input name="secret_key" type="password" autocomplete="new-password" required /></label>`,
@@ -1760,10 +1777,10 @@ document.addEventListener('submit', async (event) => {
       'allow_registration','require_email_verification','maintenance_mode',
       'auto_approve_venues','auto_approve_bookings','allow_cancellations',
       'service_booking_enabled','notify_admin_new_booking','notify_admin_new_venue','notify_admin_support',
-      'notify_owner_booking','notify_customer_status',
+      'notify_owner_booking','notify_customer_status','notify_email',
     ];
     for (const key of booleanKeys) body[key] = form.has(key);
-    for (const key of ['cancellation_window_days','session_days','login_attempt_limit','password_min_length','max_provider_portfolio_images','max_provider_upload_mb']) {
+    for (const key of ['cancellation_window_days','owner_response_hours','payment_hours','session_days','login_attempt_limit','password_min_length','max_provider_portfolio_images','max_provider_upload_mb']) {
       body[key] = Number(form.get(key));
     }
     try {

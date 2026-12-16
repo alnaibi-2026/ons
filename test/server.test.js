@@ -1090,7 +1090,8 @@ test('email OTP registration rejects existing emails and uses email only', async
     method: 'POST', body: { channel: 'email', identifier: email, purpose: 'register' },
   });
   assert.equal(emailRequest.status, 200);
-  assert.equal(typeof emailRequest.body.otp_receipt, 'string');
+  // Nothing derived from the code may reach the requester: six digits are trivially guessed offline.
+  assert.deepEqual(Object.keys(emailRequest.body).sort(), ['channel', 'expires_in', 'sent']);
   assert.equal((await client.request('/api/auth/otp/request', {
     method: 'POST', body: { channel: 'phone', identifier: phone, purpose: 'verify' },
   })).status, 400);
@@ -1101,7 +1102,6 @@ test('email OTP registration rejects existing emails and uses email only', async
       channel: 'email',
       identifier: email,
       code: codes.get(`email:${email}`),
-      otp_receipt: emailRequest.body.otp_receipt,
       phone,
       name: 'نورة التسجيل',
       role: 'customer',
@@ -1437,7 +1437,7 @@ test('security settings enforce registration, verification, session duration and
   assert.equal((await legacy.request('/api/auth/register', { method: 'POST', body: legacyRegistration })).body.user.email_verified, false);
   const verifyRequest = await legacy.request('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: legacyRegistration.email, purpose: 'verify' } });
   assert.equal(verifyRequest.status, 200);
-  const verified = await legacy.request('/api/auth/otp/verify', { method: 'POST', body: { channel: 'email', identifier: legacyRegistration.email, code, otp_receipt: verifyRequest.body.otp_receipt } });
+  const verified = await legacy.request('/api/auth/otp/verify', { method: 'POST', body: { channel: 'email', identifier: legacyRegistration.email, code } });
   assert.equal(verified.status, 200);
   assert.equal(verified.body.user.email_verified, true);
   assert.equal((await admin.request('/api/admin/settings', {
@@ -1449,7 +1449,7 @@ test('security settings enforce registration, verification, session duration and
   const otp = await customer.request('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: registration.email, purpose: 'register' } });
   assert.equal(otp.status, 200);
   const registered = await customer.request('/api/auth/otp/register', {
-    method: 'POST', body: { ...registration, channel: 'email', identifier: registration.email, code, otp_receipt: otp.body.otp_receipt },
+    method: 'POST', body: { ...registration, channel: 'email', identifier: registration.email, code },
   });
   assert.equal(registered.status, 201);
   assert.equal(registered.body.user.email_verified, true);
@@ -2445,7 +2445,7 @@ test('Thawani sandbox credentials require a server encryption key', async (t) =>
 });
 
 test('enterprise organizations are explicitly provisioned and isolated by owner', async (t) => {
-  const fixture = await createFixture();
+  const fixture = await createFixture({ enterpriseEnabled: true });
   t.after(fixture.close);
 
   const admin = fixture.client();

@@ -1,0 +1,109 @@
+// Password recovery, printable receipts and Thawani checkout. Loaded before app.js and uses its helpers.
+
+function openPasswordRecovery() {
+  openDialog({
+    title: 'استعادة كلمة المرور',
+    eyebrow: 'نرسل رمزًا إلى بريدك',
+    body: `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="username" maxlength="254" required value="${h(document.querySelector('#auth-form [name="email"]')?.value || state.authEmail)}" /></label>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الرمز', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const email = String(form.get('email') || '').trim();
+      const result = await api('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: email, purpose: 'reset' } });
+      openNewPassword(email, result.dev_code);
+    },
+  });
+}
+
+function openNewPassword(email, devCode = '') {
+  const minimum = state.passwordMinLength;
+  openDialog({
+    title: 'كلمة مرور جديدة',
+    eyebrow: 'استعادة كلمة المرور',
+    body: `<div class="form-grid"><p class="help-text form-field full">إذا كان البريد مسجلًا لدينا فسيصلك رمز من 6 أرقام صالح لمدة 10 دقائق.${devCode ? ` <strong>رمز التجربة: ${h(devCode)}</strong>` : ''}</p>
+      <label class="form-field full"><span>رمز التحقق <b>*</b></span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" /></label>
+      <label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${minimum}" maxlength="200" required /></label>
+      <label class="form-field"><span>تأكيد كلمة المرور الجديدة <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${minimum}" maxlength="200" required /></label>
+      <p class="help-text form-field full">سيُسجّل خروج حسابك من جميع الأجهزة.</p></div>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ كلمة المرور', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const password = String(form.get('new_password') || '');
+      if (password !== form.get('confirm_password')) throw new Error('تأكيد كلمة المرور الجديدة غير مطابق.');
+      await api('/api/auth/password/reset', { method: 'POST', body: { identifier: email, code: String(form.get('code') || '').trim(), new_password: password } });
+      state.authEmail = email;
+      closeDialog();
+      render();
+      toast('تم تغيير كلمة المرور. سجّل الدخول بها الآن.');
+    },
+  });
+}
+
+const canPrintReceipt = (booking) => ['paid', 'refunded'].includes(booking.payment_status);
+
+function receiptMarkup(booking) {
+  const methods = { bank_card: 'بطاقة بنكية', digital_wallet: 'محفظة رقمية', apple_pay: 'Apple Pay', samsung_pay: 'Samsung Pay', bank_transfer: 'تحويل بنكي' };
+  const row = (label, value) => `<tr><th scope="row">${label}</th><td>${value}</td></tr>`;
+  const amount = (value) => money(value, booking.currency);
+  return `<header><img src="/ons-logo.jpg" alt="" /><div><h1>إيصال حجز</h1><p>${h(state.platformName)}</p></div></header>
+    <p class="receipt-test">إيصال تجريبي: لم تُحصَّل أموال حقيقية.</p>
+    <table><tbody>${row('رقم الحجز', `<bdi>${h(booking.id)}</bdi>`)}${row('العميل', h(booking.customer || state.user.name))}${row('القاعة', h(booking.venue))}
+      ${row('التاريخ', h(dateLabel(booking.date, { day: 'numeric', month: 'long', year: 'numeric' })))}${row('الوقت', `<bdi>${h(booking.start)}–${h(booking.end)}</bdi>`)}
+      ${row('الضيوف', number(booking.guests))}${row('الباقة', h(booking.package))}</tbody></table>
+    <table><tbody>${row('الباقة والخدمات', amount(booking.price + booking.extra))}${row('الضريبة', amount(booking.tax))}
+      ${booking.deposit > 0 ? row('التأمين', amount(booking.deposit)) : ''}<tr class="receipt-total"><th scope="row">الإجمالي المدفوع</th><td>${amount(booking.total)}</td></tr></tbody></table>
+    <table><tbody>${row('طريقة الدفع', h(methods[booking.payment_method] || '—'))}${booking.provider_reference ? row('مرجع الدفع', `<bdi>${h(booking.provider_reference)}</bdi>`) : ''}
+      ${booking.payment_status === 'refunded' ? row('الحالة', 'مسترد') : row('الحالة', booking.status === 'cancelled' ? 'ملغي بعد الدفع' : 'مدفوع ومؤكد')}
+      ${booking.refund_due > 0 ? row('المبلغ المستحق إرجاعه', amount(booking.refund_due)) : ''}</tbody></table>`;
+}
+
+/** Printing lets the browser produce the PDF, which shapes Arabic correctly without shipping fonts. */
+function printReceipt(booking) {
+  let receipt = document.getElementById('print-receipt');
+  if (!receipt) {
+    receipt = document.createElement('section');
+    receipt.id = 'print-receipt';
+    document.body.append(receipt);
+  }
+  receipt.innerHTML = receiptMarkup(booking);
+  const title = document.title;
+  document.title = `Ons-receipt-${booking.id}`;
+  document.body.classList.add('printing-receipt');
+  window.addEventListener('afterprint', () => {
+    document.title = title;
+    document.body.classList.remove('printing-receipt');
+  }, { once: true });
+  // Wait for the translation observer and the logo before opening the print view.
+  const logo = receipt.querySelector('img');
+  Promise.resolve(logo.decode?.()).catch(() => {}).then(() => window.setTimeout(() => {
+    if (window.OnsAndroid?.print) window.OnsAndroid.print();
+    else window.print();
+  }, 50));
+}
+
+async function startThawaniPayment(id) {
+  const result = await api(`/api/bookings/${encodeURIComponent(id)}/thawani-checkout`, { method: 'POST', body: {} });
+  if (result.paid) {
+    closeDialog();
+    await refresh({ message: 'اكتمل الدفع وتأكد الحجز.' });
+    return;
+  }
+  window.location.assign(result.url);
+}
+
+function returnedPaymentId() {
+  const id = new URLSearchParams(window.location?.search || '').get('payment') || '';
+  return /^RW-\d+$/.test(id) ? id : '';
+}
+
+async function finishReturnedPayment(id) {
+  window.history.replaceState(null, '', '/');
+  if (state.user?.is_guest || state.user?.role !== 'customer') return;
+  state.page = 'my-bookings';
+  try {
+    const { paid } = await api(`/api/bookings/${encodeURIComponent(id)}/thawani-verify`, { method: 'POST', body: {} });
+    await refresh();
+    toast(paid ? 'اكتمل الدفع وتأكد الحجز.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من حجوزاتي.', !paid);
+  } catch (error) {
+    render();
+    toast(error.message, true);
+  }
+}

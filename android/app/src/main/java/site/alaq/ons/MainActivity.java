@@ -6,8 +6,11 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.view.Gravity;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -66,7 +69,7 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (isSite(uri)) return false;
+                if (isSite(uri) || isCheckout(view, uri)) return false;
                 if (request.isForMainFrame()) openExternal(uri);
                 return true;
             }
@@ -106,7 +109,29 @@ public class MainActivity extends Activity {
             }
         });
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> openExternal(Uri.parse(url)));
+        webView.addJavascriptInterface(new PrintBridge(), "OnsAndroid");
         webView.loadUrl(SITE);
+    }
+
+    /** WebView has no window.print(), so receipts are printed or saved as PDF through Android. */
+    private class PrintBridge {
+        @JavascriptInterface
+        public void print() {
+            runOnUiThread(() -> {
+                if (!isSite(Uri.parse(webView.getUrl() == null ? "" : webView.getUrl()))) return;
+                String name = webView.getTitle() == null ? "Ons-receipt" : webView.getTitle();
+                ((PrintManager) getSystemService(PRINT_SERVICE)).print(name,
+                        webView.createPrintDocumentAdapter(name), new PrintAttributes.Builder().build());
+            });
+        }
+    }
+
+    /** Thawani's page and the bank verification it opens must stay here so the customer returns signed in. */
+    private boolean isCheckout(WebView view, Uri uri) {
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) return false;
+        if ("uatcheckout.thawani.om".equalsIgnoreCase(uri.getHost())) return true;
+        String current = view.getUrl();
+        return current != null && !isSite(Uri.parse(current));
     }
 
     private boolean isSite(Uri uri) {

@@ -1,15 +1,22 @@
-import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import nodemailer from 'nodemailer';
-import { Configuration, SendApi } from 'hostinger-mail-api-sdk';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 import { createThawaniCredentialStore, ensureThawaniSchema } from './enterprise/thawani.js';
+import { HttpError } from './http-error.js';
+import { sendEmail, sendEmailOtp, sendTwilioSms } from './messaging.js';
+import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
+import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
+import { findPublicVenue, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath } from './public-pages.js';
+import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
+import { createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
+
+export { HttpError };
 
 const scrypt = promisify(scryptCallback);
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -71,14 +78,6 @@ const INITIAL_VENUES = [
   { id: 'v5', name: 'روضة الوصال', city: 'مسقط', area: 'المعبيلة', capacity: 180, price: 160, rating: 4.5, reviews: 18, type: 'حديقة مناسبات', features: ['حديقة خاصة', 'إطلالة جميلة', 'منطقة أطفال'], market_code: 'OM' },
 ];
 
-export class HttpError extends Error {
-  constructor(status, message, code = 'request_error') {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-
 function now() {
   return new Date().toISOString();
 }
@@ -94,41 +93,6 @@ function hash(value) {
 function secureEqual(left, right) {
   if (typeof left !== 'string' || typeof right !== 'string' || left.length !== right.length) return false;
   return timingSafeEqual(Buffer.from(left), Buffer.from(right));
-}
-
-function otpReceiptSecret() {
-  return process.env.RIWAQ_OTP_SECRET || process.env.RIWAQ_ADMIN_PASSWORD || 'ons-otp-verification-v1';
-}
-
-function createOtpReceipt({ channel, identifier, code, expiresAt }) {
-  const payload = Buffer.from(JSON.stringify({
-    v: 1,
-    channel,
-    identifier,
-    codeHash: hash(code),
-    expiresAt,
-  })).toString('base64url');
-  const signature = createHmac('sha256', otpReceiptSecret()).update(payload).digest('base64url');
-  return `${payload}.${signature}`;
-}
-
-function validateOtpReceipt(receipt, channel, identifier, code) {
-  if (typeof receipt !== 'string') return false;
-  const parts = receipt.split('.');
-  if (parts.length !== 2) return false;
-  const [payload, signature] = parts;
-  const expected = createHmac('sha256', otpReceiptSecret()).update(payload).digest('base64url');
-  if (!secureEqual(signature, expected)) return false;
-  try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return data.v === 1
-      && data.channel === channel
-      && data.identifier === identifier
-      && data.expiresAt > Math.floor(getNow().getTime() / 1000)
-      && secureEqual(data.codeHash, hash(code));
-  } catch {
-    return false;
-  }
 }
 
 function secureCookieAttribute() {
@@ -223,111 +187,6 @@ function normalizePhone(phone) {
   if (/^968\d{8}$/.test(digits)) return `+${digits}`;
   if (/^\d{8}$/.test(digits)) return `+968${digits}`;
   return digits;
-}
-
-async function sendTwilioSms({ identifier, code, config, fetchImpl, allowDevelopmentCode }) {
-  const { accountSid = '', authToken = '', fromNumber = '', messagingServiceSid = '' } = config;
-  const hasConfiguration = Boolean(accountSid || authToken || fromNumber || messagingServiceSid);
-  if (!hasConfiguration && allowDevelopmentCode) return { sent: false, development: true };
-  if (!accountSid || !authToken || Boolean(fromNumber) === Boolean(messagingServiceSid)) {
-    throw new HttpError(503, 'خدمة إرسال SMS غير مفعّلة. استخدم البريد الإلكتروني للتسجيل أو فعّل Twilio في إعدادات الاستضافة.', 'sms_not_configured');
-  }
-  if (!/^AC[0-9a-f]{32}$/i.test(accountSid)
-      || (fromNumber && !/^\+[1-9]\d{7,14}$/.test(fromNumber))
-      || (messagingServiceSid && !/^MG[0-9a-f]{32}$/i.test(messagingServiceSid))) {
-    throw new HttpError(503, 'إعدادات Twilio غير صالحة. تحققي من معرّف الحساب والمرسل.', 'sms_configuration_error');
-  }
-
-  const form = new URLSearchParams({ To: identifier, Body: `رمز التحقق الخاص بك في أنس هو ${code}. صالح لمدة 10 دقائق.` });
-  if (messagingServiceSid) form.set('MessagingServiceSid', messagingServiceSid);
-  else form.set('From', fromNumber);
-  let response;
-  try {
-    response = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
-      method: 'POST',
-      headers: {
-        authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString('base64')}`,
-        'content-type': 'application/x-www-form-urlencoded',
-      },
-      body: form,
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    throw new HttpError(502, 'تعذر الاتصال بخدمة إرسال SMS. حاول مرة أخرى.', 'sms_delivery_failed');
-  }
-  if (!response.ok) {
-    throw new HttpError(502, 'رفضت خدمة SMS إرسال الرمز. تحقق من إعداد Twilio وحاول مرة أخرى.', 'sms_delivery_failed');
-  }
-  return { sent: true, development: false };
-}
-
-async function sendEmailOtp({ identifier, code, fetchImpl }) {
-  const mailApiToken = String(process.env.HOSTINGER_MAIL_API_TOKEN || '').trim();
-  const mailboxResourceId = String(process.env.HOSTINGER_MAILBOX_RESOURCE_ID || '').trim();
-  if (mailApiToken && mailboxResourceId) {
-    try {
-      const configuration = new Configuration({ accessToken: mailApiToken });
-      await new SendApi(configuration).sendEmail(mailboxResourceId, {
-        to: [identifier],
-        displayName: 'ONS',
-        subject: 'رمز التحقق لتسجيل الدخول إلى أنس',
-        text: `رمز التحقق هو ${code}. صالح لمدة 10 دقائق ولا تشارك الرمز مع أي شخص.`,
-      });
-      return { sent: true, development: false };
-    } catch {
-      throw new HttpError(502, 'رفضت خدمة بريد Hostinger إرسال رمز التحقق. حاول مرة أخرى.', 'email_delivery_failed');
-    }
-  }
-  const smtpHost = String(process.env.SMTP_HOST || '').trim();
-  const smtpUser = String(process.env.SMTP_USER || '').trim();
-  const smtpPassword = String(process.env.SMTP_PASSWORD || '').trim();
-  if (smtpHost && smtpUser && smtpPassword) {
-    const port = Number(process.env.SMTP_PORT || 465);
-    const secure = process.env.SMTP_SECURE === undefined
-      ? port === 465
-      : process.env.SMTP_SECURE === 'true';
-    const transporter = nodemailer.createTransport({
-      host: smtpHost,
-      port,
-      secure,
-      auth: { user: smtpUser, pass: smtpPassword },
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-    });
-    try {
-      await transporter.sendMail({
-        from: String(process.env.MAIL_FROM || smtpUser),
-        to: identifier,
-        subject: 'رمز التحقق لتسجيل الدخول إلى أنس',
-        text: `رمز التحقق هو ${code}. صالح لمدة 10 دقائق ولا تشارك الرمز مع أي شخص.`,
-      });
-      return { sent: true, development: false };
-    } catch {
-      throw new HttpError(502, 'رفض خادم SMTP إرسال رمز التحقق. تحقق من إعدادات حساب البريد وحاول مرة أخرى.', 'email_delivery_failed');
-    }
-  }
-  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
-  const from = String(process.env.RESEND_FROM || 'ONS <noreply@alaq.site>').trim();
-  if (!apiKey) {
-    throw new HttpError(503, 'خدمة إرسال البريد غير مفعّلة على الخادم. استخدم رقم الهاتف أو راجع إعداد مزود البريد.', 'email_not_configured');
-  }
-  const response = await fetchImpl('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from,
-      to: [identifier],
-      subject: 'رمز التحقق لتسجيل الدخول إلى أنس',
-      text: `رمز التحقق هو ${code}. صالح لمدة 10 دقائق ولا تشارك الرمز مع أي شخص.`,
-    }),
-  });
-  if (!response.ok) {
-    throw new HttpError(502, 'رفض مزود البريد إرسال رمز التحقق. حاول مرة أخرى أو استخدم رقم الهاتف.', 'email_delivery_failed');
-  }
-  return { sent: true, development: false };
 }
 
 function validatePassword(password, minimum = 8) {
@@ -617,656 +476,6 @@ function validateVenuePromotion(body, existing = null) {
   return { isFeatured, offerTitle, offerDescription, offerExpiresAt };
 }
 
-function migrateUserRoles(db) {
-  const schema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql;
-  const oldConstraint = /CHECK\s*\(\s*role\s+IN\s*\(\s*'admin'\s*,\s*'owner'\s*,\s*'customer'\s*\)\s*\)/i;
-  const newConstraint = /CHECK\s*\(\s*role\s+IN\s*\(\s*'admin'\s*,\s*'owner'\s*,\s*'customer'\s*,\s*'provider'\s*\)\s*\)/i;
-  if (newConstraint.test(schema)) return;
-  if (!oldConstraint.test(schema)) throw new Error('Unsupported users role constraint; migration was not performed.');
-  const tableName = /^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:"users"|`users`|\[users\]|users)(?=\s*\()/i;
-  if (!tableName.test(schema)) throw new Error('Unsupported users table definition; migration was not performed.');
-  const replacement = schema.replace(tableName, 'CREATE TABLE users_role_migration')
-    .replace(oldConstraint, "CHECK (role IN ('admin', 'owner', 'customer', 'provider'))");
-  const objects = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='users' AND type IN ('index','trigger') AND sql IS NOT NULL").all();
-  const columns = db.prepare('PRAGMA table_xinfo(users)').all()
-    .filter((column) => column.hidden === 0)
-    .map((column) => `"${column.name.replaceAll('"', '""')}"`).join(',');
-  if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Existing database contains foreign key errors; migration was not performed.');
-  db.exec('PRAGMA foreign_keys=OFF');
-  try {
-    dbTransaction(db, () => {
-      db.exec(replacement);
-      db.exec(`INSERT INTO users_role_migration (${columns}) SELECT ${columns} FROM users`);
-      db.exec('DROP TABLE users');
-      db.exec('ALTER TABLE users_role_migration RENAME TO users');
-      for (const object of objects) db.exec(object.sql);
-      if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Users migration would violate foreign keys.');
-    });
-  } finally {
-    db.exec('PRAGMA foreign_keys=ON');
-  }
-}
-
-function createSchema(db) {
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('admin', 'owner', 'customer', 'provider')),
-      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS owner_applications (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-      owner_type TEXT NOT NULL,
-      owner_full_name TEXT NOT NULL,
-      phone TEXT NOT NULL,
-      bank_name TEXT NOT NULL,
-      bank_account_number TEXT NOT NULL,
-      bank_alias TEXT NOT NULL,
-      bank_iban TEXT NOT NULL DEFAULT '',
-      account_holder_english TEXT NOT NULL,
-      venue_name_ar TEXT NOT NULL,
-      venue_name_en TEXT NOT NULL,
-      venue_description_ar TEXT NOT NULL DEFAULT '',
-      venue_description_en TEXT NOT NULL DEFAULT '',
-      property_email TEXT NOT NULL DEFAULT '',
-      license_number TEXT NOT NULL,
-      contact_phone_1 TEXT NOT NULL,
-      contact_phone_2 TEXT NOT NULL DEFAULT '',
-      property_type TEXT NOT NULL,
-      country TEXT NOT NULL,
-      governorate TEXT NOT NULL,
-      city TEXT NOT NULL,
-      village TEXT NOT NULL,
-      map_url TEXT NOT NULL,
-      latitude REAL,
-      longitude REAL,
-      venue_area REAL NOT NULL,
-      rooms INTEGER NOT NULL,
-      bathrooms INTEGER NOT NULL,
-      amenities TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
-      rejection_reason TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      reviewed_at TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS owner_application_media (
-      id TEXT PRIMARY KEY,
-      application_id TEXT NOT NULL REFERENCES owner_applications(id) ON DELETE CASCADE,
-      name TEXT NOT NULL,
-      path TEXT NOT NULL UNIQUE,
-      mime_type TEXT NOT NULL,
-      size INTEGER NOT NULL CHECK (size > 0),
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS owner_application_media_application
-      ON owner_application_media(application_id, created_at);
-
-    CREATE TABLE IF NOT EXISTS provider_applications (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-      provider_full_name TEXT NOT NULL,
-      phone TEXT NOT NULL,
-      service_type TEXT NOT NULL,
-      bank_name TEXT NOT NULL,
-      bank_account_number TEXT NOT NULL,
-      bank_alias TEXT NOT NULL,
-      bank_iban TEXT NOT NULL DEFAULT '',
-      account_holder_english TEXT NOT NULL,
-      has_commercial_record INTEGER NOT NULL CHECK (has_commercial_record IN (0,1)),
-      commercial_record_number TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
-      rejection_reason TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      reviewed_at TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS platform_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      session_role TEXT NOT NULL DEFAULT '',
-      csrf_hash TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
-
-    CREATE TABLE IF NOT EXISTS user_roles (
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      role TEXT NOT NULL CHECK (role IN ('owner', 'provider')),
-      granted_at TEXT NOT NULL,
-      PRIMARY KEY (user_id, role)
-    );
-
-    CREATE TABLE IF NOT EXISTS markets (
-      code TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      currency_code TEXT NOT NULL,
-      symbol TEXT NOT NULL,
-      tax REAL NOT NULL DEFAULT 0 CHECK (tax >= 0 AND tax <= 50),
-      time_zone TEXT NOT NULL,
-      cities TEXT NOT NULL DEFAULT '[]',
-      active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1))
-    );
-
-    CREATE TABLE IF NOT EXISTS venues (
-      id TEXT PRIMARY KEY,
-      venue_number TEXT NOT NULL DEFAULT '',
-      license_number TEXT NOT NULL DEFAULT '',
-      governorate TEXT NOT NULL DEFAULT '',
-      name TEXT NOT NULL,
-      city TEXT NOT NULL,
-      area TEXT NOT NULL,
-      capacity INTEGER NOT NULL CHECK (capacity > 0),
-      price REAL NOT NULL CHECK (price > 0),
-      setup_complete INTEGER NOT NULL DEFAULT 1 CHECK (setup_complete IN (0, 1)),
-      booking_start TEXT NOT NULL DEFAULT '17:00',
-      booking_end TEXT NOT NULL DEFAULT '23:00',
-      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
-      packages TEXT NOT NULL DEFAULT '[]',
-      latitude REAL,
-      longitude REAL,
-      rating REAL NOT NULL DEFAULT 0 CHECK (rating >= 0 AND rating <= 5),
-      reviews INTEGER NOT NULL DEFAULT 0 CHECK (reviews >= 0),
-      type TEXT NOT NULL,
-      features TEXT NOT NULL DEFAULT '[]',
-      policies TEXT NOT NULL DEFAULT '',
-      change_policy TEXT NOT NULL DEFAULT '',
-      installment_details TEXT NOT NULL DEFAULT '',
-      market_code TEXT NOT NULL REFERENCES markets(code),
-      owner_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-      status TEXT NOT NULL CHECK (status IN ('active', 'review', 'inactive')),
-      image_path TEXT,
-      is_featured INTEGER NOT NULL DEFAULT 0 CHECK (is_featured IN (0, 1)),
-      offer_title TEXT NOT NULL DEFAULT '',
-      offer_description TEXT NOT NULL DEFAULT '',
-      offer_expires_at TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS venues_owner ON venues(owner_id);
-    CREATE INDEX IF NOT EXISTS venues_market_status ON venues(market_code, status);
-
-    CREATE TABLE IF NOT EXISTS venue_types (
-      name TEXT PRIMARY KEY COLLATE NOCASE,
-      position INTEGER NOT NULL UNIQUE,
-      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-      deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS payment_gateways (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-      provider TEXT NOT NULL CHECK (provider IN ('thawani', 'custom')),
-      active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS venue_media (
-      id TEXT PRIMARY KEY,
-      venue_id TEXT NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-      kind TEXT NOT NULL CHECK (kind IN ('image', 'attachment')),
-      name TEXT NOT NULL,
-      path TEXT NOT NULL UNIQUE,
-      mime_type TEXT NOT NULL,
-      size INTEGER NOT NULL CHECK (size > 0),
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS venue_media_venue ON venue_media(venue_id, created_at);
-
-    CREATE TABLE IF NOT EXISTS venue_edit_drafts (
-      venue_id TEXT PRIMARY KEY REFERENCES venues(id) ON DELETE CASCADE,
-      owner_id TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('editing', 'pending')),
-      revision TEXT NOT NULL,
-      base_json TEXT NOT NULL,
-      draft_json TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS venue_draft_uploads (
-      path TEXT PRIMARY KEY,
-      venue_id TEXT NOT NULL,
-      owner_id TEXT NOT NULL,
-      published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1))
-    );
-    CREATE TABLE IF NOT EXISTS venue_edit_uploads (
-      id TEXT PRIMARY KEY,
-      venue_id TEXT NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-      owner_id TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS bookings (
-      seq INTEGER PRIMARY KEY AUTOINCREMENT,
-      id TEXT NOT NULL UNIQUE,
-      customer_id TEXT NOT NULL REFERENCES users(id),
-      venue_id TEXT NOT NULL REFERENCES venues(id),
-      date TEXT NOT NULL,
-      start TEXT NOT NULL,
-      end TEXT NOT NULL,
-      guests INTEGER NOT NULL CHECK (guests > 0),
-      package TEXT NOT NULL,
-      price REAL NOT NULL CHECK (price > 0),
-      extra REAL NOT NULL DEFAULT 0 CHECK (extra >= 0),
-      tax REAL NOT NULL CHECK (tax >= 0),
-      total REAL NOT NULL CHECK (total > 0),
-      currency TEXT NOT NULL,
-      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
-      status TEXT NOT NULL CHECK (status IN ('pending', 'awaiting_payment', 'confirmed', 'rejected', 'cancelled')),
-      payment_status TEXT NOT NULL CHECK (payment_status IN ('unpaid', 'paid', 'refunded')),
-      provider_reference TEXT,
-      rejection_reason TEXT,
-      cancellation_reason TEXT,
-      note TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS bookings_customer ON bookings(customer_id, created_at);
-    CREATE INDEX IF NOT EXISTS bookings_venue_date ON bookings(venue_id, date, start, end);
-
-    CREATE TABLE IF NOT EXISTS venue_unavailable_dates (
-      venue_id TEXT NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-      date TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (venue_id, date)
-    );
-    CREATE INDEX IF NOT EXISTS venue_unavailable_date ON venue_unavailable_dates(date);
-
-    CREATE TABLE IF NOT EXISTS ads (
-      id TEXT PRIMARY KEY,
-      venue_id TEXT NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      placement TEXT NOT NULL CHECK (placement IN ('search_top', 'search_inline', 'offers')),
-      starts_on TEXT NOT NULL,
-      ends_on TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('active', 'paused')),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS ads_placement_status_dates ON ads(placement,status,starts_on,ends_on);
-    CREATE INDEX IF NOT EXISTS ads_venue ON ads(venue_id);
-
-    CREATE TABLE IF NOT EXISTS favorites (
-      customer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      venue_id TEXT NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (customer_id, venue_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS reviews (
-      booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
-      customer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      venue_id TEXT NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-      rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-      criteria TEXT NOT NULL DEFAULT '{}',
-      message TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS support_tickets (
-      id TEXT PRIMARY KEY,
-      booking_id TEXT NOT NULL REFERENCES bookings(id),
-      customer_id TEXT NOT NULL REFERENCES users(id),
-      message TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
-      created_at TEXT NOT NULL,
-      resolved_at TEXT
-    );
-    CREATE INDEX IF NOT EXISTS support_status ON support_tickets(status, created_at);
-
-    CREATE TABLE IF NOT EXISTS contact_messages (
-      id TEXT PRIMARY KEY,
-      customer_id TEXT NOT NULL REFERENCES users(id),
-      message TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
-      created_at TEXT NOT NULL,
-      resolved_at TEXT
-    );
-    CREATE INDEX IF NOT EXISTS contact_customer ON contact_messages(customer_id, created_at);
-
-    CREATE TABLE IF NOT EXISTS notifications (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      title TEXT NOT NULL,
-      detail TEXT NOT NULL,
-      read INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1)),
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, read, created_at);
-
-    CREATE TABLE IF NOT EXISTS audit_log (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      actor_id TEXT REFERENCES users(id),
-      action TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS legal_documents (
-      document_key TEXT PRIMARY KEY CHECK (document_key IN ('privacy-policy','terms','owner-terms','disclaimer')),
-      sections TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      updated_by TEXT NOT NULL REFERENCES users(id)
-    );
-
-    CREATE TABLE IF NOT EXISTS payment_attempts (
-      id TEXT PRIMARY KEY,
-      booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
-      provider TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('pending','paid','failed','refunded')),
-      amount REAL NOT NULL CHECK (amount >= 0),
-      currency TEXT NOT NULL,
-      provider_reference TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS owner_payouts (
-      id TEXT PRIMARY KEY,
-      venue_id TEXT NOT NULL REFERENCES venues(id),
-      owner_id TEXT NOT NULL REFERENCES users(id),
-      amount REAL NOT NULL CHECK (amount > 0),
-      currency TEXT NOT NULL,
-      transfer_date TEXT NOT NULL,
-      reference TEXT NOT NULL,
-      created_by TEXT NOT NULL REFERENCES users(id),
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS owner_payouts_venue_owner ON owner_payouts(venue_id, owner_id, transfer_date);
-    CREATE INDEX IF NOT EXISTS owner_payouts_owner ON owner_payouts(owner_id, transfer_date);
-
-    CREATE TABLE IF NOT EXISTS verification_codes (
-      id TEXT PRIMARY KEY,
-      channel TEXT NOT NULL CHECK (channel IN ('email','phone')),
-      identifier_hash TEXT NOT NULL,
-      code_hash TEXT NOT NULL,
-      purpose TEXT NOT NULL CHECK (purpose IN ('login','register','verify')),
-      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-      expires_at INTEGER NOT NULL,
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS verification_codes_lookup ON verification_codes(channel,identifier_hash,expires_at);
-
-    CREATE TABLE IF NOT EXISTS provider_category_types (
-      key TEXT PRIMARY KEY COLLATE NOCASE,
-      name TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-      position INTEGER NOT NULL UNIQUE,
-      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
-      created_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS provider_categories (
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      category TEXT NOT NULL,
-      PRIMARY KEY (user_id, category)
-    );
-    CREATE TABLE IF NOT EXISTS provider_services (
-      id TEXT PRIMARY KEY,
-      provider_id TEXT NOT NULL REFERENCES users(id),
-      category TEXT NOT NULL,
-      name TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      vehicle_type TEXT NOT NULL DEFAULT '',
-      decoration_package TEXT NOT NULL DEFAULT '',
-      price REAL NOT NULL CHECK (price > 0),
-      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
-      start TEXT NOT NULL,
-      end TEXT NOT NULL,
-      cancellation_policy TEXT NOT NULL CHECK (cancellation_policy IN ('non_refundable', 'deadline')),
-      cancellation_days INTEGER NOT NULL CHECK (cancellation_days BETWEEN 1 AND 365),
-      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS provider_services_owner ON provider_services(provider_id);
-    CREATE TABLE IF NOT EXISTS provider_unavailable_dates (
-      provider_id TEXT NOT NULL REFERENCES users(id),
-      date TEXT NOT NULL,
-      PRIMARY KEY (provider_id, date)
-    );
-    CREATE TABLE IF NOT EXISTS provider_commissions (
-      provider_id TEXT PRIMARY KEY REFERENCES users(id),
-      rate REAL NOT NULL CHECK (rate >= 0 AND rate <= 100)
-    );
-    CREATE TABLE IF NOT EXISTS provider_portfolio_media (
-      id TEXT PRIMARY KEY,
-      provider_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      service_id TEXT REFERENCES provider_services(id) ON DELETE SET NULL,
-      name TEXT NOT NULL,
-      path TEXT NOT NULL,
-      mime_type TEXT NOT NULL,
-      size INTEGER NOT NULL CHECK (size > 0),
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
-      rejection_reason TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      reviewed_at TEXT
-    );
-    CREATE INDEX IF NOT EXISTS provider_portfolio_provider ON provider_portfolio_media(provider_id,status);
-    CREATE TABLE IF NOT EXISTS service_bookings (
-      id TEXT PRIMARY KEY,
-      service_id TEXT NOT NULL REFERENCES provider_services(id),
-      provider_id TEXT NOT NULL REFERENCES users(id),
-      customer_id TEXT NOT NULL REFERENCES users(id),
-      venue_booking_id TEXT REFERENCES bookings(id),
-      service_name TEXT NOT NULL,
-      service_description TEXT NOT NULL DEFAULT '',
-      category TEXT NOT NULL,
-      vehicle_type TEXT NOT NULL DEFAULT '',
-      decoration_package TEXT NOT NULL DEFAULT '',
-      date TEXT NOT NULL,
-      start TEXT NOT NULL,
-      end TEXT NOT NULL,
-      price REAL NOT NULL,
-      commission_rate REAL NOT NULL,
-      cancellation_policy TEXT NOT NULL,
-      cancellation_days INTEGER NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('pending','awaiting_payment','confirmed','rejected','cancelled')),
-      payment_status TEXT NOT NULL CHECK (payment_status IN ('unpaid','paid','refunded')),
-      payment_reference TEXT NOT NULL DEFAULT '',
-      refund_amount REAL NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS service_bookings_provider_date
-      ON service_bookings(provider_id,date) WHERE status IN ('pending','awaiting_payment','confirmed');
-    CREATE INDEX IF NOT EXISTS service_bookings_venue_booking
-      ON service_bookings(venue_booking_id,customer_id);
-    CREATE TABLE IF NOT EXISTS service_reviews (
-      booking_id TEXT PRIMARY KEY REFERENCES service_bookings(id),
-      rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-      message TEXT NOT NULL DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
-      rejection_reason TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS service_payouts (
-      id TEXT PRIMARY KEY,
-      provider_id TEXT NOT NULL REFERENCES users(id),
-      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
-      reference TEXT NOT NULL COLLATE NOCASE,
-      transfer_date TEXT NOT NULL,
-      created_by TEXT NOT NULL REFERENCES users(id),
-      created_at TEXT NOT NULL,
-      UNIQUE (provider_id, reference)
-    );
-  `);
-  migrateUserRoles(db);
-  const sessionColumns = new Set(db.prepare('PRAGMA table_info(sessions)').all().map((column) => column.name));
-  if (!sessionColumns.has('session_role')) db.exec("ALTER TABLE sessions ADD COLUMN session_role TEXT NOT NULL DEFAULT ''");
-  if (!sessionColumns.has('display_id')) db.exec("ALTER TABLE sessions ADD COLUMN display_id TEXT NOT NULL DEFAULT ''");
-  if (!sessionColumns.has('user_agent')) db.exec("ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''");
-  db.exec("UPDATE sessions SET display_id=lower(hex(randomblob(16))) WHERE display_id=''");
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS sessions_display_id ON sessions(display_id) WHERE display_id<>''");
-  for (const [table, definitions] of [
-    ['owner_applications', [
-      ['property_email', "TEXT NOT NULL DEFAULT ''"],
-    ]],
-  ]) {
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) {
-      const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
-      for (const [name, definition] of definitions) {
-        if (!columns.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
-      }
-    }
-  }
-  for (const table of ['provider_services', 'service_bookings']) {
-    const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
-    for (const column of ['vehicle_type', 'decoration_package']) {
-      if (!columns.has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-    }
-    for (const table of ['bookings', 'service_bookings']) {
-      const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
-      if (!columns.has('cancellation_allowed')) {
-        db.exec(`ALTER TABLE ${table} ADD COLUMN cancellation_allowed INTEGER NOT NULL DEFAULT 1 CHECK (cancellation_allowed IN (0,1))`);
-      }
-    }
-    if (table === 'provider_services' && !columns.has('commission_rate')) {
-      db.exec('ALTER TABLE provider_services ADD COLUMN commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100)');
-      db.exec(`UPDATE provider_services SET commission_rate=COALESCE(
-        (SELECT rate FROM provider_commissions WHERE provider_commissions.provider_id=provider_services.provider_id),10
-      )`);
-    }
-    const serviceBookingColumns = new Set(db.prepare('PRAGMA table_info(service_bookings)').all().map((column) => column.name));
-    if (!serviceBookingColumns.has('service_description')) {
-      db.exec("ALTER TABLE service_bookings ADD COLUMN service_description TEXT NOT NULL DEFAULT ''");
-    }
-  }
-  const serviceReviewColumns = new Set(db.prepare('PRAGMA table_info(service_reviews)').all().map((column) => column.name));
-  if (!serviceReviewColumns.has('status')) {
-    db.exec("ALTER TABLE service_reviews ADD COLUMN status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected'))");
-  }
-  if (!serviceReviewColumns.has('rejection_reason')) {
-    db.exec("ALTER TABLE service_reviews ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''");
-  }
-  db.exec('DROP TABLE IF EXISTS booking_messages');
-  db.prepare(`DELETE FROM notifications WHERE title='رسالة جديدة عن حجزك'`).run();
-  const venueTypeColumnNames = new Set(db.prepare('PRAGMA table_info(venue_types)').all().map((column) => column.name));
-  if (!venueTypeColumnNames.has('active')) {
-    db.exec('ALTER TABLE venue_types ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))');
-  }
-  if (!venueTypeColumnNames.has('deleted')) {
-    db.exec('ALTER TABLE venue_types ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))');
-  }
-  const userColumnNames = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
-  if (!userColumnNames.has('phone')) {
-    db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
-  }
-  if (!userColumnNames.has('email_verified')) {
-    db.exec("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0,1))");
-  }
-  if (!userColumnNames.has('phone_verified')) {
-    db.exec("ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0 CHECK (phone_verified IN (0,1))");
-  }
-  const venueColumns = db.prepare('PRAGMA table_info(venues)').all();
-  if (!venueColumns.some((column) => column.name === 'governorate')) {
-    db.exec("ALTER TABLE venues ADD COLUMN governorate TEXT NOT NULL DEFAULT ''");
-  }
-  const bookingColumnNames = new Set(db.prepare('PRAGMA table_info(bookings)').all().map((column) => column.name));
-  for (const [name, definition] of [
-    ['deposit', 'REAL NOT NULL DEFAULT 0 CHECK (deposit >= 0)'],
-    ['deposit_status', "TEXT NOT NULL DEFAULT ''"],
-    ['damage_claim', 'REAL NOT NULL DEFAULT 0 CHECK (damage_claim >= 0)'],
-    ['damage_reason', "TEXT NOT NULL DEFAULT ''"],
-    ['damage_awarded', 'REAL NOT NULL DEFAULT 0 CHECK (damage_awarded >= 0)'],
-    ['refund_due', 'REAL NOT NULL DEFAULT 0 CHECK (refund_due >= 0)'],
-    ['refund_status', "TEXT NOT NULL DEFAULT ''"],
-    ['refund_reference', "TEXT NOT NULL DEFAULT ''"],
-    ['cancellation_policy', "TEXT NOT NULL DEFAULT 'non_refundable'"],
-    ['cancellation_days', 'INTEGER NOT NULL DEFAULT 1'],
-    ['rental_refund', 'REAL NOT NULL DEFAULT 0 CHECK (rental_refund >= 0)'],
-  ]) {
-    if (!bookingColumnNames.has(name)) db.exec(`ALTER TABLE bookings ADD COLUMN ${name} ${definition}`);
-  }
-  if (!bookingColumnNames.has('payment_method')) {
-    db.exec("ALTER TABLE bookings ADD COLUMN payment_method TEXT NOT NULL DEFAULT ''");
-  }
-  if (!bookingColumnNames.has('payment_receipt')) {
-    db.exec("ALTER TABLE bookings ADD COLUMN payment_receipt TEXT NOT NULL DEFAULT ''");
-  }
-  if (!bookingColumnNames.has('payment_review_status')) {
-    db.exec("ALTER TABLE bookings ADD COLUMN payment_review_status TEXT NOT NULL DEFAULT ''");
-  }
-  if (!bookingColumnNames.has('payment_review_reason')) {
-    db.exec("ALTER TABLE bookings ADD COLUMN payment_review_reason TEXT NOT NULL DEFAULT ''");
-  }
-  if (!bookingColumnNames.has('commission_rate')) {
-    db.exec("ALTER TABLE bookings ADD COLUMN commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100)");
-    db.exec(`UPDATE bookings SET commission_rate=COALESCE(
-      (SELECT commission_rate FROM venues WHERE venues.id=bookings.venue_id),10
-    )`);
-  }
-  const venueColumnNames = new Set(db.prepare('PRAGMA table_info(venues)').all().map((column) => column.name));
-  for (const [name, definition] of [
-    ['venue_number', "TEXT NOT NULL DEFAULT ''"],
-    ['license_number', "TEXT NOT NULL DEFAULT ''"],
-    ['policies', "TEXT NOT NULL DEFAULT ''"],
-    ['change_policy', "TEXT NOT NULL DEFAULT ''"],
-    ['installment_details', "TEXT NOT NULL DEFAULT ''"],
-    ['packages', "TEXT NOT NULL DEFAULT '[]'"],
-    ['booking_start', "TEXT NOT NULL DEFAULT '17:00'"],
-    ['booking_end', "TEXT NOT NULL DEFAULT '23:00'"],
-    ['deposit', 'REAL NOT NULL DEFAULT 0 CHECK (deposit >= 0)'],
-    ['cancellation_policy', "TEXT NOT NULL DEFAULT 'non_refundable'"],
-    ['cancellation_days', 'INTEGER NOT NULL DEFAULT 1'],
-    ['commission_rate', 'REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100)'],
-    ['latitude', 'REAL'],
-    ['longitude', 'REAL'],
-    ['is_featured', 'INTEGER NOT NULL DEFAULT 0 CHECK (is_featured IN (0, 1))'],
-    ['offer_title', "TEXT NOT NULL DEFAULT ''"],
-    ['offer_description', "TEXT NOT NULL DEFAULT ''"],
-    ['offer_expires_at', "TEXT NOT NULL DEFAULT ''"],
-    ['bank_name', "TEXT NOT NULL DEFAULT ''"],
-    ['bank_account_name', "TEXT NOT NULL DEFAULT ''"],
-    ['bank_iban', "TEXT NOT NULL DEFAULT ''"],
-    ['setup_complete', 'INTEGER NOT NULL DEFAULT 1 CHECK (setup_complete IN (0, 1))'],
-  ]) {
-    if (!venueColumnNames.has(name)) db.exec(`ALTER TABLE venues ADD COLUMN ${name} ${definition}`);
-  }
-  let venueNumber = Number(db.prepare(`SELECT MAX(CAST(SUBSTR(venue_number,5) AS INTEGER)) AS number
-    FROM venues WHERE venue_number GLOB 'ONS-[0-9]*'`).get().number) || 0;
-  const assignVenueNumber = db.prepare('UPDATE venues SET venue_number=? WHERE id=?');
-  for (const row of db.prepare("SELECT id FROM venues WHERE venue_number='' ORDER BY created_at,id").all()) {
-    venueNumber += 1;
-    assignVenueNumber.run(`ONS-${String(venueNumber).padStart(6, '0')}`, row.id);
-  }
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS venues_number_unique ON venues(venue_number) WHERE venue_number <> ''");
-  if (!venueColumnNames.has('commission_rate')) {
-    const hasLegacyPlanTables = db.prepare(`SELECT COUNT(*) AS count FROM sqlite_master
-      WHERE type='table' AND name IN ('subscriptions','subscription_plans')`).get().count === 2;
-    if (hasLegacyPlanTables) {
-      db.exec(`UPDATE venues SET commission_rate=COALESCE(
-        (SELECT p.commission_rate FROM subscriptions s
-         JOIN subscription_plans p ON p.plan=s.plan WHERE s.owner_id=venues.owner_id),
-        10
-      )`);
-    } else if (userColumnNames.has('commission_rate')) {
-      db.exec(`UPDATE venues SET commission_rate=COALESCE(
-        (SELECT u.commission_rate FROM users u WHERE u.id=venues.owner_id),10
-      )`);
-    }
-  }
-  db.exec('DROP TABLE IF EXISTS subscriptions; DROP TABLE IF EXISTS subscription_plans;');
-  const reviewColumnNames = new Set(db.prepare('PRAGMA table_info(reviews)').all().map((column) => column.name));
-  if (!reviewColumnNames.has('criteria')) db.exec("ALTER TABLE reviews ADD COLUMN criteria TEXT NOT NULL DEFAULT '{}'");
-}
-
 function seedInitialData(db) {
   const insertMarket = db.prepare(`INSERT OR IGNORE INTO markets(code,name,currency_code,symbol,tax,time_zone,cities,active) VALUES(?,?,?,?,?,?,?,?)`);
   for (const market of INITIAL_MARKETS) {
@@ -1441,6 +650,8 @@ const DEFAULT_PLATFORM_SETTINGS = {
   allow_guest_checkout: false,
   allow_cancellations: true,
   cancellation_window_days: 0,
+  owner_response_hours: 48,
+  payment_hours: 24,
   service_booking_enabled: true,
   session_days: 7,
   login_attempt_limit: 8,
@@ -1450,6 +661,8 @@ const DEFAULT_PLATFORM_SETTINGS = {
   notify_admin_support: true,
   notify_owner_booking: true,
   notify_customer_status: true,
+  notify_email: true,
+  thawani_checkout: false,
   max_provider_portfolio_images: 12,
   max_provider_upload_mb: 10,
 };
@@ -1593,18 +806,6 @@ function saveAudit(db, actorId, action) {
 
 function persistNotification(db, userId, title, detail) {
   db.prepare('INSERT INTO notifications(id,user_id,title,detail,created_at) VALUES(?,?,?,?,?)').run(slugId('N'), userId, title.slice(0, 120), detail.slice(0, 500), now());
-}
-
-function dbTransaction(db, callback) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const value = callback();
-    db.exec('COMMIT');
-    return value;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }
 
 function createOwnerVenueDraft(db, application, createdAt = now()) {
@@ -2271,6 +1472,10 @@ function renderStaticFile(res, pathname, host = '') {
     '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
     '/app-i18n.js': ['app-i18n.js', 'text/javascript; charset=utf-8'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+    '/app-venues.js': ['app-venues.js', 'text/javascript; charset=utf-8'],
+    '/app-account.js': ['app-account.js', 'text/javascript; charset=utf-8'],
+    '/app-map-picker.js': ['app-map-picker.js', 'text/javascript; charset=utf-8'],
+    '/app-legal.js': ['app-legal.js', 'text/javascript; charset=utf-8'],
     '/hall-hero.svg': ['hall-hero.svg', 'image/svg+xml; charset=utf-8'],
     '/ons-logo.jpg': ['ons-logo.jpg', 'image/jpeg'],
     '/ons-logo-transparent.png': ['ons-logo-transparent.png', 'image/png'],
@@ -2298,57 +1503,6 @@ function renderStaticFile(res, pathname, host = '') {
     jsonResponse(res, 500, { error: 'تعذر تحميل ملفات التطبيق.', code: 'static_file_error' });
   });
   return true;
-}
-
-function migrateProviderCategoryConstraints(db) {
-  const schemas = db.prepare(`SELECT name,sql FROM sqlite_master WHERE type='table' AND name IN ('provider_categories','provider_services')`).all();
-  const needsMigration = schemas.some((row) => /category.*CHECK|CHECK.*category/i.test(row.sql || ''));
-  if (!needsMigration) return;
-  db.exec('PRAGMA foreign_keys=OFF');
-  db.exec('BEGIN');
-  try {
-    db.exec(`CREATE TABLE provider_categories_dynamic (
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      category TEXT NOT NULL,
-      PRIMARY KEY (user_id, category)
-    )`);
-    db.exec('INSERT INTO provider_categories_dynamic(user_id,category) SELECT user_id,category FROM provider_categories');
-    db.exec('DROP TABLE provider_categories');
-    db.exec('ALTER TABLE provider_categories_dynamic RENAME TO provider_categories');
-
-    db.exec(`CREATE TABLE provider_services_dynamic (
-      id TEXT PRIMARY KEY,
-      provider_id TEXT NOT NULL REFERENCES users(id),
-      category TEXT NOT NULL,
-      name TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      vehicle_type TEXT NOT NULL DEFAULT '',
-      decoration_package TEXT NOT NULL DEFAULT '',
-      price REAL NOT NULL CHECK (price > 0),
-      commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100),
-      start TEXT NOT NULL,
-      end TEXT NOT NULL,
-      cancellation_policy TEXT NOT NULL CHECK (cancellation_policy IN ('non_refundable', 'deadline')),
-      cancellation_days INTEGER NOT NULL CHECK (cancellation_days BETWEEN 1 AND 365),
-      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    )`);
-    db.exec(`INSERT INTO provider_services_dynamic(id,provider_id,category,name,description,vehicle_type,decoration_package,price,commission_rate,start,end,cancellation_policy,cancellation_days,active,created_at,updated_at)
-      SELECT id,provider_id,category,name,description,COALESCE(vehicle_type,''),COALESCE(decoration_package,''),price,
-        COALESCE((SELECT rate FROM provider_commissions WHERE provider_commissions.provider_id=provider_services.provider_id),10),
-        start,end,cancellation_policy,cancellation_days,active,created_at,updated_at
-      FROM provider_services`);
-    db.exec('DROP TABLE provider_services');
-    db.exec('ALTER TABLE provider_services_dynamic RENAME TO provider_services');
-    db.exec('CREATE INDEX IF NOT EXISTS provider_services_owner ON provider_services(provider_id)');
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  } finally {
-    db.exec('PRAGMA foreign_keys=ON');
-  }
 }
 
 function seedProviderCategoryTypes(db) {
@@ -2391,8 +1545,11 @@ export async function createRiwaqApp({
     publicUrl: process.env.RIWAQ_PUBLIC_URL || '',
   },
   oneSignalFetch = fetch,
+  emailSender = process.env.NODE_ENV === 'production' ? sendEmail : null,
   paymentProvider,
   thawaniEncryptionKey = process.env.RIWAQ_THAWANI_ENCRYPTION_KEY,
+  thawaniFetch = fetch,
+  enterpriseEnabled = process.env.RIWAQ_ENTERPRISE_ENABLED === 'true',
   adminTwoFactorKey = process.env.RIWAQ_ADMIN_2FA_KEY,
 } = {}) {
   const db = new DatabaseSync(dbPath);
@@ -2401,7 +1558,9 @@ export async function createRiwaqApp({
     createSchema(db);
     ensureEnterpriseSchema(db);
     ensureThawaniSchema(db);
+    ensureThawaniCheckoutSchema(db);
     ensureAdminTwoFactorSchema(db);
+    ensureBookingLifecycleSchema(db);
     migrateProviderCategoryConstraints(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
     if (!categoryColumns.some((column) => column.name === 'commission_rate')) {
@@ -2438,7 +1597,7 @@ export async function createRiwaqApp({
   if ((oneSignalAppId || oneSignalApiKey) && !oneSignalEnabled) {
     log('OneSignal push disabled: set a valid ONESIGNAL_APP_ID and ONESIGNAL_REST_API_KEY.');
   }
-  const deliverVerificationCode = verificationCodeSender || (async ({ channel, identifier, code }) => {
+  const deliverVerificationCode = verificationCodeSender || (async ({ channel, identifier, code, purpose }) => {
     if (channel === 'phone') {
       return sendTwilioSms({
         identifier,
@@ -2456,7 +1615,7 @@ export async function createRiwaqApp({
       console.log(`Ons verification code for ${identifier}: ${code}`);
       return { sent: false, development: true };
     }
-    return sendEmailOtp({ identifier, code, fetchImpl: globalThis.fetch });
+    return sendEmailOtp({ identifier, code, purpose, fetchImpl: globalThis.fetch });
   });
 
   async function sendOneSignalPush(userId, title, detail) {
@@ -2477,9 +1636,10 @@ export async function createRiwaqApp({
     if (!response.ok) throw new Error(`OneSignal returned HTTP ${response.status}.`);
   }
 
-  function createNotification(dbConnection, userId, title, detail, setting = '') {
+  function createNotification(dbConnection, userId, title, detail, setting = '', { email = false } = {}) {
     if (setting && !loadPlatformSettings(dbConnection)[setting]) return;
     persistNotification(dbConnection, userId, title, detail);
+    if (email) lifecycle.queueEmail(userId, title, detail);
     if (!oneSignalEnabled) return;
     queueMicrotask(() => {
       void sendOneSignalPush(userId, title.slice(0, 120), detail.slice(0, 500))
@@ -2487,15 +1647,49 @@ export async function createRiwaqApp({
     });
   }
 
-  function notifyAdmins(dbConnection, title, detail, setting = '') {
+  function notifyAdmins(dbConnection, title, detail, setting = '', options = {}) {
     if (setting && !loadPlatformSettings(dbConnection)[setting]) return;
     for (const admin of dbConnection.prepare(`SELECT id FROM users WHERE role='admin' AND active=1`).all()) {
-      createNotification(dbConnection, admin.id, title, detail);
+      createNotification(dbConnection, admin.id, title, detail, '', options);
     }
   }
 
   function getNow() {
     return clock();
+  }
+
+  const lifecycle = createBookingLifecycle({
+    db, getNow, loadSettings: loadPlatformSettings, localDateTime, transaction: dbTransaction,
+    notify: createNotification, notifyAdmins, audit: saveAudit, sendEmail: emailSender,
+    publicUrl: process.env.RIWAQ_PUBLIC_URL || '', log, isHeld: (bookingId) => thawani.holds(bookingId),
+  });
+  const thawani = createThawaniCheckout({
+    db, getNow, credentials: thawaniCredentials.read, fetchImpl: thawaniFetch, transaction: dbTransaction,
+    confirmPayment: (bookingId, reference) => confirmVenuePayment(bookingId, {
+      reference, paymentMethod: 'bank_card', providerName: 'ثواني (بيئة الاختبار)',
+    }),
+    notifyAdmins, audit: saveAudit, log, HttpError,
+  });
+  lifecycle.backfillDeadlines();
+  const limitCodes = createCodeLimiter(getNow, HttpError);
+  const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
+
+  /** Marks an awaiting booking as paid and tells everyone involved. Call inside a transaction. */
+  function confirmVenuePayment(bookingId, { reference, paymentMethod, providerName, actorId = null }) {
+    const timestamp = getNow().toISOString();
+    const changed = db.prepare(`UPDATE bookings SET status='confirmed',payment_status='paid',provider_reference=?,payment_method=?,payment_receipt='',
+      payment_review_status='',payment_review_reason='',deposit_status=CASE WHEN deposit>0 THEN 'awaiting_owner' ELSE '' END,updated_at=?
+      WHERE id=? AND status='awaiting_payment' AND payment_status='unpaid'`).run(reference, paymentMethod, timestamp, bookingId);
+    httpErrorIf(!changed.changes, 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
+    const booking = db.prepare('SELECT b.*,v.name AS venue,v.owner_id FROM bookings b JOIN venues v ON v.id=b.venue_id WHERE b.id=?').get(bookingId);
+    db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), bookingId, paymentMethod, 'paid', Number(booking.total), booking.currency, reference, timestamp, timestamp);
+    const detail = `${booking.venue} · ${booking.date} · ${bookingId}`;
+    if (booking.owner_id) createNotification(db, booking.owner_id, 'تم التحقق من الدفع', detail, 'notify_owner_booking', { email: true });
+    createNotification(db, booking.customer_id, 'تأكد حجزك', detail, 'notify_customer_status', { email: true });
+    notifyAdmins(db, 'تم تأكيد الدفع والحجز', `${booking.venue} · ${bookingId}`);
+    saveAudit(db, actorId, `تأكيد دفع ${bookingId} عبر ${providerName} · ${paymentMethod}`);
+    return db.prepare('SELECT * FROM bookings WHERE id=?').get(bookingId);
   }
 
   function assertReviewEligibility(bookingId, customerId, venueId) {
@@ -2513,10 +1707,29 @@ export async function createRiwaqApp({
       409, 'انتهت مهلة تقييم القاعة؛ التقييم متاح لمدة خمسة أيام بعد انتهاء الحجز.', 'review_expired');
   }
 
+  async function renderPublicPage(res, pathname, host) {
+    const origin = publicOrigin(host);
+    const send = (status, type, contents) => {
+      res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Content-Length': Buffer.byteLength(contents), 'Cache-Control': 'no-cache' });
+      res.end(contents);
+      return true;
+    };
+    if (pathname === '/robots.txt') return send(200, 'text/plain', renderRobots(origin));
+    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin));
+    const venueId = venueIdFromPath(pathname);
+    if (!venueId) return false;
+    const html = await readFile(path.join(ROOT, 'index.html'), 'utf8');
+    const settings = loadPlatformSettings(db);
+    if (settings.maintenance_mode) return send(503, 'text/html', html);
+    const venue = findPublicVenue(db, venueId);
+    return send(venue ? 200 : 404, 'text/html', venue ? renderVenuePage(html, venue, { origin, platformName: settings.platform_name }) : html);
+  }
+
   async function handleApi(req, res, url) {
     const { pathname } = url;
     const method = req.method || 'GET';
     const settings = loadPlatformSettings(db);
+    lifecycle.expire();
 
     if (settings.maintenance_mode && pathname !== '/api/public-config' && pathname !== '/api/admin/login') {
       let isAdmin = false;
@@ -2556,7 +1769,7 @@ export async function createRiwaqApp({
       const body = await readJson(req);
       const channel = body.channel;
       httpErrorIf(channel === 'phone', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
-      const purpose = ['login', 'register', 'verify'].includes(body.purpose) ? body.purpose : 'login';
+      const purpose = ['login', 'register', 'verify', 'reset'].includes(body.purpose) ? body.purpose : 'login';
       httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
       httpErrorIf(purpose === 'register' && !settings.allow_registration, 403, 'إنشاء الحسابات متوقف حاليًا.', 'registration_disabled');
       const identifier = normalizeEmail(body.identifier);
@@ -2564,7 +1777,7 @@ export async function createRiwaqApp({
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=1').get(identifier),
           409, 'يوجد حساب مسجل بهذا البريد بالفعل. سجّل الدخول بدلاً من إنشاء حساب جديد.', 'email_exists');
       }
-      if (purpose !== 'register') {
+      if (purpose === 'login' || purpose === 'verify') {
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=0').get(identifier),
           403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
       }
@@ -2572,30 +1785,37 @@ export async function createRiwaqApp({
         400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
       httpErrorIf(channel === 'phone' && !/^\+968\d{8}$/.test(identifier),
         400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
-      const identifierHash = hash(`${channel}:${identifier}`);
+      limitCodes(identifier);
+      // The answer is the same whether or not the address has an account.
+      if (purpose === 'reset' && !findRecoverableUser(db, identifier)) return jsonResponse(res, 200, { sent: true, channel, expires_in: 600 });
+      const identifierHash = hash(`${purpose === 'reset' ? 'reset' : channel}:${identifier}`);
       db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
       const code = String(randomInt(100000, 1000000));
       const codeHash = hash(code);
       const now = getNow();
       const verificationId = randomId();
       db.prepare(`INSERT INTO verification_codes(id,channel,identifier_hash,code_hash,purpose,attempts,expires_at,created_at)
-        VALUES(?,?,?,?,?,?,?,?)`).run(verificationId, channel, identifierHash, codeHash, purpose, 0, Math.floor(now.getTime() / 1000) + 600, now.toISOString());
+        VALUES(?,?,?,?,?,?,?,?)`).run(verificationId, channel, identifierHash, codeHash, purpose === 'reset' ? 'verify' : purpose, 0, Math.floor(now.getTime() / 1000) + 600, now.toISOString());
       let delivery;
       try {
-        delivery = await deliverVerificationCode({ channel, identifier, code });
+        delivery = await deliverVerificationCode({ channel, identifier, code, purpose });
       } catch (error) {
         db.prepare('DELETE FROM verification_codes WHERE id=?').run(verificationId);
         throw error;
       }
       const response = { sent: delivery?.sent ?? true, channel, expires_in: 600 };
       if (delivery?.development) response.dev_code = code;
-      response.otp_receipt = createOtpReceipt({
-        channel,
-        identifier,
-        code,
-        expiresAt: Math.floor(now.getTime() / 1000) + 600,
-      });
       return jsonResponse(res, 200, response);
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/password/reset') {
+      const body = await readJson(req);
+      validatePassword(body.new_password, settings.password_min_length);
+      await resetPassword({
+        db, email: normalizeEmail(body.identifier), code: String(body.code || '').trim(), newPassword: body.new_password, getNow,
+        hash, secureEqual, passwordHash, transaction: dbTransaction, audit: saveAudit, HttpError,
+      });
+      return jsonResponse(res, 200, { ok: true });
     }
 
     if (method === 'POST' && pathname === '/api/auth/otp/verify') {
@@ -2609,30 +1829,6 @@ export async function createRiwaqApp({
       if (channel === 'email') {
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=0').get(identifier),
           403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
-      }
-      if (validateOtpReceipt(body.otp_receipt, channel, identifier, code)) {
-        db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
-        let verifiedUser = channel === 'email'
-          ? db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(identifier)
-          : db.prepare('SELECT * FROM users WHERE phone=? AND active=1').get(identifier);
-        if (verifiedUser) {
-          httpErrorIf(verifiedUser.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
-          if (body.role) {
-            httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
-            httpErrorIf(!hasUserRole(db, verifiedUser.id, verifiedUser.role, body.role), 403, 'نوع الحساب لا يطابق حسابك المسجل أو لم تتم الموافقة عليه.', 'role_mismatch');
-          }
-          if (channel === 'email') db.prepare('UPDATE users SET email_verified=1 WHERE id=?').run(verifiedUser.id);
-          else db.prepare('UPDATE users SET phone_verified=1 WHERE id=?').run(verifiedUser.id);
-          verifiedUser = db.prepare('SELECT * FROM users WHERE id=?').get(verifiedUser.id);
-          const activeRole = body.role || verifiedUser.role;
-          const session = startSession(db, verifiedUser.id, 'public', activeRole);
-          saveAudit(db, verifiedUser.id, `تسجيل دخول بالتحقق عبر ${channel}`);
-          return jsonResponse(res, 200, {
-            user: { ...asPublicUser({ ...verifiedUser, role: activeRole }), roles: userRoles(db, verifiedUser.id, verifiedUser.role) },
-            csrf: session.csrf, verified: true,
-          }, { 'Set-Cookie': session.cookies });
-        }
-        return jsonResponse(res, 200, { verified: true, channel, identifier, new_account: true });
       }
       const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
         .get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
@@ -2675,17 +1871,13 @@ export async function createRiwaqApp({
       httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
       httpErrorIf(!/^\d{6}$/.test(code), 400, 'رمز التحقق مكوّن من 6 أرقام.', 'invalid_verification_code');
       const identifierHash = hash(`${channel}:${identifier}`);
-      if (validateOtpReceipt(body.otp_receipt, channel, identifier, code)) {
-        db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
-      } else {
-        const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
-          .get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
-        httpErrorIf(!record, 400, 'رمز التحقق غير صحيح أو منتهي. اطلب رمزًا جديدًا.', 'invalid_verification_code');
-        httpErrorIf(record.attempts >= 5, 429, 'تجاوزت محاولات رمز التحقق. اطلب رمزًا جديدًا.', 'otp_attempts');
-        if (!secureEqual(hash(code), record.code_hash)) {
-          db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
-          throw new HttpError(400, 'رمز التحقق غير صحيح.', 'invalid_verification_code');
-        }
+      const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
+        .get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
+      httpErrorIf(!record, 400, 'رمز التحقق غير صحيح أو منتهي. اطلب رمزًا جديدًا.', 'invalid_verification_code');
+      httpErrorIf(record.attempts >= 5, 429, 'تجاوزت محاولات رمز التحقق. اطلب رمزًا جديدًا.', 'otp_attempts');
+      if (!secureEqual(hash(code), record.code_hash)) {
+        db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
+        throw new HttpError(400, 'رمز التحقق غير صحيح.', 'invalid_verification_code');
       }
       const name = validateText(body.name, 'الاسم', { min: 2, max: 80 });
       httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
@@ -2990,12 +2182,18 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { ok: true });
     }
 
-    if (pathname.startsWith('/api/enterprise/')) {
+    if (enterpriseEnabled && pathname.startsWith('/api/enterprise/')) {
       await handleEnterpriseApi({
         req, res, url, db, user, jsonResponse, readJson, getNow, randomId, saveAudit,
         validateText, dbTransaction, requireRole, HttpError, httpErrorIf,
       });
       return;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/thawani/test') {
+      requireRole(user, ['admin']);
+      await thawani.testConnection();
+      return jsonResponse(res, 200, { ok: true });
     }
 
     if (pathname === '/api/admin/thawani/sandbox') {
@@ -3086,6 +2284,7 @@ export async function createRiwaqApp({
     if (method === 'GET' && pathname === '/api/bootstrap') {
       return jsonResponse(res, 200, {
         ...loadBootstrap(db, user, getNow()),
+        thawaniCheckout: settings.thawani_checkout,
         adminTwoFactor: user.role === 'admin' ? adminTwoFactor.status(user.id) : undefined,
         adminSessions: user.role === 'admin' ? db.prepare(`SELECT display_id, user_agent, created_at, expires_at,
           token_hash=? AS is_current FROM sessions WHERE user_id=? AND (session_role='admin' OR session_role='')
@@ -3132,7 +2331,7 @@ export async function createRiwaqApp({
         'allow_registration', 'require_email_verification', 'require_phone_verification', 'maintenance_mode',
         'auto_approve_venues', 'auto_approve_bookings', 'allow_guest_checkout', 'allow_cancellations',
         'service_booking_enabled', 'notify_admin_new_booking', 'notify_admin_new_venue', 'notify_admin_support',
-        'notify_owner_booking', 'notify_customer_status',
+        'notify_owner_booking', 'notify_customer_status', 'notify_email', 'thawani_checkout',
       ];
       for (const key of booleanFields) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
@@ -3142,6 +2341,8 @@ export async function createRiwaqApp({
       }
       for (const [key, min, max, integer] of [
         ['cancellation_window_days', 0, 365, true],
+        ['owner_response_hours', 1, 720, true],
+        ['payment_hours', 1, 720, true],
         ['session_days', 1, 90, true],
         ['login_attempt_limit', 3, 30, true],
         ['password_min_length', 8, 32, true],
@@ -3156,6 +2357,8 @@ export async function createRiwaqApp({
           next[key] = value;
         }
       }
+      httpErrorIf(next.thawani_checkout && !current.thawani_checkout && !thawaniCredentials.status().configured,
+        409, 'احفظ مفاتيح ثواني التجريبية أولًا.', 'thawani_not_configured');
       const previousConfirmation = db.prepare("SELECT value FROM platform_settings WHERE key='platform_confirmed'").get();
       const confirmed = previousConfirmation ? JSON.parse(previousConfirmation.value) : [];
       if (!Array.isArray(confirmed)) throw new Error('Invalid platform settings confirmation data.');
@@ -3629,13 +2832,16 @@ export async function createRiwaqApp({
         409, 'مقدم الخدمة غير متاح في هذا اليوم.', 'date_unavailable');
         const created = getNow().toISOString();
         db.prepare(`INSERT INTO service_bookings(id,service_id,provider_id,customer_id,venue_booking_id,service_name,service_description,category,vehicle_type,decoration_package,date,start,end,
-          price,commission_rate,cancellation_policy,cancellation_days,status,payment_status,created_at,updated_at,cancellation_allowed)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?)`).run(id, service.id, service.provider_id, user.id,
+          price,commission_rate,cancellation_policy,cancellation_days,status,payment_status,created_at,updated_at,cancellation_allowed,deadline)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?)`).run(id, service.id, service.provider_id, user.id,
           body.venue_booking_id || null, service.name, service.description, service.category, service.vehicle_type, service.decoration_package, body.date, service.start, service.end, service.price,
-          service.category_commission_rate, service.cancellation_policy, cancellationDays, settings.auto_approve_bookings ? 'awaiting_payment' : 'pending', created, created, settings.allow_cancellations ? 1 : 0);
-        createNotification(db, service.provider_id, 'طلب حجز خدمة جديد', `${service.name} · ${body.date}`);
+          service.category_commission_rate, service.cancellation_policy, cancellationDays, settings.auto_approve_bookings ? 'awaiting_payment' : 'pending', created, created, settings.allow_cancellations ? 1 : 0,
+          settings.auto_approve_bookings ? lifecycle.paymentDeadline() : lifecycle.responseDeadline());
+        createNotification(db, service.provider_id, 'طلب حجز خدمة جديد', settings.auto_approve_bookings
+          ? `${service.name} · ${body.date}`
+          : `${service.name} · ${body.date} · يرجى الرد خلال ${settings.owner_response_hours} ساعة`, '', { email: true });
         if (settings.auto_approve_bookings && settings.notify_customer_status) {
-          createNotification(db, user.id, 'قُبل طلب الخدمة تلقائيًا', `${service.name} · يمكنك الآن إتمام الدفع`);
+          createNotification(db, user.id, 'قُبل طلب الخدمة تلقائيًا', `${service.name} · يمكنك الآن إتمام الدفع خلال ${settings.payment_hours} ساعة`, '', { email: true });
         }
       });
       return jsonResponse(res, 201, { id, status: settings.auto_approve_bookings ? 'awaiting_payment' : 'pending' });
@@ -3654,9 +2860,10 @@ export async function createRiwaqApp({
           httpErrorIf(booking.provider_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
           httpErrorIf(booking.status !== 'pending' || `${booking.date}T${booking.start}:00` <= localNow,
             409, 'لا يمكن اتخاذ قرار لهذا الطلب الآن.', 'invalid_booking_state');
-          db.prepare('UPDATE service_bookings SET status=?,updated_at=? WHERE id=?')
-            .run(action === 'approve' ? 'awaiting_payment' : 'rejected', getNow().toISOString(), id);
-          createNotification(db, booking.customer_id, action === 'approve' ? 'قُبل طلب الخدمة' : 'رُفض طلب الخدمة', booking.service_name, 'notify_customer_status');
+          db.prepare('UPDATE service_bookings SET status=?,deadline=?,updated_at=? WHERE id=?')
+            .run(action === 'approve' ? 'awaiting_payment' : 'rejected', action === 'approve' ? lifecycle.paymentDeadline() : '', getNow().toISOString(), id);
+          createNotification(db, booking.customer_id, action === 'approve' ? 'قُبل طلب الخدمة' : 'رُفض طلب الخدمة',
+            action === 'approve' ? `${booking.service_name} · أتمم الدفع خلال ${settings.payment_hours} ساعة` : booking.service_name, 'notify_customer_status', { email: true });
         } else if (action === 'pay') {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
@@ -3667,7 +2874,8 @@ export async function createRiwaqApp({
           httpErrorIf(result.status !== 'paid', 502, 'تعذر الدفع التجريبي.', 'payment_failed');
           db.prepare("UPDATE service_bookings SET status='confirmed',payment_status='paid',payment_reference=?,updated_at=? WHERE id=?")
             .run(result.reference, getNow().toISOString(), id);
-          createNotification(db, booking.provider_id, 'تأكد حجز الخدمة تجريبيًا', booking.service_name);
+          createNotification(db, booking.provider_id, 'تأكد حجز الخدمة تجريبيًا', `${booking.service_name} · ${booking.date}`, '', { email: true });
+          createNotification(db, booking.customer_id, 'تأكد حجز الخدمة', `${booking.service_name} · ${booking.date}`, 'notify_customer_status', { email: true });
         } else if (action === 'cancel') {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
@@ -3680,7 +2888,7 @@ export async function createRiwaqApp({
             ? booking.price : 0;
           db.prepare("UPDATE service_bookings SET status='cancelled',payment_status=?,refund_amount=?,updated_at=? WHERE id=?")
             .run(refund ? 'refunded' : booking.payment_status, refund, getNow().toISOString(), id);
-          createNotification(db, booking.provider_id, 'أُلغي حجز خدمة', booking.service_name);
+          createNotification(db, booking.provider_id, 'أُلغي حجز خدمة', `${booking.service_name} · ${booking.date}`, '', { email: true });
         } else {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id || booking.status !== 'confirmed' || booking.payment_status !== 'paid',
@@ -4946,25 +4154,28 @@ export async function createRiwaqApp({
         if (isVenueDateBlocked(db, venue.id, date)) throw new HttpError(409, 'القاعة غير متاحة في هذا التاريخ. اختر يومًا آخر.', 'date_unavailable');
         if (bookingsConflict(db, venue.id, date, venue.booking_start, venue.booking_end)) throw new HttpError(409, 'يتعارض الموعد مع حجز قائم. اختر موعدًا آخر.', 'booking_conflict');
         const created = getNow().toISOString();
-        const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?)`).run(
+        const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed,deadline)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?,?)`).run(
           `pending-${randomId(12)}`, user.id, venue.id, date, venue.booking_start, venue.booking_end, guests, packageName, price, extra, tax, total, venue.deposit, venue.cancellation_policy, cancellationDays, market.currency_code, venue.commission_rate, settings.auto_approve_bookings ? 'awaiting_payment' : 'pending', note, created, created, settings.allow_cancellations ? 1 : 0,
+          settings.auto_approve_bookings ? lifecycle.paymentDeadline() : lifecycle.responseDeadline(),
         ).lastInsertRowid);
         const id = `RW-${String(seq).padStart(4, '0')}`;
         db.prepare('UPDATE bookings SET id=? WHERE seq=?').run(id, seq);
         booking = db.prepare(`SELECT b.*,u.name AS customer,v.name AS venue FROM bookings b JOIN users u ON u.id=b.customer_id JOIN venues v ON v.id=b.venue_id WHERE b.id=?`).get(id);
         const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(venue.id);
-        if (owner?.owner_id && settings.notify_owner_booking) createNotification(db, owner.owner_id, 'طلب حجز جديد على قاعتك', `${id} · ${venue.name}`);
-        if (settings.notify_admin_new_booking) notifyAdmins(db, 'طلب حجز جديد', `${id} · ${venue.name}`);
+        if (owner?.owner_id && settings.notify_owner_booking) createNotification(db, owner.owner_id, 'طلب حجز جديد على قاعتك', settings.auto_approve_bookings
+          ? `${id} · ${venue.name} · ${date}`
+          : `${id} · ${venue.name} · ${date} · يرجى الرد خلال ${settings.owner_response_hours} ساعة`, '', { email: true });
+        if (settings.notify_admin_new_booking) notifyAdmins(db, 'طلب حجز جديد', `${id} · ${venue.name}`, '', { email: !owner?.owner_id });
         if (settings.auto_approve_bookings && settings.notify_customer_status) {
-          createNotification(db, user.id, 'قُبل طلب الحجز تلقائيًا', `${id} · يمكنك الآن إتمام الدفع`);
+          createNotification(db, user.id, 'قُبل طلب الحجز تلقائيًا', `${id} · ${venue.name} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, '', { email: true });
         }
         saveAudit(db, user.id, `طلب حجز ${id} · ${venue.name}`);
       });
       return jsonResponse(res, 201, { booking: formatBooking(booking, false) });
     }
 
-    match = pathname.match(/^\/api\/bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|cancel|support|verify-payment|reject-payment|refund|deposit-owner|deposit-review|record-refund)$/);
+    match = pathname.match(/^\/api\/bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|thawani-checkout|thawani-verify|cancel|support|verify-payment|reject-payment|refund|deposit-owner|deposit-review|record-refund)$/);
     if (match) {
       const [, bookingId, action] = match;
       const booking = db.prepare(`SELECT b.*,v.name AS venue,v.owner_id,v.market_code,v.bank_name,v.bank_account_name,v.bank_iban,u.name AS customer FROM bookings b
@@ -5026,14 +4237,17 @@ export async function createRiwaqApp({
           dbTransaction(db, () => {
             httpErrorIf(isVenueDateBlocked(db, booking.venue_id, booking.date), 409, 'القاعة أغلقت هذا التاريخ؛ تعذر قبول الطلب.', 'date_unavailable');
             httpErrorIf(bookingsConflict(db, booking.venue_id, booking.date, booking.start, booking.end, booking.id), 409, 'الموعد لم يعد متاحًا؛ راجع التقويم.', 'booking_conflict');
-            db.prepare(`UPDATE bookings SET status='awaiting_payment',updated_at=? WHERE id=? AND status='pending'`).run(getNow().toISOString(), booking.id);
-            createNotification(db, booking.customer_id, 'وافق صاحب القاعه على طلبك', `يمكنك الآن إتمام الدفع · ${booking.id}`, 'notify_customer_status');
+            const approved = db.prepare(`UPDATE bookings SET status='awaiting_payment',deadline=?,updated_at=? WHERE id=? AND status='pending'`)
+              .run(lifecycle.paymentDeadline(), getNow().toISOString(), booking.id);
+            httpErrorIf(!approved.changes, 409, 'الطلب لم يعد بانتظار الموافقة.', 'invalid_booking_state');
+            createNotification(db, booking.customer_id, 'وافق صاحب القاعه على طلبك', `${booking.venue} · ${booking.id} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true });
             saveAudit(db, user.id, `الموافقة على ${booking.id}؛ بانتظار الدفع`);
           });
         } else {
           const reason = validateText(body.reason, 'سبب الرفض', { min: 5, max: 500 });
-          db.prepare(`UPDATE bookings SET status='rejected',rejection_reason=?,updated_at=? WHERE id=? AND status='pending'`).run(reason, getNow().toISOString(), booking.id);
-          createNotification(db, booking.customer_id, 'تعذر قبول طلب الحجز', `${booking.venue} · ${reason}`, 'notify_customer_status');
+          const rejected = db.prepare(`UPDATE bookings SET status='rejected',rejection_reason=?,updated_at=? WHERE id=? AND status='pending'`).run(reason, getNow().toISOString(), booking.id);
+          httpErrorIf(!rejected.changes, 409, 'الطلب لم يعد بانتظار الموافقة.', 'invalid_booking_state');
+          createNotification(db, booking.customer_id, 'تعذر قبول طلب الحجز', `${booking.venue} · ${reason}`, 'notify_customer_status', { email: true });
           saveAudit(db, user.id, `رفض ${booking.id}: ${reason}`);
         }
         return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id)) });
@@ -5049,7 +4263,7 @@ export async function createRiwaqApp({
             .run(reference, getNow().toISOString(), booking.id);
           db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), booking.id, 'bank_transfer', 'paid', Number(booking.total), booking.currency, reference, getNow().toISOString(), getNow().toISOString());
-          createNotification(db, booking.customer_id, 'تم قبول إيصال التحويل', `${booking.venue} · تأكد الحجز`, 'notify_customer_status');
+          createNotification(db, booking.customer_id, 'تم قبول إيصال التحويل', `${booking.venue} · ${booking.date} · تأكد الحجز`, 'notify_customer_status', { email: true });
           saveAudit(db, user.id, `قبول إيصال تحويل للحجز ${booking.id}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
         });
@@ -5063,9 +4277,9 @@ export async function createRiwaqApp({
         const body = await readJson(req);
         const reason = validateText(body.reason, 'سبب رفض الإيصال', { min: 5, max: 500 });
         const rejected = dbTransaction(db, () => {
-          db.prepare(`UPDATE bookings SET payment_status='unpaid',payment_review_status='rejected',payment_review_reason=?,updated_at=? WHERE id=?`)
-            .run(reason, getNow().toISOString(), booking.id);
-          createNotification(db, booking.customer_id, 'يرجى إعادة رفع إيصال التحويل', `${booking.venue} · ${reason}`, 'notify_customer_status');
+          db.prepare(`UPDATE bookings SET payment_status='unpaid',payment_review_status='rejected',payment_review_reason=?,deadline=?,updated_at=? WHERE id=?`)
+            .run(reason, lifecycle.paymentDeadline(), getNow().toISOString(), booking.id);
+          createNotification(db, booking.customer_id, 'يرجى إعادة رفع إيصال التحويل', `${booking.venue} · ${reason} · المهلة ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true });
           saveAudit(db, user.id, `رفض إيصال تحويل للحجز ${booking.id}: ${reason}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
         });
@@ -5089,9 +4303,18 @@ export async function createRiwaqApp({
         db.prepare(`UPDATE bookings SET payment_status='refunded',status='cancelled',cancellation_reason=?,updated_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), booking.id);
         db.prepare(`UPDATE payment_attempts SET status='refunded',updated_at=? WHERE booking_id=?`).run(getNow().toISOString(), booking.id);
-        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.id} · ${reason}`, 'notify_customer_status');
+        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.id} · ${reason}`, 'notify_customer_status', { email: true });
         saveAudit(db, user.id, `استرداد الحجز ${booking.id}: ${reason}`);
         return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id)) });
+      }
+      if (action === 'thawani-checkout' || action === 'thawani-verify') {
+        requireRole(user, ['customer']);
+        httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن دفع حجز لحساب آخر.', 'forbidden');
+        if (action === 'thawani-verify') return jsonResponse(res, 200, { paid: await thawani.verify(booking.id) });
+        httpErrorIf(!settings.thawani_checkout, 409, 'الدفع عبر ثواني غير مفعّل.', 'thawani_disabled');
+        httpErrorIf(booking.status !== 'awaiting_payment' || booking.payment_status !== 'unpaid' || booking.payment_review_status === 'pending_review',
+          409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
+        return jsonResponse(res, 200, await thawani.start(booking, publicOrigin(req.headers.host)));
       }
       if (action === 'pay') {
         requireRole(user, ['customer']);
@@ -5104,6 +4327,7 @@ export async function createRiwaqApp({
           400, 'طريقة الدفع غير مدعومة.', 'invalid_payment_method');
         httpErrorIf(booking.deposit > 0 && (!(payment instanceof TestPaymentProvider) || paymentMethod === 'bank_transfer'),
           409, 'حجز التأمين متاح بالدفع التجريبي فقط؛ التحويل البنكي غير متاح حتى إعداد حساب الإدارة.', 'deposit_payment_unavailable');
+        httpErrorIf(settings.thawani_checkout && paymentMethod !== 'bank_transfer', 409, 'الدفع بالبطاقة يتم عبر صفحة ثواني. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
         const currentBeforePayment = db.prepare(`SELECT * FROM bookings WHERE id=?`).get(booking.id);
         httpErrorIf(currentBeforePayment.status !== 'awaiting_payment' || currentBeforePayment.payment_status !== 'unpaid', 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
         let receiptPath = '';
@@ -5126,9 +4350,16 @@ export async function createRiwaqApp({
           await mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
           await writeFile(path.join(uploadsDirectory, receiptPath.slice('/media/'.length)), content, { flag: 'wx', mode: 0o600 });
         }
-        const result = paymentMethod === 'bank_transfer'
-          ? null
-          : await payment.confirm({ bookingId: currentBeforePayment.id, amount: Number(currentBeforePayment.total), currency: currentBeforePayment.currency, paymentMethod });
+        let result = null;
+        if (paymentMethod !== 'bank_transfer') {
+          // A charge in progress must not lose its booking to the payment deadline.
+          lifecycle.paymentsInProgress.add(booking.id);
+          try {
+            result = await payment.confirm({ bookingId: currentBeforePayment.id, amount: Number(currentBeforePayment.total), currency: currentBeforePayment.currency, paymentMethod });
+          } finally {
+            lifecycle.paymentsInProgress.delete(booking.id);
+          }
+        }
         if (paymentMethod !== 'bank_transfer') {
           httpErrorIf(!result || result.status !== 'paid' || !result.reference, 502, 'لم يؤكد مزود الدفع نجاح العملية.', 'payment_failed');
         }
@@ -5141,21 +4372,13 @@ export async function createRiwaqApp({
             db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
               VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), current.id, 'bank_transfer', 'pending', Number(current.total), current.currency, '', getNow().toISOString(), getNow().toISOString());
             const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(current.venue_id);
-            if (owner?.owner_id) createNotification(db, owner.owner_id, 'وصل إيصال تحويل وينتظر المراجعة', `${booking.venue} · ${current.id}`, 'notify_owner_booking');
-            notifyAdmins(db, 'إيصال تحويل ينتظر المراجعة', `${booking.venue} · ${current.id}`);
+            if (owner?.owner_id) createNotification(db, owner.owner_id, 'وصل إيصال تحويل وينتظر المراجعة', `${booking.venue} · ${current.id}`, 'notify_owner_booking', { email: true });
+            notifyAdmins(db, 'إيصال تحويل ينتظر المراجعة', `${booking.venue} · ${current.id}`, '', { email: !owner?.owner_id });
             saveAudit(db, user.id, `رفع إيصال تحويل للحجز ${current.id}`);
             return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
           }
           httpErrorIf(!result || result.status !== 'paid' || !result.reference, 502, 'لم يؤكد مزود الدفع نجاح العملية.', 'payment_failed');
-          db.prepare(`UPDATE bookings SET status='confirmed',payment_status='paid',provider_reference=?,payment_method=?,payment_receipt=?,deposit_status=CASE WHEN deposit>0 THEN 'awaiting_owner' ELSE '' END,updated_at=? WHERE id=? AND status='awaiting_payment' AND payment_status='unpaid'`)
-            .run(result.reference, paymentMethod, receiptPath, getNow().toISOString(), current.id);
-          db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), current.id, paymentMethod, 'paid', Number(current.total), current.currency, result.reference, getNow().toISOString(), getNow().toISOString());
-          const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(current.venue_id);
-          if (owner?.owner_id) createNotification(db, owner.owner_id, 'تم التحقق من الدفع', `${booking.venue} · ${current.id}`, 'notify_owner_booking');
-          notifyAdmins(db, 'تم تأكيد الدفع والحجز', `${booking.venue} · ${current.id}`);
-          saveAudit(db, user.id, `تأكيد دفع ${current.id} عبر ${payment.name} · ${paymentMethod}`);
-          return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
+          return confirmVenuePayment(current.id, { reference: result.reference, paymentMethod, providerName: payment.name, actorId: user.id });
         });
         return jsonResponse(res, 200, { booking: formatBooking(paid, false), payment_mode: payment.name });
       }
@@ -5178,7 +4401,7 @@ export async function createRiwaqApp({
               .run(refundDue, rentalRefund, getNow().toISOString(), booking.id);
             httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
             notifyAdmins(db, 'إلغاء حجز وتأمين بانتظار الإرجاع التجريبي', `${booking.id} · ${refundDue} ${booking.currency}`);
-            if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغى العميل الحجز', `${booking.id} · ${booking.venue}`, 'notify_owner_booking');
+            if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغى العميل الحجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true });
             createNotification(db, booking.customer_id, 'سُجل طلب إرجاع تجريبي', `${booking.id} · ${refundDue} ${booking.currency} · بانتظار الإدارة`, 'notify_customer_status');
             saveAudit(db, user.id, `إلغاء ${booking.id}؛ الإرجاع التجريبي المستحق ${refundDue}`);
           });
@@ -5186,7 +4409,7 @@ export async function createRiwaqApp({
         }
         httpErrorIf(!['pending', 'awaiting_payment'].includes(booking.status) || booking.payment_status === 'paid', 409, 'يتطلب إلغاء هذا الحجز مراجعة الإدارة وسياسة الاسترداد.', 'cancellation_review_required');
         db.prepare(`UPDATE bookings SET status='cancelled',cancellation_reason='إلغاء بطلب العميل',updated_at=? WHERE id=?`).run(getNow().toISOString(), booking.id);
-        if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue}`, 'notify_owner_booking');
+        if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true });
         notifyAdmins(db, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue}`);
         saveAudit(db, user.id, `إلغاء الحجز ${booking.id}`);
         return jsonResponse(res, 200, { ok: true });
@@ -5269,6 +4492,8 @@ export async function createRiwaqApp({
       httpErrorIf(!hostAllowed, 403, 'اسم المضيف غير مسموح.', 'invalid_host');
       const url = new URL(req.url || '/', `http://${host}`);
       if (renderStaticFile(res, url.pathname, host)) return;
+      const isAdminHost = host.toLowerCase() === (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase();
+      if (req.method === 'GET' && !isAdminHost && await renderPublicPage(res, url.pathname, host)) return;
       if (url.pathname.startsWith('/media/')) {
         const filename = url.pathname.slice('/media/'.length);
         httpErrorIf(!/^[a-f0-9]{40}\.(?:jpg|png|webp|pdf)$/.test(filename), 404, 'الملف غير موجود.', 'not_found');
@@ -5313,7 +4538,21 @@ export async function createRiwaqApp({
     }
   });
 
-  return { server, db, adminCredentials, demoAccounts, paymentProvider: payment };
+  let lifecycleTimer;
+  // Payments are checked first so a paid booking is never expired.
+  const processDueWork = async () => {
+    await thawani.reconcile();
+    await lifecycle.runDueWork();
+  };
+  const runDueWork = () => processDueWork().catch((error) => console.error('Scheduled booking work failed:', error));
+  server.on('listening', () => {
+    void runDueWork();
+    lifecycleTimer = setInterval(runDueWork, 30_000);
+    lifecycleTimer.unref();
+  });
+  server.on('close', () => clearInterval(lifecycleTimer));
+
+  return { server, db, adminCredentials, demoAccounts, paymentProvider: payment, runDueWork: processDueWork };
 }
 
 export class HttpPaymentProvider {

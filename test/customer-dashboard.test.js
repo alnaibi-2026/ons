@@ -4,12 +4,14 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
 async function customerApp() {
-  const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+  const read = (name) => readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+  const source = await read('app.js');
   const context = vm.createContext({
     URLSearchParams,
     window: { onsI18n: { getLocale: () => 'en-US' }, setTimeout, clearTimeout },
     document: { addEventListener() {}, getElementById: () => ({ addEventListener() {} }) },
   });
+  for (const name of ['app-venues.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
   vm.runInContext(source.slice(0, source.lastIndexOf('updateClientPages();')), context);
   return context;
 }

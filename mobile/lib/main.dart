@@ -22,6 +22,8 @@ class OnsApi {
 
   OnsApi(this.baseUrl);
 
+  bool get hasSession => _sessionCookie != null;
+
   Future<void> restoreSession() async {
     final preferences = await SharedPreferences.getInstance();
     _sessionCookie = preferences.getString('ons_session_cookie');
@@ -48,7 +50,11 @@ class OnsApi {
   }) async {
     final uri = Uri.parse('$baseUrl$path');
     final headers = <String, String>{'Accept': 'application/json'};
-    if (_sessionCookie != null) headers['Cookie'] = _sessionCookie!;
+    if (_sessionCookie != null) {
+      headers['Cookie'] = _sessionCookie!;
+    } else if (method == 'GET') {
+      headers['X-Ons-Guest'] = '1';
+    }
     if (body != null) headers['Content-Type'] = 'application/json';
     if (method != 'GET' && _csrf != null) headers['X-CSRF-Token'] = _csrf!;
     final response = switch (method) {
@@ -139,6 +145,7 @@ class _LoginPageState extends State<LoginPage> {
   Future<void> _restore() async {
     await api.restoreSession();
     try {
+      if (!api.hasSession) return;
       await api.request('/api/auth/me');
       if (!mounted) return;
       Navigator.of(
@@ -355,7 +362,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _logout() async {
-    await widget.api.request('/api/auth/logout', method: 'POST');
+    if (widget.api.hasSession) {
+      await widget.api.request('/api/auth/logout', method: 'POST');
+    }
     await widget.api.clearSession();
     if (!mounted) return;
     Navigator.of(context)
@@ -415,6 +424,23 @@ class _HomePageState extends State<HomePage> {
                 FilledButton(
                   onPressed: () async {
                     try {
+                      if (data?['thawaniCheckout'] == true) {
+                        final checkout = await widget.api.request(
+                          '/api/bookings/${booking['id']}/thawani-checkout',
+                          method: 'POST',
+                          body: {},
+                        );
+                        if (checkout['url'] != null) {
+                          await launchUrl(
+                            Uri.parse(checkout['url'].toString()),
+                            mode: LaunchMode.externalApplication,
+                          );
+                        }
+                        if (!sheetContext.mounted) return;
+                        Navigator.of(sheetContext).pop();
+                        _load();
+                        return;
+                      }
                       await widget.api.request(
                         '/api/bookings/${booking['id']}/pay',
                         method: 'POST',
@@ -476,7 +502,8 @@ class _HomePageState extends State<HomePage> {
     String selectedPackage = packages.isNotEmpty
         ? packages.first['name'].toString()
         : 'الباقة الأساسية';
-    int guests = 1;
+    final capacity = (venue['capacity'] as num).toInt();
+    final guestsController = TextEditingController(text: '1');
     DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
     final noteController = TextEditingController();
 
@@ -534,7 +561,7 @@ class _HomePageState extends State<HomePage> {
                         final picked = await showDatePicker(
                           context: context,
                           initialDate: selectedDate,
-                          firstDate: DateTime.now(),
+                          firstDate: DateTime.now().add(const Duration(days: 1)),
                           lastDate: DateTime.now().add(
                             const Duration(days: 365),
                           ),
@@ -549,27 +576,25 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<int>(
-                      value: guests,
-                      decoration: const InputDecoration(
-                        labelText: 'عدد الضيوف',
-                        border: OutlineInputBorder(),
+                    TextField(
+                      controller: guestsController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'عدد الضيوف (حتى $capacity)',
+                        border: const OutlineInputBorder(),
                       ),
-                      items: List.generate(
-                        (venue['capacity'] as num).toInt(),
-                        (index) => index + 1,
-                      )
-                          .take(20)
-                          .map(
-                            (value) => DropdownMenuItem(
-                              value: value,
-                              child: Text('$value'),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null) setSheetState(() => guests = value);
-                      },
+                    ),
+                    if ((venue['deposit'] as num? ?? 0) > 0) ...[
+                      const SizedBox(height: 12),
+                      Text('مبلغ التأمين: ${venue['deposit']} ر.ع.'),
+                    ],
+                    const SizedBox(height: 12),
+                    Text(
+                      venue['cancellation_allowed'] == false
+                          ? 'الإلغاء غير متاح لهذا الحجز.'
+                          : venue['cancellation_policy'] == 'deadline'
+                              ? 'يُسترد الإيجار عند الإلغاء قبل الموعد بـ${venue['cancellation_days']} أيام على الأقل.'
+                              : 'الإيجار غير قابل للاسترداد بعد الدفع.',
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -600,6 +625,10 @@ class _HomePageState extends State<HomePage> {
                     FilledButton(
                       onPressed: () async {
                         try {
+                          final guests = int.tryParse(guestsController.text.trim());
+                          if (guests == null || guests < 1 || guests > capacity) {
+                            throw Exception('أدخل عدد ضيوف بين 1 و$capacity');
+                          }
                           final date =
                               '${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}';
                           await widget.api.request(
@@ -610,6 +639,10 @@ class _HomePageState extends State<HomePage> {
                               'date': date,
                               'guests': guests,
                               'package': selectedPackage,
+                              'deposit': venue['deposit'] ?? 0,
+                              'cancellation_policy': venue['cancellation_policy'],
+                              'cancellation_days': venue['cancellation_days'],
+                              'cancellation_allowed': venue['cancellation_allowed'],
                               'note': noteController.text.trim(),
                             },
                           );

@@ -969,3 +969,23 @@ button:disabled { opacity: .46; cursor: not-allowed; }
   .splash-screen h1, .splash-screen h1::after { animation: none; }
   .splash-fireworks { display: none; }
 }
+
+.venue-share { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.venues-map { height: 340px; cursor: grab; }
+.venues-map-marker { position: absolute; transform: translate(-50%, -50%); padding: 6px 10px; border: 2px solid #fff; border-radius: 20px; background: var(--forest); color: #fff; box-shadow: 0 2px 8px #0005; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.venues-map-marker:focus-visible { outline: 3px solid #e1c186; }
+#venues-map-list { margin-top: 12px; }
+#print-receipt { display: none; }
+@media print {
+  body.printing-receipt > :not(#print-receipt) { display: none !important; }
+  body.printing-receipt { background: #fff; }
+  body.printing-receipt #print-receipt { display: block; max-width: 170mm; margin: 0 auto; color: #222; font-size: 12pt; }
+  #print-receipt header { display: flex; align-items: center; gap: 14px; border-bottom: 2px solid #4a1025; padding-bottom: 10px; }
+  #print-receipt header img { width: 60px; height: 60px; object-fit: contain; }
+  #print-receipt h1, #print-receipt header p { margin: 0; }
+  #print-receipt .receipt-test { margin: 12px 0; padding: 8px; border: 1px solid #999; text-align: center; }
+  #print-receipt table { width: 100%; margin: 12px 0; border-collapse: collapse; }
+  #print-receipt th, #print-receipt td { padding: 7px; border-bottom: 1px solid #ddd; text-align: start; }
+  #print-receipt th { width: 40%; font-weight: normal; color: #555; }
+  #print-receipt .receipt-total th, #print-receipt .receipt-total td { color: #000; font-weight: bold; }
+}

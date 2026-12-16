@@ -31,7 +31,7 @@ const state = {
   supportEmail: '',
   compareVenueIds: [],
   comparisonUserId: '',
-  discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', sortPrice: '', dateFrom: '', dateTo: '' },
+  discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', guests: '', feature: '', minRating: '', sortPrice: '', dateFrom: '', dateTo: '' },
   discoveryResultIds: null,
   serviceFilters: { sortPrice: '', dateFrom: '', dateTo: '' },
   serviceSearchResultIds: null,
@@ -728,7 +728,7 @@ function renderAuth() {
   document.getElementById('page-content').innerHTML = `
     <section class="auth-screen"><div class="auth-card">
       <label class="language-switch-wrap auth-language"><span class="visually-hidden">اللغة</span><select class="language-switch" id="app-language-auth" aria-label="اللغة"><option value="ar">العربية</option><option value="en">English</option></select></label>
-      <div class="auth-brand"><img class="brand-mark" src="ons-logo.jpg" alt="" /><div><strong>مرحبًا بك في ${h(state.platformName)}</strong><small>لكل مناسبة، مكان يليق بها</small></div></div>
+      <div class="auth-brand"><img class="brand-mark" src="/ons-logo.jpg" alt="" /><div><strong>مرحبًا بك في ${h(state.platformName)}</strong><small>لكل مناسبة، مكان يليق بها</small></div></div>
       <p class="auth-description">${state.authMode === 'login' ? 'سجّل الدخول لمتابعة حجوزاتك وإدارة قاعاتك.' : 'أنشئ حسابًا جديدًا وابدأ رحلتك مع أنس.'}</p>
       ${state.authMode === 'login' ? `<label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" id="login-account-role" required><option value="customer" ${state.authAccountRole === 'customer' ? 'selected' : ''}>مستخدم عادي</option><option value="provider" ${state.authAccountRole === 'provider' ? 'selected' : ''}>مقدم خدمة</option><option value="owner" ${state.authAccountRole === 'owner' ? 'selected' : ''}>صاحب قاعة</option></select></label>` : ''}
       <div class="auth-method-tabs" role="tablist" aria-label="طريقة التسجيل"><button type="button" class="active" data-auth-method="email">البريد الإلكتروني</button></div>
@@ -747,6 +747,7 @@ function renderAuth() {
         <p id="auth-error" class="auth-error" role="alert" hidden></p>
         <button class="button button-primary button-block" type="submit" ${requestInFlight ? 'disabled' : ''}>${state.authMethod === 'phone' ? 'إرسال رمز التحقق' : state.authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
       </form>
+      ${state.authMode === 'login' ? '<button class="auth-toggle" type="button" data-action="forgot-password">نسيت كلمة المرور؟</button>' : ''}
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
       ${state.authMode === 'login' && state.authAccountRole === 'customer' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
       <p class="auth-note">اختر نوع الحساب، ثم أدخل بياناتك للدخول.</p>
@@ -886,6 +887,7 @@ function renderServiceBookings() {
     <section class="service-bookings-list">${state.data.serviceBookings.map((booking) => `<article class="panel service-booking-card"><div class="service-booking-content">
       <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div><span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span></div>
       <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(booking.price, 'OMR')}</dd></div></dl>
+      ${bookingDeadlineMarkup(booking)}
       ${serviceOptionDetails(booking) ? `<p class="service-booking-note">${h(serviceOptionDetails(booking))}</p>` : ''}
       ${booking.service_description ? `<p class="service-booking-note">${h(booking.service_description)}</p>` : ''}
       ${booking.venue_booking_id
@@ -1541,10 +1543,12 @@ function renderCustomerDiscovery() {
     <label><span>نوع القاعة</span><select id="type-search"><option value="">كل القاعات</option>${types.map((type) => `<option value="${h(type)}" ${filters.type === type ? 'selected' : ''}>${h(type)}</option>`).join('')}</select></label>
     <label><span>السعر من</span><input type="number" id="min-price-search" min="0" step="1" value="${h(filters.minPrice)}" placeholder="أي سعر" /></label>
     <label><span>السعر إلى</span><input type="number" id="max-price-search" min="0" step="1" value="${h(filters.maxPrice)}" placeholder="أي سعر" /></label>
+    ${extraSearchFields(activeVenues, filters)}
     <label><span>ترتيب السعر</span><select id="price-sort-search"><option value="" ${!filters.sortPrice ? 'selected' : ''}>الترتيب الافتراضي</option><option value="asc" ${filters.sortPrice === 'asc' ? 'selected' : ''}>الأقل سعرًا أولًا</option><option value="desc" ${filters.sortPrice === 'desc' ? 'selected' : ''}>الأعلى سعرًا أولًا</option></select></label>
     <label><span>تاريخ الحجز من</span><input type="date" id="date-from-search" min="${localFutureDate(1)}" value="${h(filters.dateFrom)}" /></label>
     <label><span>تاريخ الحجز إلى</span><input type="date" id="date-to-search" min="${localFutureDate(1)}" value="${h(filters.dateTo)}" /></label>
     <button class="button button-gold">ابحث الآن</button>
+    <button class="button button-soft" type="button" data-action="venues-map">عرض على الخريطة</button>
   </form></section>`;
   const emptyResults = '<article class="panel empty-state"><span>⌕</span><strong>لم نعثر على قاعات بهذه المواصفات</strong><p>عدّل خيارات السعر أو الموقع أو التاريخ.</p></article>';
   const venueSectionsMarkup = venueSections.map(renderCustomerVenueSection).join('');
@@ -2184,6 +2188,7 @@ function openDialog({ title, eyebrow = 'أنس · مساحة عمل', body, butt
   document.getElementById('dialog-body').innerHTML = body;
   document.getElementById('dialog-footer').innerHTML = buttons.map((button, index) => `<button class="button ${button.className || 'button-soft'}" type="${button.submit ? 'submit' : 'button'}" ${button.action ? `data-dialog-action="${h(button.action)}"` : ''}>${button.label}</button>`).join('');
   activeDialog = { onSubmit };
+  if (!venueDetail) clearVenueLink();
   if (!dialog.open) dialog.showModal();
   const pageToastRegion = document.getElementById('toast-region');
   const dialogToastRegion = document.getElementById('dialog-toast-region');
@@ -2206,6 +2211,7 @@ function closeDialog() {
   dialog.classList.remove('dialog-wide');
   dialog.classList.remove('venue-detail-dialog');
   activeDialog = null;
+  clearVenueLink();
 }
 
 function openGuestRegistration() {
@@ -2262,6 +2268,17 @@ async function run(action) {
 async function refresh({ keepPage = true, message } = {}) {
   await loadData({ keepPage });
   if (message) toast(message);
+}
+
+function bookingDeadlineMarkup(booking) {
+  const row = (label, value) => `<p class="help-text"><span>${label}</span>: <strong>${h(value)}</strong></p>`;
+  if (booking.status === 'cancelled' && booking.cancellation_reason) return row('سبب الإلغاء', booking.cancellation_reason);
+  if (!booking.deadline || !['pending', 'awaiting_payment'].includes(booking.status)
+    || booking.payment_review_status === 'pending_review') return '';
+  const time = new Intl.DateTimeFormat(window.onsI18n?.getLocale() || 'ar-OM', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Muscat',
+  }).format(new Date(booking.deadline));
+  return row(booking.status === 'pending' ? 'ينتهي الطلب دون رد في' : 'آخر موعد للدفع', time);
 }
 
 function displayBooking(booking) {
@@ -2333,10 +2350,11 @@ function displayBooking(booking) {
   } else if (canPay) {
     buttons.push({ label: 'الدفع التجريبي', className: 'button-primary', action: `pay:${booking.id}` });
   }
+  if (canPrintReceipt(booking)) buttons.splice(1, 0, { label: 'إيصال PDF', action: `receipt:${booking.id}` });
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع التجريبي: ${h(booking.provider_reference)}</p>` : ''}<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div></div>${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع التجريبي: ${h(booking.provider_reference)}</p>` : ''}<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>`,
     buttons,
   });
 }
@@ -2582,7 +2600,7 @@ function venueSimilarMarkup(venue) {
     })
     .slice(0, 3);
   if (!similar.length) return '<p class="help-text">لا توجد قاعات مشابهة متاحة حاليًا.</p>';
-  return `<div class="venue-similar-grid">${similar.map((item) => `<button class="venue-similar-card" type="button" data-action="venue-details" data-id="${h(item.id)}">${item.image ? `<img src="${h(item.image)}" alt="" loading="lazy" />` : '<span class="venue-similar-placeholder">⌂</span>'}<span><strong>${h(item.name)}</strong><small>${h(item.city)} · ${h(item.type)}</small><b>${money(item.price, state.data.markets.find((market) => market.code === item.market_code)?.currency_code)}</b></span></button>`).join('')}</div>`;
+  return `<div class="venue-similar-grid">${similar.map(venueSummaryCard).join('')}</div>`;
 }
 
 function openVenueDetails(venue) {
@@ -2622,9 +2640,10 @@ function openVenueDetails(venue) {
     eyebrow: `${h(venue.type)} · ${h(location)}`,
     wide: true,
     venueDetail: true,
-    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside"><div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
+    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
     buttons: [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
+  setVenueLink(venue);
   return Promise.all([
     loadVenueDetailCalendar(venue, month),
     loadVenueDetailReviews(venue.id),
@@ -2709,20 +2728,22 @@ function payBooking(id) {
   const venue = state.data.venues.find((item) => item.id === booking?.venue_id);
   const preferredMethod = localStorage.getItem(`${customerPreferenceKey()}paymentMethod`) || 'bank_card';
   const savedMethod = booking?.deposit > 0 && preferredMethod === 'bank_transfer' ? 'bank_card' : preferredMethod;
+  const thawani = Boolean(state.data.thawaniCheckout);
   openDialog({
     title: 'اختر طريقة الدفع',
     eyebrow: 'محاكاة دفع آمنة',
     wide: false,
     body: `<div class="payment-summary"><span>إجمالي الحجز</span><strong>${booking ? money(booking.total, booking.currency) : '—'}</strong></div><div class="payment-methods">
-      <label class="payment-method"><input type="radio" name="payment_method" value="bank_card" ${savedMethod === 'bank_card' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة بنكية</strong><small>فيزا أو ماستر كارد · تجريبية</small></span></label>
+      ${thawani ? `<label class="payment-method"><input type="radio" name="payment_method" value="thawani" ${savedMethod !== 'bank_transfer' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة عبر ثواني</strong><small>تنتقل إلى صفحة ثواني الآمنة · بيئة الاختبار</small></span></label>` : `<label class="payment-method"><input type="radio" name="payment_method" value="bank_card" ${savedMethod === 'bank_card' ? 'checked' : ''}><span class="payment-method-icon">▰</span><span><strong>بطاقة بنكية</strong><small>فيزا أو ماستر كارد · تجريبية</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="digital_wallet" ${savedMethod === 'digital_wallet' ? 'checked' : ''}><span class="payment-method-icon">◉</span><span><strong>محفظة رقمية</strong><small>محفظة تجريبية عامة</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="apple_pay" ${savedMethod === 'apple_pay' ? 'checked' : ''}><span class="payment-method-icon">●</span><span><strong>Apple Pay</strong><small>دفع تجريبي عبر آيفون أو متصفح آبل</small></span></label>
-      <label class="payment-method"><input type="radio" name="payment_method" value="samsung_pay" ${savedMethod === 'samsung_pay' ? 'checked' : ''}><span class="payment-method-icon">S</span><span><strong>Samsung Pay</strong><small>دفع تجريبي عبر أجهزة سامسونج</small></span></label>
+      <label class="payment-method"><input type="radio" name="payment_method" value="samsung_pay" ${savedMethod === 'samsung_pay' ? 'checked' : ''}><span class="payment-method-icon">S</span><span><strong>Samsung Pay</strong><small>دفع تجريبي عبر أجهزة سامسونج</small></span></label>`}
       <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${savedMethod === 'bank_transfer' ? 'checked' : ''} ${booking?.deposit > 0 ? 'disabled' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${booking?.deposit > 0 ? 'غير متاح لحجوزات التأمين حتى إعداد حساب الإدارة' : 'إيداع تجريبي دون بيانات حساب حقيقي'}</small></span></label>
     </div><div id="bank-transfer-details" class="bank-transfer-details" ${savedMethod === 'bank_transfer' ? '' : 'hidden'}><div class="bank-account-card"><strong>بيانات حساب القاعة للتحويل</strong><dl><div><dt>البنك</dt><dd>${h(venue?.bank_name || 'غير متوفر')}</dd></div><div><dt>اسم صاحب الحساب</dt><dd>${h(venue?.bank_account_name || 'غير متوفر')}</dd></div><div><dt>IBAN</dt><dd dir="ltr">${h(venue?.bank_iban || 'غير متوفر')}</dd></div></dl></div><label class="form-field"><span>صورة إيصال التحويل <b>*</b></span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" ${savedMethod === 'bank_transfer' ? 'required' : ''}></label><small class="help-text">JPEG أو PNG أو WebP · حتى ١٠ ميغابايت</small></div><p class="help-text payment-note">لا تُجمع تفاصيل البطاقة ولا تُخصم أموال حقيقية في وضع التجربة.</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تأكيد الدفع التجريبي', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const paymentMethod = String(form.get('payment_method') || '');
+      if (paymentMethod === 'thawani') return startThawaniPayment(id);
       saveCustomerPreference('paymentMethod', paymentMethod);
       const body = { payment_method: paymentMethod };
       if (paymentMethod === 'bank_transfer') {
@@ -2743,7 +2764,7 @@ function payBooking(id) {
       }
       await api(`/api/bookings/${encodeURIComponent(id)}/pay`, { method: 'POST', body });
       closeDialog();
-      await refresh({ message: 'اكتمل الدفع التجريبي وتأكد الحجز.' });
+      await refresh({ message: paymentMethod === 'bank_transfer' ? 'أُرسل الإيصال وينتظر مراجعة صاحب القاعة.' : 'اكتمل الدفع التجريبي وتأكد الحجز.' });
     },
   });
   document.querySelectorAll('input[name="payment_method"]').forEach((input) => {
@@ -2839,179 +2860,6 @@ function openSupportForm(id) {
       await refresh({ keepPage: true, message: 'وصل طلبك إلى فريق الدعم.' });
     },
   });
-}
-
-function venueLocationPickerMarkup(venue, idPrefix = 'venue', registration = false) {
-  const id = (name) => `${idPrefix}-${name}`;
-  const coordinates = registration
-    ? `<input id="${id('latitude')}" name="latitude" type="hidden" value="${h(venue?.latitude ?? '')}" /><input id="${id('longitude')}" name="longitude" type="hidden" value="${h(venue?.longitude ?? '')}" /><input id="${id('map-url')}" name="map_url" type="hidden" value="" /><p class="venue-location-status" id="${id('location-status')}" role="status">حرّك الخريطة وحدد موقع القاعة بالضغط على النقطة المطلوبة.</p>`
-    : `<div class="venue-coordinates"><label class="form-field"><span>خط العرض</span><input id="${id('latitude')}" name="latitude" type="number" step="any" min="-90" max="90" value="${h(venue?.latitude ?? '')}" placeholder="اختر الموقع من الخريطة" /></label><label class="form-field"><span>خط الطول</span><input id="${id('longitude')}" name="longitude" type="number" step="any" min="-180" max="180" value="${h(venue?.longitude ?? '')}" placeholder="اختر الموقع من الخريطة" /></label></div>`;
-  const instructions = registration
-    ? 'اضغط على الخريطة لتحديد موقع القاعة بدقة، أو اسحب الخريطة حتى تصبح العلامة فوق موقعها.'
-    : 'اضغط على الموقع أو اسحب الخريطة لوضع العلامة، أو أدخل الإحداثيات يدويًا.';
-  return `<section class="venue-location-picker full form-field${registration ? ' owner-registration-map' : ''}"><div class="venue-map-heading"><div><strong>موقع القاعة على الخريطة</strong><small>${instructions}</small></div></div><div class="venue-map-controls"><button class="button button-soft button-small" type="button" data-map-zoom="1" aria-label="تكبير الخريطة">+</button><button class="button button-soft button-small" type="button" data-map-zoom="-1" aria-label="تصغير الخريطة">−</button></div><div class="venue-map" id="${id('location-map')}" role="application" aria-label="اختيار موقع القاعة على خريطة مفتوحة"><div class="venue-map-tiles" id="${id('map-tiles')}"></div><span class="venue-map-pin" aria-hidden="true">⌖</span></div>${coordinates}<small class="venue-map-attribution">الخريطة © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></small></section>`;
-}
-
-function initializeVenueMapPicker(venue, idPrefix = 'venue', registration = false) {
-  const id = (name) => `${idPrefix}-${name}`;
-  const map = document.getElementById(id('location-map'));
-  const tiles = document.getElementById(id('map-tiles'));
-  const latitudeField = document.getElementById(id('latitude'));
-  const longitudeField = document.getElementById(id('longitude'));
-  if (!map || !tiles || !latitudeField || !longitudeField) return;
-  if (map.dataset.initialized === 'true') return;
-  map.dataset.initialized = 'true';
-
-  const cityCenters = {
-    'مسقط': [23.588, 58.383], 'صلالة': [17.015, 54.092], 'خصب': [26.180, 56.248],
-    'البريمي': [24.250, 55.790], 'نزوى': [22.933, 57.533], 'صحار': [24.342, 56.730],
-    'الرستاق': [23.391, 57.424], 'إبراء': [22.691, 58.533], 'صور': [22.567, 59.529],
-    'عبري': [23.226, 56.516], 'هيماء': [19.959, 56.276],
-  };
-  const governorateCenters = {
-    'محافظة مسقط': [23.588, 58.383], 'محافظة ظفار': [17.015, 54.092],
-    'محافظة مسندم': [26.180, 56.248], 'محافظة البريمي': [24.250, 55.790],
-    'محافظة الداخلية': [22.933, 57.533], 'محافظة شمال الباطنة': [24.342, 56.730],
-    'محافظة جنوب الباطنة': [23.391, 57.424], 'محافظة شمال الشرقية': [22.691, 58.533],
-    'محافظة جنوب الشرقية': [22.567, 59.529], 'محافظة الظاهرة': [23.226, 56.516],
-    'محافظة الوسطى': [19.959, 56.276],
-  };
-  let zoom = 13;
-  const cityField = document.getElementById(`${idPrefix}-city`);
-  const governorateField = document.getElementById(`${idPrefix}-governorate`);
-  const locationStatus = registration ? document.getElementById(id('location-status')) : null;
-  const mapUrlField = registration ? document.getElementById(id('map-url')) : null;
-  const locationCenter = () => cityCenters[cityField?.value]
-    || governorateCenters[governorateField?.value]
-    || cityCenters['مسقط'];
-  let hasSelection = Boolean(latitudeField.value && longitudeField.value);
-  let center = venue?.latitude !== null && venue?.latitude !== undefined
-    && venue?.longitude !== null && venue?.longitude !== undefined
-    ? [venue.latitude, venue.longitude]
-    : (cityCenters[venue?.city || cityField?.value] || locationCenter());
-  let pointerStart = null;
-  const clampLatitude = (value) => Math.max(-85.05112878, Math.min(85.05112878, value));
-  const project = ([latitude, longitude]) => {
-    const worldSize = 256 * (2 ** zoom);
-    const sin = Math.sin(clampLatitude(latitude) * Math.PI / 180);
-    return {
-      x: (longitude + 180) / 360 * worldSize,
-      y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * worldSize,
-    };
-  };
-  const unproject = ({ x, y }) => {
-    const worldSize = 256 * (2 ** zoom);
-    const longitude = x / worldSize * 360 - 180;
-    const latitude = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / worldSize))) * 180 / Math.PI;
-    return [clampLatitude(latitude), longitude];
-  };
-  const chooseLocation = (coordinates) => {
-    center = coordinates;
-    latitudeField.value = coordinates[0].toFixed(6);
-    longitudeField.value = coordinates[1].toFixed(6);
-    hasSelection = true;
-    if (registration) {
-      const [latitude, longitude] = [latitudeField.value, longitudeField.value];
-      mapUrlField.value = `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;
-      locationStatus.textContent = `تم تحديد الموقع: ${latitude}, ${longitude}`;
-      locationStatus.classList.add('selected');
-    }
-    renderTiles();
-  };
-  const syncCoordinates = () => {
-    if (!latitudeField.value || !longitudeField.value) return;
-    const latitude = Number(latitudeField.value);
-    const longitude = Number(longitudeField.value);
-    if (Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
-      && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180) {
-      center = [latitude, longitude];
-      renderTiles();
-    }
-  };
-  const renderTiles = () => {
-    const { width, height } = map.getBoundingClientRect();
-    if (!width || !height) return;
-    const centerPixel = project(center);
-    const left = centerPixel.x - width / 2;
-    const top = centerPixel.y - height / 2;
-    const firstX = Math.floor(left / 256);
-    const lastX = Math.floor((left + width) / 256);
-    const firstY = Math.max(0, Math.floor(top / 256));
-    const lastY = Math.min((2 ** zoom) - 1, Math.floor((top + height) / 256));
-    tiles.replaceChildren();
-    for (let tileY = firstY; tileY <= lastY; tileY += 1) {
-      for (let tileX = firstX; tileX <= lastX; tileX += 1) {
-        const wrappedX = ((tileX % (2 ** zoom)) + (2 ** zoom)) % (2 ** zoom);
-        const image = document.createElement('img');
-        image.src = `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${tileY}.png`;
-        image.alt = '';
-        image.width = 256;
-        image.height = 256;
-        image.referrerPolicy = 'strict-origin-when-cross-origin';
-        image.draggable = false;
-        image.style.left = `${tileX * 256 - left}px`;
-        image.style.top = `${tileY * 256 - top}px`;
-        tiles.append(image);
-      }
-    }
-  };
-
-  map.addEventListener('pointerdown', (event) => {
-    pointerStart = { x: event.clientX, y: event.clientY, center: project(center), moved: false };
-    map.setPointerCapture(event.pointerId);
-  });
-  map.addEventListener('pointermove', (event) => {
-    if (!pointerStart) return;
-    const deltaX = event.clientX - pointerStart.x;
-    const deltaY = event.clientY - pointerStart.y;
-    if (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3) pointerStart.moved = true;
-    if (pointerStart.moved) {
-      tiles.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
-      map.querySelector('.venue-map-pin').style.translate = `${-deltaX}px ${-deltaY}px`;
-    }
-  });
-  map.addEventListener('pointerup', (event) => {
-    if (!pointerStart) return;
-    const deltaX = event.clientX - pointerStart.x;
-    const deltaY = event.clientY - pointerStart.y;
-    const { width, height, left, top } = map.getBoundingClientRect();
-    const point = pointerStart.moved
-      ? { x: pointerStart.center.x - deltaX, y: pointerStart.center.y - deltaY }
-      : { x: pointerStart.center.x + event.clientX - left - width / 2, y: pointerStart.center.y + event.clientY - top - height / 2 };
-    pointerStart = null;
-    tiles.style.transform = '';
-    map.querySelector('.venue-map-pin').style.translate = '';
-    chooseLocation(unproject(point));
-  });
-  map.addEventListener('pointercancel', () => {
-    pointerStart = null;
-    tiles.style.transform = '';
-    map.querySelector('.venue-map-pin').style.translate = '';
-  });
-  latitudeField.addEventListener('input', syncCoordinates);
-  longitudeField.addEventListener('input', syncCoordinates);
-  if (registration && cityField) {
-    cityField.addEventListener('change', () => {
-      if (hasSelection) return;
-      center = locationCenter();
-      renderTiles();
-    });
-  }
-  if (registration && governorateField) {
-    governorateField.addEventListener('change', () => {
-      if (hasSelection) return;
-      center = locationCenter();
-      renderTiles();
-    });
-  }
-  map.parentElement.querySelectorAll('[data-map-zoom]').forEach((button) => {
-    button.addEventListener('click', () => {
-      zoom = Math.max(3, Math.min(18, zoom + Number(button.dataset.mapZoom)));
-      renderTiles();
-    });
-  });
-  renderTiles();
-  window.addEventListener('resize', renderTiles, { once: true });
 }
 
 function openVenueAvailability(venue) {
@@ -3523,157 +3371,6 @@ function openContactForm() {
   });
 }
 
-function renderLegalDocuments() {
-  const documents = [
-    ['privacy-policy', 'سياسة الخصوصية', 'البيانات التي نجمعها، كيفية استخدامها، وحقوق أصحاب البيانات.'],
-    ['terms', 'الشروط والأحكام للمستخدم', 'قواعد التسجيل والبحث والحجز والدفع والإلغاء للعملاء.'],
-    ['owner-terms', 'الشروط والأحكام لأصحاب القاعات', 'التزامات إدراج القاعات وإدارة الحجوزات والتعامل مع العملاء.'],
-    ['disclaimer', 'إخلاء المسؤولية', 'حدود دور المنصة، ودقة المعلومات، وحالة الدفع التجريبية.'],
-  ];
-  return `${heading('المستندات القانونية', 'السياسات والاتفاقيات', 'حرّر البنود واحفظها لتظهر النسخ المحدّثة للمستخدمين وأصحاب القاعات.')}<section class="legal-documents-grid">${documents.map(([key, title, description]) => {
-    const updatedAt = state.data.legalDocuments?.[key]?.updated_at;
-    const updateLabel = updatedAt ? `آخر تعديل: ${h(new Date(updatedAt).toLocaleDateString(window.onsI18n.getLocale()))}` : 'مسودة أولية';
-    return `<article class="panel legal-document-card"><span class="activity-icon gold">§</span><div><h2>${title}</h2><p>${description}</p><small>${updateLabel} · تحتاج مراجعة واعتمادًا قانونيًا</small></div><div class="legal-document-actions"><button class="button button-soft button-small" data-action="legal-document" data-document="${key}">عرض</button><button class="button button-primary button-small" data-action="edit-legal-document" data-document="${key}">تحرير</button></div></article>`;
-  }).join('')}</section>`;
-}
-
-function getPolicyDefaults(kind) {
-  const titles = {
-    'privacy-policy': 'سياسة الخصوصية',
-    terms: 'الشروط والأحكام للمستخدم',
-    'owner-terms': 'الشروط والأحكام لأصحاب القاعات',
-    disclaimer: 'إخلاء المسؤولية',
-  };
-  const title = titles[kind];
-  if (!title) return null;
-  const sections = kind === 'privacy-policy' ? [
-    ['1. الجهة المسؤولة والتواصل', `<p>الجهة المسؤولة عن بياناتك هي <strong>[الاسم القانوني للجهة المشغلة لأنس]</strong>، وعنوانها <strong>[العنوان الرسمي]</strong>. للاستفسارات أو الطلبات المتعلقة بالخصوصية، تواصل عبر <strong>[بريد الخصوصية]</strong>.</p>`],
-    ['2. البيانات التي نعالجها', `<ul><li>بيانات الحساب: الاسم، البريد الإلكتروني، رقم الهاتف، نوع الحساب، وبيانات التحقق.</li><li>بيانات الحجز: القاعة والتاريخ والوقت وعدد الضيوف وملاحظات الطلب وحالته.</li><li>المراسلات والتقييمات وطلبات الدعم والإشعارات المرتبطة بالحساب.</li><li>لصاحب القاعه: بيانات القاعة وبيانات الحساب البنكي التي يضيفها لاستلام التحويلات.</li><li>عند التحويل البنكي: صورة إيصال التحويل التي يرفعها العميل.</li><li>بيانات تقنية لازمة لتشغيل الجلسة وحمايتها، مثل ملفات تعريف ارتباط الجلسة ورمز حماية الطلب. تُحفظ بعض التفضيلات والمقارنات في متصفحك.</li><li>إذا فعّلت إشعارات المتصفح: معرّف الحساب واشتراك المتصفح لدى OneSignal، بعد موافقتك.</li></ul>`],
-    ['3. لماذا نستخدم البيانات؟', `<p>لإنشاء الحساب والتحقق منه، وإدارة القاعات والحجوزات والمدفوعات أو مراجعة الإيصالات، وتمكين التواصل والتقييمات والدعم، وحماية الخدمة ومنع إساءة الاستخدام، والوفاء بالالتزامات النظامية. لا نستخدم بياناتك لغرض غير متوافق مع هذه الأغراض إلا بعد إبلاغك أو الحصول على الموافقة اللازمة.</p>`],
-    ['4. من يمكنه الاطلاع عليها؟', `<p>نشارك الحد اللازم من بيانات الحجز مع صاحب القاعه المعنية لإدارة الطلب، وقد نشارك بيانات القاعة ووسيلة التواصل اللازمة مع العميل. يطّلع موظفو الإدارة المخولون على البيانات عند الحاجة للدعم أو مراجعة الدفع. لا نبيع البيانات الشخصية.</p><p>قد نعتمد على مزودي استضافة ورسائل تحقق مثل Twilio وإشعارات مثل OneSignal، ومزودي تسجيل الدخول أو الدفع عند تفعيلهم. يتلقون فقط البيانات اللازمة لتقديم خدمتهم، وتخضع المعالجة لشروطهم وإعدادات التكامل.</p>`],
-    ['5. المدفوعات والإيصالات', `<p>في النسخة التجريبية الحالية، الدفع الإلكتروني محاكاة ولا يخصم أموالًا حقيقية. لا يُحفظ رقم البطاقة الكامل في أنس. عند تفعيل بوابة دفع فعلية، يعالج المزود المختار بيانات الدفع وفق إشعاره وسياساته. تُحفظ صورة إيصال التحويل في الخادم وتتاح للمخولين لمراجعتها.</p>`],
-    ['6. الاحتفاظ والحذف', `<p>نحتفظ بالبيانات ما دامت لازمة لتشغيل الحساب والحجوزات والدعم، أو للوفاء بالتزامات نظامية وحل النزاعات وحماية الحقوق. يمكنك طلب حذف الحساب من الإعدادات؛ يؤدي ذلك في التطبيق الحالي إلى تعطيل تسجيل الدخول وإخفاء بيانات الملف، وقد تبقى سجلات الحجز والمراسلات والسجلات اللازمة للمعاملات أو الالتزامات النظامية.</p>`],
-    ['7. حقوقك وطلباتك', `<p>وفقًا للقوانين السارية، بما فيها قانون حماية البيانات الشخصية في سلطنة عُمان الصادر بالمرسوم السلطاني رقم 6/2022 عند انطباقه، يمكنك طلب الاطلاع على بياناتك أو نسخة منها، أو تصحيحها أو تحديثها أو حجبها، أو سحب موافقتك، أو طلب نقلها أو محوها، مع مراعاة الاستثناءات والالتزامات النظامية. قد نطلب معلومات للتحقق من هويتك قبل تنفيذ الطلب. استخدم [بريد الخصوصية] لتقديم طلب أو شكوى.</p>`],
-    ['8. الأمان ومكان المعالجة', `<p>نطبق إجراءات حماية تشغيلية وتقنية مناسبة، لكن لا يمكن ضمان أمان مطلق لأي اتصال أو نظام. قد يعالج مزودو الخدمة بيانات خارج سلطنة عُمان بحسب مكان استضافتهم؛ وعند تفعيل ذلك، يجب استيفاء متطلبات النقل والحماية النظامية قبل الإطلاق.</p>`],
-    ['9. إشعارات المتصفح والتفضيلات', `<p>إشعارات المتصفح اختيارية وتتطلب إذنًا من المتصفح، ويمكنك إيقافها من إعداداته. يمكنك كذلك تعديل التفضيلات المحلية أو حذف بيانات الموقع من المتصفح، مع ملاحظة أن ذلك قد ينهي جلستك أو يمحو المقارنات المحفوظة محليًا.</p>`],
-    ['10. بيانات الأطفال والتعديلات', `<p>الخدمة ليست موجهة للأطفال. لا تُدخل بيانات طفل إلا إذا كنت مخولًا بذلك واستوفيت الموافقات التي يتطلبها القانون. قد نحدّث هذه السياسة عند تغير الخدمة أو المتطلبات النظامية، وسنبيّن تاريخ النسخة المعتمدة وأي تغييرات جوهرية.</p>`],
-  ] : kind === 'terms' ? [
-    ['1. الأطراف ونطاق الخدمة', `<p>تقدم <strong>[الاسم القانوني للجهة المشغلة لأنس]</strong> منصة أنس لعرض القاعات ومقارنتها وإرسال طلبات الحجز والتواصل مع أصحابها. تنظم هذه الشروط استخدام العميل للمنصة، ولا تحل محل شروط أصحاب القاعات المنفصلة.</p>`],
-    ['2. الحساب والاستخدام', `<p>باستخدام الخدمة، تقر بأنك مؤهل قانونًا لإبرام هذه الشروط، وأن البيانات التي تقدمها صحيحة ومحدثة. حافظ على سرية بيانات الدخول ورموز التحقق، وأبلغنا فورًا عن أي استخدام غير مصرح به. لا يجوز إنشاء حساب بهوية منتحلة أو استخدام المنصة للإضرار بالآخرين أو مخالفة الأنظمة.</p>`],
-    ['3. التزامات المستخدم', `<p>قدّم بيانات الحجز بدقة، وراجع وصف القاعة والسعر والتاريخ والخدمات وشروطها قبل إرسال الطلب. لا ترسل معلومات مضللة أو إيصال تحويل غير صحيح، ولا تستخدم المراسلات للإساءة أو التحايل. أنت مسؤول عن حفظ بيانات دخولك ورموز التحقق.</p>`],
-    ['4. طلب الحجز وتأكيده', `<p>إرسال الطلب لا يعني تأكيد الحجز. يبقى الطلب بانتظار قرار صاحب القاعه، ثم بانتظار الدفع إذا وافق عليه. لا يعد الحجز مؤكدًا إلا بعد تسجيل نجاح الدفع أو اعتماد إيصال التحويل من الجهة المخولة. تعتمد المواعيد والتفاصيل على الطلب المعروض في حسابك.</p>`],
-    ['5. الأسعار والعمولات والدفع', `<p>تظهر للعميل قيمة الطلب والضرائب المطبقة قبل الدفع. تُحدد عمولة المنصة المستحقة من صاحب القاعه وفق النسبة المحددة لكل قاعة من الإدارة، وتظهر في لوحة المالك. الدفع في النسخة التجريبية الحالية محاكاة محلية ولا يخصم أموالًا حقيقية؛ لا تعتمد على هذه النسخة لإجراء دفع أو تحويل حقيقي. عند إطلاق الدفع الفعلي، ستُعرض طريقة الدفع والمزود والشروط المطبقة قبل إتمام العملية.</p>`],
-    ['6. التحويلات والإيصالات', `<p>عند تفعيل التحويل البنكي، يجب استخدام بيانات الحساب الظاهرة للحجز المعني ورفع إيصال حقيقي وواضح. يظل التحويل بانتظار المراجعة، ولا يؤكد الحجز رفع الإيصال وحده. يجوز رفض الإيصال غير الصحيح مع بيان السبب، ويجب اتباع تعليمات إعادة الرفع أو التواصل مع الدعم.</p>`],
-    ['7. الإلغاء والاسترداد', `<p>تخضع طلبات الإلغاء والاسترداد لحالة الحجز وسياسة القاعة وشروط الدفع المعروضة وأحكام القانون. لا تفترض أن إرسال طلب الإلغاء يؤدي تلقائيًا إلى استرداد المبلغ؛ قد يتطلب الأمر مراجعة الإدارة أو مزود الدفع. تواصل مع الدعم عند وجود نزاع أو تأخير.</p>`],
-    ['8. التقييمات والمحتوى', `<p>لا يُسمح بتقييم القاعة إلا بعد حجز مؤكد ومدفوع. أنت مسؤول عن الرسائل والتقييمات والصور والمعلومات التي ترفعها، وتتعهد بامتلاك حق استخدامها وألا تتضمن بيانات الغير دون مسوغ. تمنح أنس إذنًا محدودًا لعرض المحتوى اللازم لتشغيل المنصة، مع احتفاظك بحقوقك فيه.</p>`],
-    ['9. التوفر وتعليق الحساب', `<p>نبذل جهدًا لتشغيل المنصة وصحة بياناتها، لكن قد يحدث توقف أو خطأ أو تأخر خارج سيطرتنا. يجوز تقييد الحساب أو تعليق استخدامه عند الاشتباه باحتيال أو مخالفة هذه الشروط أو متطلبات السلامة، مع مراعاة حقوق المستخدم والإجراءات النظامية.</p>`],
-    ['10. التغييرات والتواصل والنظام المطبق', `<p>قد نحدّث الخدمة أو هذه الشروط، ويُعرض تاريخ اعتماد النسخة الجديدة قبل سريان التغييرات الجوهرية. تخضع هذه الشروط للقوانين المعمول بها في سلطنة عُمان، دون الانتقاص من أي حقوق آمرة للمستخدم. للاستفسارات أو الشكاوى: [بريد الدعم]، [العنوان الرسمي].</p>`],
-  ] : kind === 'owner-terms' ? [
-    ['1. نطاق العلاقة', `<p>تحدد هذه الشروط مشاركة صاحب القاعه في منصة أنس لعرض قاعاته واستقبال طلبات الحجز. أنس منصة تقنية وسيطة، ولا تصبح طرفًا في عقد الخدمة بين صاحب القاعه والعميل لمجرد استخدام المنصة.</p>`],
-    ['2. الحساب والأهلية', `<p>تتعهد بأنك مخول بإدارة الحساب والقاعات، وأن بيانات الهوية والتواصل والتراخيص والتصاريح التي تقدمها صحيحة وسارية. حافظ على سرية بيانات الدخول، وحدّث بياناتك عند تغيرها.</p>`],
-    ['3. بيانات القاعة والعروض', `<p>أنت مسؤول عن دقة صور القاعة ووصفها وموقعها وسعتها ومرافقها وأسعارها وباقاتها وعروضها وبيانات الحساب البنكي. لا تنشر معلومات مضللة أو صورًا لا تملك حق استخدامها، والتزم بالتراخيص ومتطلبات السلامة والأنظمة المطبقة.</p>`],
-    ['4. التوفر وإدارة الطلبات', `<p>حدّث التقويم والتواريخ غير المتاحة، وراجع الطلبات والرسائل في الوقت المناسب. الموافقة على الطلب تتيح للعميل متابعة الدفع ولا تؤكد الحجز وحدها؛ لا تعتبر الحجز مؤكدًا حتى يظهر تأكيد الدفع أو اعتماد الإيصال بحسب آلية المنصة.</p>`],
-    ['5. تنفيذ الحجز وخدمة العميل', `<p>بعد تأكيد الحجز، قدم الخدمة المتفق عليها في الموعد وبالمواصفات المعروضة، وأبلغ العميل عن أي تغيير جوهري، وتعامل مع الشكاوى والإلغاءات وفق الشروط المعروضة والقانون. أنت مسؤول عن العاملين والموردين والخدمات التي تقدمها في القاعة.</p>`],
-    ['6. العمولة والتسويات', `<p>تحدد إدارة أنس نسبة العمولة لكل قاعة، وتُعرض النسبة والمبالغ التوضيحية في لوحة صاحب القاعه. قد تتغير النسبة بإشعار أو اتفاق مناسب قبل تطبيقها على الحجوزات اللاحقة. التقارير الحالية توضيحية، والدفع التجريبي لا يحول أموالًا حقيقية.</p>`],
-    ['7. بيانات العملاء والخصوصية', `<p>استخدم بيانات العميل فقط لإدارة الحجز والتواصل بشأنه، ولا تجمعها أو تشاركها أو تحتفظ بها خارج ما يلزم لتنفيذ الخدمة أو ما يوجبه القانون. اتخذ تدابير معقولة لحمايتها، وأبلغ إدارة أنس عن أي كشف أو استخدام غير مصرح به.</p>`],
-    ['8. التقييمات والمحتوى', `<p>لا تنشر محتوى ينتهك حقوق الغير أو يسيء إليهم. تمنح أنس إذنًا محدودًا وغير حصري لعرض مواد القاعة على المنصة والترويج لها ضمن الخدمة؛ وتبقى مسؤولًا عن امتلاك الحقوق والتراخيص اللازمة.</p>`],
-    ['9. المخالفات وتعليق الحساب', `<p>يجوز تقييد عرض القاعة أو تعليق الحساب عند الاشتباه ببيانات غير صحيحة أو احتيال أو إخلال متكرر بالحجوزات أو مخالفة هذه الشروط، مع مراعاة الإشعار والإجراءات النظامية وحقوق الأطراف.</p>`],
-    ['10. التواصل والنظام المطبق', `<p>تخضع هذه الشروط للقوانين المعمول بها في سلطنة عُمان، دون الانتقاص من الحقوق الآمرة. للاستفسارات أو الاعتراضات تواصل عبر [بريد الدعم] أو [العنوان الرسمي].</p>`],
-  ] : [
-    ['1. دور المنصة', `<p>توفر أنس أدوات إلكترونية لعرض القاعات وإرسال طلبات الحجز والتواصل. لا تملك أنس القاعات ولا تديرها ولا تقدم خدمات المناسبات نيابة عن أصحابها، إلا إذا نص اتفاق مكتوب على خلاف ذلك.</p>`],
-    ['2. معلومات القاعات', `<p>تُقدَّم تفاصيل القاعات والأسعار والصور والتوفر من أصحاب القاعات أو مصادر مرتبطة بها. نبذل جهدًا معقولًا لعرضها، لكن قد تتغير أو تحتوي على أخطاء؛ تحقّق من التفاصيل مباشرة قبل الالتزام، ولا يصبح الطلب حجزًا مؤكدًا إلا بعد اكتمال خطوات الموافقة والدفع.</p>`],
-    ['3. مسؤولية تنفيذ الخدمة', `<p>صاحب القاعه مسؤول عن التراخيص والسلامة وجودة الخدمات وتنفيذ ما اتفق عليه مع العميل. أنس ليست طرفًا في هذه الخدمات، لكنها قد تساعد في إيصال البلاغات ومتابعة النزاعات دون ضمان نتيجة معينة.</p>`],
-    ['4. الدفع والميزات التجريبية', `<p>الدفع المعروض حاليًا محاكاة محلية ولا يخصم أموالًا حقيقية ولا يمثل إثباتًا لتحويل فعلي. لا ترسل أموالًا اعتمادًا على نسخة تجريبية. عند تشغيل مزود دفع فعلي ستُعلن طرق الدفع والشروط قبل استخدامها.</p>`],
-    ['5. التوفر والأعطال والخدمات الخارجية', `<p>قد يتأثر الوصول إلى الخدمة بالصيانة أو انقطاع الشبكة أو أعطال مزودي الاستضافة والرسائل والدفع. لا نضمن عملًا متواصلًا بلا انقطاع، وسنسعى لمعالجة المشكلات ضمن حدود الإمكانات المتاحة.</p>`],
-    ['6. حدود الإخلاء', `<p>لا يهدف هذا الإخلاء إلى استبعاد أو تقييد مسؤولية لا يسمح القانون باستبعادها، ولا ينتقص من حقوق المستخدم المقررة نظامًا. تخضع أي مسؤولية لشروط الاستخدام والقوانين السارية والوقائع الخاصة بكل حالة.</p>`],
-    ['7. معلومات التواصل', `<p>للاستفسارات أو الإبلاغ عن مشكلة، تواصل عبر [بريد الدعم] أو [العنوان الرسمي].</p>`],
-  ];
-  return { title, sections };
-}
-
-function policyTextFromHtml(markup) {
-  const container = document.createElement('div');
-  container.innerHTML = markup;
-  const textFromNode = (node) => {
-    if (node.nodeType === Node.TEXT_NODE) return node.textContent;
-    if (node.nodeType !== Node.ELEMENT_NODE) return '';
-    const children = [...node.childNodes].map(textFromNode);
-    if (node.tagName === 'LI') return `• ${children.join('').trim()}`;
-    if (node.tagName === 'P' || node.tagName === 'UL') return children.join(node.tagName === 'UL' ? '\n' : '\n\n');
-    return children.join('');
-  };
-  return [...container.childNodes].map(textFromNode).join('\n\n').trim();
-}
-
-function renderPolicySections(sections) {
-  return sections.map((section) => {
-    const headingText = Array.isArray(section) ? section[0] : section.heading;
-    const body = Array.isArray(section) ? section[1] : section.body;
-    const content = Array.isArray(section) ? body : `<p>${h(body).replace(/\n/g, '<br>')}</p>`;
-    return `<section><h3>${h(headingText)}</h3>${content}</section>`;
-  }).join('');
-}
-
-function renderBookingDisclaimer() {
-  const defaults = getPolicyDefaults('disclaimer');
-  const sections = state.data.legalDocuments?.disclaimer?.sections || defaults.sections;
-  const notice = '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>';
-  return `<section class="booking-disclaimer form-field full"><h3>إخلاء المسؤولية</h3><div class="policy-copy">${notice}${renderPolicySections(sections)}</div></section>`;
-}
-
-async function openPolicyPage(kind) {
-  const defaults = getPolicyDefaults(kind);
-  if (!defaults) return toast('المستند المطلوب غير موجود.', true);
-  let saved = state.data?.legalDocuments?.[kind];
-  if (!state.user && !saved) saved = (await api('/api/legal-documents')).documents?.[kind];
-  const sections = saved?.sections || defaults.sections;
-  const notice = '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>';
-  const buttons = [{ label: 'إغلاق', action: 'close' }];
-  if (state.user?.role === 'admin') buttons.unshift({ label: 'تحرير المستند', className: 'button-primary', action: `edit-legal-document:${kind}` });
-  openDialog({ title: defaults.title, eyebrow: 'أنس · مسودة للمراجعة والاعتماد', body: `<div class="policy-copy">${notice}${renderPolicySections(sections)}</div>`, buttons, wide: true });
-}
-
-function readLegalEditorSections() {
-  const form = document.getElementById('dialog-form');
-  const count = Number(new FormData(form).get('section_count'));
-  return Array.from({ length: count }, (_, index) => ({
-    heading: String(new FormData(form).get(`heading-${index}`) || ''),
-    body: String(new FormData(form).get(`body-${index}`) || ''),
-  }));
-}
-
-function openLegalDocumentEditor(kind, sections = null) {
-  if (state.user?.role !== 'admin') return toast('تحرير المستندات متاح لمدير النظام فقط.', true);
-  const defaults = getPolicyDefaults(kind);
-  if (!defaults) return toast('المستند المطلوب غير موجود.', true);
-  const savedSections = sections || state.data.legalDocuments?.[kind]?.sections
-    || defaults.sections.map(([headingText, body]) => ({ heading: headingText, body: policyTextFromHtml(body) }));
-  const sectionFields = savedSections.map((section, index) => `
-    <section class="legal-editor-section">
-      <div class="legal-editor-section-heading"><strong>البند ${index + 1}</strong><button class="button button-danger button-small" type="button" data-action="remove-legal-section" data-document="${kind}" data-index="${index}" ${savedSections.length === 1 ? 'disabled' : ''}>حذف البند</button></div>
-      <label class="form-field"><span>عنوان البند <b>*</b></span><input name="heading-${index}" maxlength="160" required value="${h(section.heading)}" /></label>
-      <label class="form-field"><span>نص البند <b>*</b></span><textarea name="body-${index}" maxlength="5000" rows="5" required>${h(section.body)}</textarea></label>
-    </section>`).join('');
-  openDialog({
-    title: `تحرير ${defaults.title}`,
-    eyebrow: 'التعديلات تحفظ وتظهر في نسخ المستندات',
-    body: `<p class="help-text">يمكنك تعديل العناوين والنصوص وإضافة البنود. استخدم أسطرًا جديدة للتنسيق؛ يُعرض المحتوى كنص آمن دون تشغيل تعليمات HTML.</p><input type="hidden" name="section_count" value="${savedSections.length}" /><div class="legal-editor-sections">${sectionFields}</div><button class="button button-soft" type="button" data-action="add-legal-section" data-document="${kind}" ${savedSections.length >= 30 ? 'disabled' : ''}>＋ إضافة بند</button>`,
-    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ المستند', className: 'button-primary', submit: true, action: 'submit' }],
-    wide: true,
-    onSubmit: async (form) => {
-      const count = Number(form.get('section_count'));
-      const updatedSections = Array.from({ length: count }, (_, index) => ({
-        heading: String(form.get(`heading-${index}`) || '').trim(),
-        body: String(form.get(`body-${index}`) || '').trim(),
-      }));
-      if (updatedSections.some((section) => !section.heading || !section.body)) throw new Error('أكمل عنوان ونص كل بند قبل الحفظ.');
-      await api(`/api/legal-documents/${encodeURIComponent(kind)}`, { method: 'PUT', body: { sections: updatedSections } });
-      closeDialog();
-      await refresh({ keepPage: true, message: 'حُفظت تعديلات المستند.' });
-    },
-  });
-}
-
 function openQuickLogin() {
   openDialog({
     title: 'الدخول السريع للتجربة',
@@ -3747,6 +3444,7 @@ async function applyCustomerSearch() {
     sortPrice: document.getElementById('price-sort-search').value,
     dateFrom: document.getElementById('date-from-search').value,
     dateTo: document.getElementById('date-to-search').value,
+    ...readExtraFilters(),
   };
   const minPrice = filters.minPrice === '' ? null : Number(filters.minPrice);
   const maxPrice = filters.maxPrice === '' ? null : Number(filters.maxPrice);
@@ -3770,6 +3468,7 @@ async function applyCustomerSearch() {
     && (!filters.type || venue.type === filters.type)
     && (minPrice === null || venue.price >= minPrice)
     && (maxPrice === null || venue.price <= maxPrice)
+    && matchesExtraFilters(venue, filters)
     && !unavailable.includes(venue.id));
   state.discoveryResultIds = sortItemsByPrice(venues, filters.sortPrice).map((venue) => venue.id);
   render();
@@ -3798,6 +3497,15 @@ async function applyServiceSearch() {
 async function handleVenueAction(button) {
   const venue = state.data?.venues.find((item) => item.id === button.dataset.id);
   switch (button.dataset.action) {
+    case 'forgot-password':
+      openPasswordRecovery();
+      break;
+    case 'venues-map':
+      openVenueMap();
+      break;
+    case 'share-venue':
+      await shareVenue(venue);
+      break;
     case 'owner-application':
       await openOwnerApplication();
       break;
@@ -4238,7 +3946,6 @@ async function requestOtp(channel, identifier, purpose, pendingData = null) {
     method: 'POST',
     body: { channel, identifier, purpose, role: pendingData?.role || '' },
   });
-  const otpReceipt = request.otp_receipt || '';
   openDialog({
     title: 'رمز التحقق',
     eyebrow: channel === 'email' ? 'تحقق من البريد الإلكتروني' : 'تحقق من رقم الهاتف',
@@ -4247,14 +3954,14 @@ async function requestOtp(channel, identifier, purpose, pendingData = null) {
     onSubmit: async (form) => {
       const code = String(form.get('code') || '').trim();
       if (purpose === 'register' || pendingData) {
-        await registerWithOtp(channel, identifier, code, { ...pendingData, otp_receipt: otpReceipt });
+        await registerWithOtp(channel, identifier, code, { ...pendingData });
       } else {
         const result = await api('/api/auth/otp/verify', {
           method: 'POST',
-          body: { channel, identifier, code, role: pendingData?.role || '', otp_receipt: otpReceipt },
+          body: { channel, identifier, code, role: pendingData?.role || '' },
         });
         if (result.new_account) {
-          openOtpRegistration(channel, identifier, code, otpReceipt);
+          openOtpRegistration(channel, identifier, code);
           return;
         }
         if (!result.verified) {
@@ -4270,7 +3977,7 @@ async function requestOtp(channel, identifier, purpose, pendingData = null) {
   });
 }
 
-function openOtpRegistration(channel, identifier, code, otpReceipt = '') {
+function openOtpRegistration(channel, identifier, code) {
   openDialog({
     title: 'إكمال إنشاء الحساب',
     eyebrow: 'تم التحقق من البريد الإلكتروني',
@@ -4279,7 +3986,7 @@ function openOtpRegistration(channel, identifier, code, otpReceipt = '') {
     onSubmit: async (form) => {
       const registration = Object.fromEntries(form.entries());
       registration.venue_images = form.getAll('venue_images');
-      await registerWithOtp(channel, identifier, code, { ...registration, otp_receipt: otpReceipt });
+      await registerWithOtp(channel, identifier, code, registration);
     },
   });
   window.setTimeout(() => {
@@ -4336,7 +4043,6 @@ async function registerWithOtp(channel, identifier, code, pendingData = {}) {
       channel,
       identifier,
       code,
-      otp_receipt: pendingData.otp_receipt || '',
       phone: pendingData.phone || undefined,
       phone_code: pendingData.phone_code || undefined,
       name: pendingData.name || '',
@@ -4390,6 +4096,15 @@ async function submitAuth(event) {
 }
 
 async function bootstrap() {
+  const venueId = linkedVenueId();
+  const paymentId = returnedPaymentId();
+  await openSession(Boolean(venueId));
+  if (!state.data) return;
+  if (venueId) openLinkedVenue(venueId);
+  else if (paymentId) await finishReturnedPayment(paymentId);
+}
+
+async function openSession(allowGuest) {
   void initializeOneSignal().catch((error) => console.error('OneSignal initialization failed:', error));
   try {
     if (sessionStorage.getItem('riwaq.guest') === '1') {
@@ -4407,7 +4122,9 @@ async function bootstrap() {
   } catch (error) {
     state.user = null;
     state.data = null;
-    render();
+    // A shared venue link opens without an account.
+    if (allowGuest && !state.maintenanceMode) await startDemoLogin('customer').catch(() => {});
+    else render();
   }
 }
 
@@ -4575,6 +4292,7 @@ document.addEventListener('click', (event) => {
     }
     const [type, id] = action.split(':');
     closeDialog();
+    if (type === 'receipt') return printReceipt(findBooking(id));
     if (type === 'edit-legal-document') {
       if (state.user?.role !== 'admin') return toast('تحرير المستندات متاح لمدير النظام فقط.', true);
       return openLegalDocumentEditor(id);
@@ -4821,7 +4539,7 @@ function updateClientPages() {
 }
 
 updateClientPages();
-const splashDelay = new Promise((resolve) => window.setTimeout(resolve, 5000));
+const splashDelay = linkedVenueId() || returnedPaymentId() ? null : new Promise((resolve) => window.setTimeout(resolve, 5000));
 Promise.all([bootstrap(), splashDelay]).finally(() => {
   document.getElementById('splash-screen').hidden = true;
   document.querySelector('.app-shell').hidden = false;

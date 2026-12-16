@@ -8,6 +8,7 @@ void main() {
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.pumpWidget(const OnsApp());
+    await tester.pump(const Duration(seconds: 2));
 
     expect(find.text('أنس'), findsOneWidget);
     expect(find.text('البريد الإلكتروني'), findsOneWidget);

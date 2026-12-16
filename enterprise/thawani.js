@@ -57,5 +57,5 @@ export function createThawaniCredentialStore(db, masterKey, HttpError) {
       .run(iv.toString('base64'), cipher.getAuthTag().toString('base64'), ciphertext.toString('base64'), now);
   }
 
-  return { status, save };
+  return { status, save, read };
 }
