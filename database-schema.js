@@ -511,6 +511,11 @@ export function createSchema(db) {
     ['owner_applications', [
       ['property_email', "TEXT NOT NULL DEFAULT ''"],
     ]],
+    // English version of each legal document, shown to users who chose English.
+    ['legal_documents', [
+      ['sections_en', "TEXT NOT NULL DEFAULT '[]'"],
+      ['updated_at_en', "TEXT NOT NULL DEFAULT ''"],
+    ]],
   ]) {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) {
       const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));

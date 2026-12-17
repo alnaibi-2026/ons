@@ -1,0 +1,60 @@
+# Who we are
+The Ons platform (alaq.site and its mobile apps) is operated by [Operator's legal name], Commercial Registration No. [CR number], located at [Address in the Sultanate of Oman]. We are responsible for processing your personal data under this policy. Privacy contact: [Privacy email].
+
+# Legal framework
+We process personal data in accordance with the Personal Data Protection Law issued by Royal Decree No. 6/2022, its Executive Regulation, and other laws in force in the Sultanate of Oman. By using the platform and confirming your consent at registration, you agree to the processing of your data for the purposes set out here. You may withdraw your consent at any time.
+
+# Data we collect
+- Account data: name, email address, phone number, password (stored in an encrypted form that cannot be read), and account type.
+- Booking data: the venue or service, date, number of guests, notes, amounts, and payment and refund status.
+- Venue owner and service provider data: commercial registration and licences, venue location and photos, and bank account details for transferring dues.
+- Payment data: the transaction reference, amount and status only. Card details are entered on the page of the payment company "Thawani"; we do not see or store them.
+- Communications: support requests, objections and reviews.
+- Technical data: IP address, device and browser type, sign-in logs, and session cookies.
+
+# Why we use your data
+- To create, verify and protect your account.
+- To carry out bookings, payments, refunds, deposit settlement and transfers of dues.
+- To send notifications about your bookings and account.
+- To handle objections, complaints and support requests.
+- To prevent fraud and protect the platform and its users.
+- To meet our legal, accounting and tax obligations.
+We do not sell your data, and we do not send you marketing messages without your explicit consent.
+
+# Who we share data with
+- The venue owner or service provider of your booking: your name, contact details and booking details, only as needed to carry it out.
+- The customer: the exact venue location is shown after the booking is confirmed and paid.
+- Thawani, to process payments and refunds.
+- The hosting and email providers we rely on to run the platform, who are bound to protect the data.
+- Government and judicial authorities when the law requires it.
+
+# Transfers outside the Sultanate of Oman
+Some data may be stored on servers of a hosting provider outside the Sultanate of Oman. This happens only under the conditions set by the law and its Executive Regulation, with safeguards no lower than those applied within the Sultanate.
+
+# How long we keep data
+We keep account data while your account exists. After the account is deleted, we delete or anonymise your data, except for booking, payment and invoice records that we must keep for the period required by the commercial and tax laws of the Sultanate, or until any open dispute is resolved. Backups are deleted automatically within seven days.
+
+# How we protect data
+We use encrypted connections (HTTPS), store passwords encrypted, limit access to authorised staff, and keep backups. If a breach affects your data, we notify the competent authority and you within the periods and procedures set by the law.
+
+# Your rights
+Under the law you have the right to:
+- Know what data we process about you and obtain a copy.
+- Correct or update it.
+- Ask for it to be deleted, unless we are legally required to keep it.
+- Withdraw your consent to processing.
+- Ask for your data to be transferred.
+- Be informed of any breach affecting your data.
+To exercise your rights, write to [Privacy email]; we will reply within the period set by law. You may file a complaint with the Ministry of Transport, Communications and Information Technology, the authority responsible for personal data protection.
+
+# Deleting your account
+You can delete your account from "My account" in the app or on the website, or by contacting us. Deletion is not possible while you have an upcoming paid booking or a financial settlement in progress, until it is completed.
+
+# Cookies
+We use only essential cookies for signing in and protecting your session. We do not use advertising cookies or third-party tracking tools.
+
+# Minors
+The platform is intended for persons aged 18 or over, and we do not knowingly collect data from anyone younger.
+
+# Changes to this policy
+We may update this policy. We publish the updated version here with the date of the last update, and we notify you of any material change.

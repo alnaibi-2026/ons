@@ -91,23 +91,45 @@ function renderPolicySections(sections) {
   }).join('');
 }
 
+// The admin's saved text in the language the user chose; English falls back to Arabic,
+// and Arabic to the built-in draft (which carries the "needs completing" notice).
+function legalSections(saved, defaults) {
+  const english = window.onsI18n?.getLocale?.().startsWith('en');
+  if (english && saved?.sections_en?.length) return { sections: saved.sections_en, draft: false, english: true };
+  if (saved?.sections?.length) return { sections: saved.sections, draft: false, english: false };
+  return { sections: defaults.sections, draft: true, english: false };
+}
+
+const LEGAL_TITLES_EN = {
+  'privacy-policy': 'Privacy Policy',
+  terms: 'Terms and Conditions',
+  'owner-terms': 'Terms for Venue Owners',
+  disclaimer: 'Disclaimer',
+};
+
 function renderBookingDisclaimer() {
   const defaults = getPolicyDefaults('disclaimer');
-  const sections = state.data.legalDocuments?.disclaimer?.sections || defaults.sections;
-  const notice = '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>';
-  return `<section class="booking-disclaimer form-field full"><h3>إخلاء المسؤولية</h3><div class="policy-copy">${notice}${renderPolicySections(sections)}</div></section>`;
+  const { sections, draft, english } = legalSections(state.data.legalDocuments?.disclaimer, defaults);
+  const notice = draft ? '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>' : '';
+  return `<section class="booking-disclaimer form-field full"${english ? ' dir="ltr" lang="en"' : ''}><h3>${english ? LEGAL_TITLES_EN.disclaimer : 'إخلاء المسؤولية'}</h3><div class="policy-copy">${notice}${renderPolicySections(sections)}</div></section>`;
 }
 
 async function openPolicyPage(kind) {
   const defaults = getPolicyDefaults(kind);
   if (!defaults) return toast('المستند المطلوب غير موجود.', true);
   let saved = state.data?.legalDocuments?.[kind];
-  if (!state.user && !saved) saved = (await api('/api/legal-documents')).documents?.[kind];
-  const sections = saved?.sections || defaults.sections;
-  const notice = '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>';
+  if (!saved?.sections?.length && !saved?.sections_en?.length) saved = (await api('/api/legal-documents')).documents?.[kind] || saved;
+  const { sections, draft, english } = legalSections(saved, defaults);
+  const notice = draft ? '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>' : '';
   const buttons = [{ label: 'إغلاق', action: 'close' }];
   if (state.user?.role === 'admin') buttons.unshift({ label: 'تحرير المستند', className: 'button-primary', action: `edit-legal-document:${kind}` });
-  openDialog({ title: defaults.title, eyebrow: 'أنس · مسودة للمراجعة والاعتماد', body: `<div class="policy-copy">${notice}${renderPolicySections(sections)}</div>`, buttons, wide: true });
+  openDialog({
+    title: english ? LEGAL_TITLES_EN[kind] : defaults.title,
+    eyebrow: draft ? 'أنس · مسودة للمراجعة والاعتماد' : 'أنس',
+    body: `<div class="policy-copy"${english ? ' dir="ltr" lang="en"' : ''}>${notice}${renderPolicySections(sections)}</div>`,
+    buttons,
+    wide: true,
+  });
 }
 
 function readLegalEditorSections() {
@@ -123,7 +145,7 @@ function openLegalDocumentEditor(kind, sections = null) {
   if (state.user?.role !== 'admin') return toast('تحرير المستندات متاح لمدير النظام فقط.', true);
   const defaults = getPolicyDefaults(kind);
   if (!defaults) return toast('المستند المطلوب غير موجود.', true);
-  const savedSections = sections || state.data.legalDocuments?.[kind]?.sections
+  const savedSections = sections || (state.data.legalDocuments?.[kind]?.sections?.length ? state.data.legalDocuments[kind].sections : null)
     || defaults.sections.map(([headingText, body]) => ({ heading: headingText, body: policyTextFromHtml(body) }));
   const sectionFields = savedSections.map((section, index) => `
     <section class="legal-editor-section">

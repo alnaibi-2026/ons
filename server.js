@@ -719,8 +719,18 @@ function requireRole(user, roles) {
 }
 
 function loadLegalDocuments(db) {
-  return Object.fromEntries(db.prepare('SELECT document_key,sections,updated_at FROM legal_documents').all()
-    .map((row) => [row.document_key, { sections: masculinizeArabic(safeJson(row.sections)), updated_at: row.updated_at }]));
+  // sections/updated_at are the Arabic text; sections_en/updated_at_en the English. An empty list means not written yet.
+  return Object.fromEntries(db.prepare('SELECT document_key,sections,updated_at,sections_en,updated_at_en FROM legal_documents').all()
+    .map((row) => {
+      const arabic = masculinizeArabic(safeJson(row.sections, []));
+      const english = safeJson(row.sections_en, []);
+      return [row.document_key, {
+        sections: arabic,
+        updated_at: arabic.length ? row.updated_at : '',
+        sections_en: english,
+        updated_at_en: english.length ? row.updated_at_en : '',
+      }];
+    }));
 }
 
 const DEFAULT_PLATFORM_SETTINGS = {
@@ -1979,7 +1989,7 @@ export async function createRiwaqApp({
       409, 'انتهت مهلة تقييم القاعة؛ التقييم متاح لمدة خمسة أيام بعد انتهاء الحجز.', 'review_expired');
   }
 
-  async function renderPublicPage(res, pathname, host) {
+  async function renderPublicPage(res, pathname, host, search = new URLSearchParams()) {
     const origin = publicOrigin(host);
     const send = (status, type, contents) => {
       res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Content-Length': Buffer.byteLength(contents), 'Cache-Control': 'no-cache' });
@@ -1991,7 +2001,9 @@ export async function createRiwaqApp({
     const legalKey = legalKeyFromPath(pathname);
     if (legalKey) {
       const settings = loadPlatformSettings(db);
-      return send(200, 'text/html', renderLegalPage(legalKey, loadLegalDocuments(db)[legalKey], { platformName: settings.platform_name }));
+      return send(200, 'text/html', renderLegalPage(legalKey, loadLegalDocuments(db)[legalKey], {
+        platformName: settings.platform_name, lang: search.get('lang') === 'en' ? 'en' : 'ar',
+      }));
     }
     const venueId = venueIdFromPath(pathname);
     if (!venueId) return false;
@@ -3627,26 +3639,36 @@ export async function createRiwaqApp({
       const documentKey = legalDocumentMatch[1];
       httpErrorIf(!LEGAL_DOCUMENT_KEYS.has(documentKey), 404, 'المستند المطلوب غير موجود.', 'not_found');
       const body = await readJson(req);
+      httpErrorIf(body.lang !== undefined && !['ar', 'en'].includes(body.lang), 400, 'لغة المستند غير صالحة.', 'invalid_language');
+      const english = body.lang === 'en';
+      const arabicText = (value) => (english ? value : masculinizeArabic(value));
       httpErrorIf(!Array.isArray(body.sections) || body.sections.length < 1 || body.sections.length > 30,
         400, 'يجب أن يحتوي المستند على بند واحد على الأقل وبحد أقصى 30 بندًا.', 'invalid_legal_document');
       const sections = body.sections.map((section) => {
         httpErrorIf(!section || typeof section !== 'object' || Array.isArray(section),
           400, 'صيغة أحد بنود المستند غير صالحة.', 'invalid_legal_document');
         return {
-          heading: masculinizeArabic(validateText(section.heading, 'عنوان البند', { max: 160 })),
-          body: masculinizeArabic(validateText(section.body, 'نص البند', { max: 5000 })),
+          heading: arabicText(validateText(section.heading, 'عنوان البند', { max: 160 })),
+          body: arabicText(validateText(section.body, 'نص البند', { max: 5000 })),
         };
       });
       httpErrorIf(sections.reduce((length, section) => length + section.heading.length + section.body.length, 0) > 9000,
         400, 'إجمالي نص المستند يتجاوز الحد المسموح.', 'invalid_legal_document');
       const updatedAt = getNow().toISOString();
-      db.prepare(`INSERT INTO legal_documents(document_key,sections,updated_at,updated_by)
-        VALUES(?,?,?,?) ON CONFLICT(document_key) DO UPDATE SET
-        sections=excluded.sections,updated_at=excluded.updated_at,updated_by=excluded.updated_by`)
-        .run(documentKey, JSON.stringify(sections), updatedAt, user.id);
-      saveAudit(db, user.id, `تحديث المستند القانوني «${documentKey}»`);
+      if (english) {
+        db.prepare(`INSERT INTO legal_documents(document_key,sections,updated_at,updated_by,sections_en,updated_at_en)
+          VALUES(?,'[]',?,?,?,?) ON CONFLICT(document_key) DO UPDATE SET
+          sections_en=excluded.sections_en,updated_at_en=excluded.updated_at_en,updated_by=excluded.updated_by`)
+          .run(documentKey, updatedAt, user.id, JSON.stringify(sections), updatedAt);
+      } else {
+        db.prepare(`INSERT INTO legal_documents(document_key,sections,updated_at,updated_by)
+          VALUES(?,?,?,?) ON CONFLICT(document_key) DO UPDATE SET
+          sections=excluded.sections,updated_at=excluded.updated_at,updated_by=excluded.updated_by`)
+          .run(documentKey, JSON.stringify(sections), updatedAt, user.id);
+      }
+      saveAudit(db, user.id, `تحديث المستند القانوني «${documentKey}»${english ? ' بالإنجليزية' : ''}`);
       return jsonResponse(res, 200, {
-        document: { key: documentKey, sections, updated_at: updatedAt },
+        document: { key: documentKey, lang: english ? 'en' : 'ar', sections, updated_at: updatedAt },
       });
     }
 
@@ -4897,7 +4919,7 @@ export async function createRiwaqApp({
       const url = new URL(req.url || '/', `http://${host}`);
       if (renderStaticFile(res, url.pathname, host)) return;
       const isAdminHost = host.toLowerCase() === (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase();
-      if (req.method === 'GET' && !isAdminHost && await renderPublicPage(res, url.pathname, host)) return;
+      if (req.method === 'GET' && !isAdminHost && await renderPublicPage(res, url.pathname, host, url.searchParams)) return;
       if (url.pathname.startsWith('/media/')) {
         const filename = url.pathname.slice('/media/'.length);
         httpErrorIf(!/^[a-f0-9]{40}\.(?:jpg|png|webp|pdf)$/.test(filename), 404, 'الملف غير موجود.', 'not_found');

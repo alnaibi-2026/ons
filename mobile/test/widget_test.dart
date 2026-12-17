@@ -151,18 +151,40 @@ void main() {
                 'sections': [
                   {'heading': 'من نحن', 'body': 'الجهة المشغلة: شركة أنس'}
                 ],
+                'updated_at_en': '2026-12-18T10:00:00Z',
+                'sections_en': [
+                  {'heading': 'Who we are', 'body': 'Operated by Ons LLC'}
+                ],
+              },
+              'terms': {
+                'updated_at': '2026-12-17T10:00:00Z',
+                'sections': [
+                  {'heading': 'التعريفات', 'body': 'نص الشروط'}
+                ],
+                'sections_en': <Object>[],
               },
             },
           })),
     );
-    await tester.pumpWidget(MaterialApp(home: LegalListPage(api: api)));
+    await tester.pumpWidget(MaterialApp(home: LegalListPage(api: api, english: false)));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
-    expect(find.text('لم تنشره الإدارة بعد'), findsNWidgets(3));
+    expect(find.text('لم تنشره الإدارة بعد'), findsNWidgets(2));
     await tester.tap(find.text('سياسة الخصوصية'));
     await tester.pumpAndSettle();
     expect(find.text('من نحن'), findsOneWidget);
     expect(find.text('الجهة المشغلة: شركة أنس'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    expect(find.text('Arabic only for now'), findsOneWidget);
+    expect(find.text('Not published yet'), findsNWidgets(2));
+    await tester.tap(find.text('Privacy Policy'));
+    await tester.pumpAndSettle();
+    expect(find.text('Who we are'), findsOneWidget);
+    expect(find.text('Last updated: 2026-12-18'), findsOneWidget);
   });
 
   test('uses the service types and names the admin set', () {

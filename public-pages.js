@@ -62,6 +62,13 @@ export const LEGAL_TITLES = {
   disclaimer: 'إخلاء المسؤولية',
 };
 
+export const LEGAL_TITLES_EN = {
+  'privacy-policy': 'Privacy Policy',
+  terms: 'Terms and Conditions',
+  'owner-terms': 'Terms for Venue Owners and Service Providers',
+  disclaimer: 'Disclaimer',
+};
+
 const LEGAL_PATH = /^\/legal\/([a-z-]{1,40})$/;
 export const legalKeyFromPath = (pathname) => {
   const key = LEGAL_PATH.exec(pathname)?.[1] || '';
@@ -69,22 +76,31 @@ export const legalKeyFromPath = (pathname) => {
 };
 
 /**
- * A plain public page for a legal document as the admin saved it, so the
- * stores and visitors have a fixed link. Text is escaped, never run as HTML.
+ * A plain public page for a legal document as the admin saved it, in Arabic
+ * or English (?lang=en), so the stores and visitors have a fixed link.
+ * Text is escaped, never run as HTML. English falls back to Arabic until written.
  */
-export function renderLegalPage(key, document, { platformName }) {
-  const title = `${LEGAL_TITLES[key]} · ${platformName}`;
+export function renderLegalPage(key, document, { platformName, lang = 'ar' }) {
+  const english = lang === 'en' && document?.sections_en?.length > 0;
+  const sections = english ? document.sections_en : document?.sections || [];
+  const updatedAt = english ? document.updated_at_en : document?.updated_at;
+  const pageLang = english ? 'en' : 'ar';
+  const heading = english ? LEGAL_TITLES_EN[key] : LEGAL_TITLES[key];
   const paragraphs = (text) => String(text ?? '').split(/\n{2,}/)
     .map((block) => `<p>${escapeHtml(block).replace(/\n/g, '<br>')}</p>`).join('');
-  const body = document?.sections?.length
-    ? document.sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2>${paragraphs(section.body)}</section>`).join('')
-    : '<p>لم تنشر الإدارة هذا المستند بعد.</p>';
-  const updated = /^\d{4}-\d{2}-\d{2}/.test(document?.updated_at || '') ? `<p class="updated">آخر تحديث: ${document.updated_at.slice(0, 10)}</p>` : '';
+  const notice = lang === 'en' && !english ? '<p class="updated">The English version is not published yet; the Arabic text is shown.</p>' : '';
+  const body = sections.length
+    ? sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2>${paragraphs(section.body)}</section>`).join('')
+    : `<p>${pageLang === 'en' ? 'This document has not been published yet.' : 'لم تنشر الإدارة هذا المستند بعد.'}</p>`;
+  const updated = /^\d{4}-\d{2}-\d{2}/.test(updatedAt || '')
+    ? `<p class="updated">${pageLang === 'en' ? 'Last updated' : 'آخر تحديث'}: ${updatedAt.slice(0, 10)}</p>` : '';
+  const switcher = lang === 'en'
+    ? `<a href="/legal/${key}" lang="ar">العربية</a>` : `<a href="/legal/${key}?lang=en" lang="en">English</a>`;
   return `<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
+<html lang="${pageLang}" dir="${pageLang === 'en' ? 'ltr' : 'rtl'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(`${heading} · ${platformName}`)}</title>
 <style>body{margin:0;background:#faf6f4;color:#38252d;font-family:system-ui,Tahoma,sans-serif;line-height:1.9}
 main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{color:#59172e;font-size:1.7rem}h2{font-size:1.15rem;margin-top:28px}
-.updated{color:#83777a;font-size:.9rem}a{color:#59172e}</style></head>
-<body><main><h1>${escapeHtml(LEGAL_TITLES[key])}</h1>${updated}${body}<p><a href="/">${escapeHtml(platformName)}</a></p></main></body></html>`;
+.updated{color:#83777a;font-size:.9rem}a{color:#59172e}nav{text-align:end}</style></head>
+<body><main><nav>${switcher}</nav><h1>${escapeHtml(heading)}</h1>${notice}${updated}${body}<p><a href="/">${escapeHtml(platformName)}</a></p></main></body></html>`;
 }

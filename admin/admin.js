@@ -1284,9 +1284,16 @@ function payments() {
 
 function legal() {
   const docs = state.data.legalDocuments || {};
-  // Each document has a public page (for the app stores and visitors) on the main site.
-  return `${head('المستندات القانونية')}${panel('', table(['المستند', 'آخر تحديث', 'الرابط العام', ''], Object.entries(LEGAL_DOCS).map(([key, title]) =>
-    `<tr><td>${h(title)}</td><td>${docs[key] ? h(String(docs[key].updated_at).slice(0, 10)) : 'لم يُنشر بعد'}</td><td><a href="/legal/${h(key)}" target="_blank" rel="noopener" dir="ltr">${h(globalThis.location?.origin || "")}/legal/${h(key)}</a></td><td>${btn('تحرير', 'edit-legal', { key })}</td></tr>`)))}`;
+  const origin = h(globalThis.location?.origin || '');
+  const saved = (date) => (date ? h(String(date).slice(0, 10)) : 'لم يُنشر بعد');
+  // Each document has an Arabic and an English version; users see the one for the language they chose.
+  // Each version has a public page (for the app stores and visitors) on the main site.
+  const link = (key, en) => `<a href="/legal/${h(key)}${en ? '?lang=en' : ''}" target="_blank" rel="noopener" dir="ltr">${origin}/legal/${h(key)}${en ? '?lang=en' : ''}</a>`;
+  return `${head('المستندات القانونية')}${panel('', `<p style="color:var(--muted)">يرى المستخدم النسخة التي تطابق اللغة التي اختارها. إذا لم تُكتب النسخة الإنجليزية بعد تظهر العربية.</p>${table(['المستند', 'العربية', 'English', 'الرابط العام'], Object.entries(LEGAL_DOCS).map(([key, title]) =>
+    `<tr><td>${h(title)}</td>
+      <td>${saved(docs[key]?.updated_at)}<br>${btn('تحرير بالعربية', 'edit-legal', { key, lang: 'ar' })}</td>
+      <td>${saved(docs[key]?.updated_at_en)}<br>${btn('Edit in English', 'edit-legal', { key, lang: 'en' })}</td>
+      <td>${link(key, false)}<br>${link(key, true)}</td></tr>`))}`)}`;
 }
 
 function settings() {
@@ -1685,12 +1692,14 @@ function adDialog(id) {
   });
 }
 
-function legalDialog(key) {
-  const sections = state.data.legalDocuments?.[key]?.sections || [];
+function legalDialog(key, lang = 'ar') {
+  const english = lang === 'en';
+  const sections = (english ? state.data.legalDocuments?.[key]?.sections_en : state.data.legalDocuments?.[key]?.sections) || [];
   const text = sections.map((s) => `# ${s.heading}\n${s.body}`).join('\n\n');
   openDialog({
-    title: LEGAL_DOCS[key],
-    body: `<p style="color:var(--muted)">اكتب كل بند بعنوان في سطر يبدأ بـ # يليه نص البند.</p>${field({ name: 'text', label: 'النص', type: 'textarea', value: text, required: true, rows: 16 })}`,
+    title: `${LEGAL_DOCS[key]} · ${english ? 'English' : 'العربية'}`,
+    body: `<p style="color:var(--muted)">اكتب كل بند بعنوان في سطر يبدأ بـ # يليه نص البند.${english ? ' هذه النسخة تظهر لمن اختار اللغة الإنجليزية.' : ''}</p>${field({ name: 'text', label: 'النص', type: 'textarea', value: text, required: true, rows: 16 })}`,
+    onOpen: (form) => { if (english) form.querySelector('textarea[name="text"]')?.setAttribute('dir', 'ltr'); },
     onSubmit: async (form) => {
       const parsed = [];
       for (const line of String(form.get('text')).split('\n')) {
@@ -1699,7 +1708,7 @@ function legalDialog(key) {
       }
       const sectionsOut = parsed.map((s) => ({ heading: s.heading, body: s.body.trim() })).filter((s) => s.heading || s.body);
       if (!sectionsOut.length) throw new Error('أضف بندًا واحدًا على الأقل بعنوان يبدأ بـ #.');
-      await api(`/api/legal-documents/${key}`, { method: 'PUT', body: { sections: sectionsOut } });
+      await api(`/api/legal-documents/${key}`, { method: 'PUT', body: { sections: sectionsOut, lang } });
       toast('تم حفظ المستند.');
     },
   });
@@ -2297,7 +2306,7 @@ const handlers = {
   'new-gateway': () => simpleDialog('بوابة دفع جديدة', [{ name: 'name', label: 'الاسم', required: true }, { name: 'provider', label: 'النوع', options: Object.entries(GATEWAYS) }], (v) => post('/api/payment-gateways', { name: v.name, provider: v.provider, active: false })),
   'toggle-gateway': ({ id, active }) => act(() => api('/api/payment-gateways', { method: 'PATCH', body: { id, active: active === '1' } }), 'تم التحديث.'),
   'delete-gateway': ({ id }) => confirmDialog('حذف هذه البوابة؟', () => api('/api/payment-gateways', { method: 'DELETE', body: { id } }), 'حذف'),
-  'edit-legal': ({ key }) => legalDialog(key),
+  'edit-legal': ({ key, lang }) => legalDialog(key, lang),
 };
 
 document.addEventListener('click', (event) => {

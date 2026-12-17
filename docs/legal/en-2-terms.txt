@@ -1,0 +1,58 @@
+# Definitions
+- Platform: Ons, at alaq.site and its apps, operated by [Operator's legal name], Commercial Registration No. [CR number].
+- Customer: anyone who uses the platform to book a venue or a service.
+- Partner: a venue owner or service provider approved on the platform.
+- Booking: a request made by a customer for a venue or service on a given date.
+
+# Acceptance and eligibility
+By using the platform you accept these terms and the privacy policy. You must be 18 or over and provide accurate information. Your electronic acceptance is binding under the Electronic Transactions Law issued by Royal Decree No. 69/2008.
+
+# Role of the platform
+The platform is an electronic intermediary for listing, booking and paying for venues and services. The agreement to use the venue or service is between the customer and the partner, and the partner is responsible for providing it as described. The platform receives and settles payments and handles objections under these terms.
+
+# Your account
+You are responsible for keeping your password secret and for everything done through your account. Tell us immediately if you suspect unauthorised use.
+
+# Booking requests
+- The customer sends a request, and the partner accepts or declines it within the period shown on the platform; otherwise the request expires automatically.
+- After acceptance, payment must be completed within the period shown; otherwise the request is cancelled and the date is released.
+- A booking is only complete once payment is confirmed. Sending a request does not charge anything.
+
+# Prices and payment
+- Prices are shown in Omani rials. Value added tax at the legal rate (5%) is added and shown before payment.
+- Payment is made by card through the secure Thawani gateway, or by bank transfer where available, in which case the booking is confirmed after the receipt is verified.
+- The platform does not store your card details.
+
+# Deposit
+- A refundable deposit may be required with the booking; its amount is shown before payment.
+- After the event, the venue owner has 48 hours to report any damage, stating the reason and the amount.
+- If no report is made within that period, the full deposit is returned to the original payment method.
+- If a report is made, the administration reviews the evidence and decides the amount to deduct, up to the value of the deposit, and the rest is returned.
+
+# Cancellation and refunds
+- Rentals follow the cancellation policy shown for each venue or service before booking: either non-refundable, or fully refundable if cancelled the stated number of days before the date.
+- The deposit is refunded in full if the booking is cancelled before the event date.
+- If the partner cancels the booking or cannot provide it, the customer receives a full refund of the amount paid.
+- Refunds are made to the original payment method; banks may take several working days to show them.
+- These terms do not affect consumer rights under the Consumer Protection Law issued by Royal Decree No. 66/2014.
+
+# Objecting to a booking
+A customer may object to the venue or service from the start of the event until 48 hours after it ends, explaining the problem. Transfer of the partner's dues is held until the administration decides, and it may grant a full or partial refund. One objection is accepted per booking.
+
+# Reviews
+A completed booking can be reviewed within five days after it ends. Reviews must be honest and about the experience. The platform may remove any abusive, misleading or unlawful content.
+
+# Prohibited use
+It is prohibited to impersonate others, give misleading information, attempt to hack or disrupt the platform, agree with a partner to pay outside the platform to bypass it, or use the platform in any way that breaches the Cyber Crime Law issued by Royal Decree No. 12/2011.
+
+# Liability
+The platform takes reasonable care over the accuracy of listings and the security of payments. The partner is responsible for the safety and licensing of the venue and the quality of its service. The platform is not liable for indirect damages, and in all cases its liability does not exceed the amounts the customer paid through it for the booking concerned, to the extent permitted by law.
+
+# Account suspension
+The platform may suspend any account that breaches these terms or is suspected of fraud, while honouring existing financial rights. You may delete your account at any time from "My account".
+
+# Governing law and disputes
+These terms are governed by the laws of the Sultanate of Oman. We first seek to resolve any disagreement amicably through support, and the customer may contact the Consumer Protection Authority. If this fails, the courts of the Sultanate of Oman have jurisdiction.
+
+# Changes and contact
+We may update these terms and publish the new version here. Changes do not apply to bookings confirmed before they are published. Contact: [Support email].

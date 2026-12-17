@@ -103,6 +103,32 @@ test('legal documents have public pages that show what the admin saved, escaped'
   assert.match(html, /آخر تحديث: 2030-01-01/);
   assert.deepEqual((await (await fetch(`${f.baseUrl}/api/legal-documents`)).json()).documents['privacy-policy'].sections[0].heading, 'من نحن <script>');
   assert.equal((await fetch(`${f.baseUrl}/legal/unknown`)).status, 404);
+
+  // The English version is separate; until written, English readers see the Arabic text with a note.
+  const fallback = await (await fetch(`${f.baseUrl}/legal/privacy-policy?lang=en`)).text();
+  assert.match(fallback, /The English version is not published yet/);
+  assert.match(fallback, /<h2>من نحن &lt;script&gt;<\/h2>/);
+  assert.equal((await f.admin('/api/legal-documents/privacy-policy', { sections: [{ heading: 'x', body: 'y' }], lang: 'fr' }, 'PUT')).status, 400);
+  const english = await f.admin('/api/legal-documents/privacy-policy', {
+    lang: 'en', sections: [{ heading: 'Who we are', body: 'Operated by Ons LLC, Muscat.' }],
+  }, 'PUT');
+  assert.equal(english.status, 200, JSON.stringify(english.body));
+  const en = await (await fetch(`${f.baseUrl}/legal/privacy-policy?lang=en`)).text();
+  assert.match(en, /<html lang="en" dir="ltr">/);
+  assert.match(en, /<h1>Privacy Policy<\/h1>/);
+  assert.match(en, /<h2>Who we are<\/h2><p>Operated by Ons LLC, Muscat\.<\/p>/);
+  assert.match(en, /href="\/legal\/privacy-policy" lang="ar">العربية/);
+  assert.match(await (await fetch(`${f.baseUrl}/legal/privacy-policy`)).text(), /<h2>من نحن &lt;script&gt;<\/h2>/);
+  const documents = (await (await fetch(`${f.baseUrl}/api/legal-documents`)).json()).documents;
+  assert.equal(documents['privacy-policy'].sections[0].heading, 'من نحن <script>');
+  assert.equal(documents['privacy-policy'].sections_en[0].heading, 'Who we are');
+
+  // English written first leaves the Arabic empty, not broken.
+  await f.admin('/api/legal-documents/terms', { lang: 'en', sections: [{ heading: 'Definitions', body: 'Terms text' }] }, 'PUT');
+  const terms = (await (await fetch(`${f.baseUrl}/api/legal-documents`)).json()).documents.terms;
+  assert.deepEqual(terms.sections, []);
+  assert.equal(terms.updated_at, '');
+  assert.match(await (await fetch(`${f.baseUrl}/legal/terms`)).text(), /لم تنشر الإدارة هذا المستند بعد/);
 });
 
 test('password recovery resets once, ends sessions and reveals nothing about accounts', async (t) => {
