@@ -86,6 +86,25 @@ test('venue links serve public metadata only, and unknown or hidden venues are n
   assert.ok(!(await (await fetch(`${f.baseUrl}/sitemap.xml`)).text()).includes(venue.id));
 });
 
+test('legal documents have public pages that show what the admin saved, escaped', async (t) => {
+  const f = await setup(t);
+  const empty = await fetch(`${f.baseUrl}/legal/privacy-policy`);
+  assert.equal(empty.status, 200);
+  assert.match(await empty.text(), /لم تنشر الإدارة هذا المستند بعد/);
+
+  const saved = await f.admin('/api/legal-documents/privacy-policy', {
+    sections: [{ heading: 'من نحن <script>', body: 'الجهة المشغلة: شركة أنس\nمسقط\n\nللتواصل: privacy@example.test' }],
+  }, 'PUT');
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const html = await (await fetch(`${f.baseUrl}/legal/privacy-policy`)).text();
+  assert.match(html, /<h1>سياسة الخصوصية<\/h1>/);
+  assert.match(html, /<h2>من نحن &lt;script&gt;<\/h2>/);
+  assert.match(html, /<p>الجهة المشغلة: شركة أنس<br>مسقط<\/p><p>للتواصل: privacy@example\.test<\/p>/);
+  assert.match(html, /آخر تحديث: 2030-01-01/);
+  assert.deepEqual((await (await fetch(`${f.baseUrl}/api/legal-documents`)).json()).documents['privacy-policy'].sections[0].heading, 'من نحن <script>');
+  assert.equal((await fetch(`${f.baseUrl}/legal/unknown`)).status, 404);
+});
+
 test('password recovery resets once, ends sessions and reveals nothing about accounts', async (t) => {
   const f = await setup(t);
   const email = 'forgot@example.test';

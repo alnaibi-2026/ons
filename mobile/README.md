@@ -1,28 +1,72 @@
-# Ons Mobile
+# تطبيق أنس للهواتف
 
-تطبيق Flutter مشترك لـAndroid وiOS، متصل بخادم مشروع أنس عبر API.
+تطبيق Flutter أصلي لـAndroid وiOS يتصل بخادم أنس عبر API نفسها التي يستخدمها الموقع. يخدم ثلاث فئات بحساب واحد:
 
-## التشغيل المحلي
+- **العميل:** استعراض القاعات والخدمات، طلب الحجز، الدفع (ثواني أو تجريبي)، الإلغاء، الاعتراض، التقييم.
+- **صاحب القاعة:** قبول الطلبات ورفضها، مراجعة إيصالات التحويل، قرار التأمين بعد المناسبة، إغلاق الأيام، المستحقات.
+- **مقدم الخدمة:** قبول الطلبات ورفضها، إضافة الخدمات وتعديلها، أيام عدم العمل، المستحقات.
 
-1. شغّل خادم أنس على منفذ `4173`.
-2. من مجلد تطبيق الهاتف شغّل أحد الأوامر التالية:
+صاحب الحساب متعدد الأدوار ينتقل بين المساحات من «حسابي». تعديل بيانات القاعة وصورها وطلبات الانضمام كمالك أو مقدم خدمة تبقى من الموقع في هذا الإصدار. إدارة المنصة من لوحة الإدارة في الموقع فقط.
+
+## البنية
+
+| الملف | المحتوى |
+|---|---|
+| `lib/api.dart` | الاتصال بالخادم: يحفظ ملفي تعريف الجلسة (`riwaq_session` و`riwaq_csrf`) ويرسل `X-CSRF-Token` مع كل طلب يغيّر البيانات |
+| `lib/app_state.dart` | المستخدم وبيانات `/api/bootstrap`، وتبديل الدور، وفحص `/api/changes` كل 20 ثانية والتطبيق مفتوح، والتحقق من دفع ثواني عند العودة للتطبيق |
+| `lib/customer_screens.dart` | شاشات العميل |
+| `lib/business_screens.dart` | شاشات صاحب القاعة ومقدم الخدمة |
+| `lib/booking_actions.dart` | الدفع والإلغاء والاعتراض والتقييم |
+| `lib/account_screen.dart` | الإشعارات والحساب وحذف الحساب |
+
+**الدفع عبر ثواني:** تُفتح صفحة الدفع داخل التطبيق. بعد الدفع يغلقها العميل، فيتحقق التطبيق تلقائيًا (`thawani-verify`) ويحدّث الحجز.
+
+## التشغيل والاختبار
+
+يتطلب Flutter 3.50 أو أحدث. نظام Windows هنا بالعربية، فيلزم أن تبقى أرقام Gradle إنجليزية؛ لذلك يحتوي `android/gradle.properties` على `-Duser.language=en`.
 
 ```powershell
-C:\src\flutter\bin\flutter.bat run -d windows --dart-define=API_BASE_URL=http://127.0.0.1:4173
-C:\src\flutter\bin\flutter.bat run -d android --dart-define=API_BASE_URL=http://10.0.2.2:4173
+flutter test                       # اختبارات الوحدة والواجهة
+flutter run --dart-define=API_BASE_URL=http://localhost:4173   # مع adb reverse tcp:4173 tcp:4173
 ```
 
-لجهاز Android فعلي، استخدم عنوان الخادم في الشبكة المحلية مثل `http://192.168.1.10:4173`.
-
-للنشر الإنتاجي:
+اختبار شامل على خادم تجريبي محلي (لا تشغّله على الموقع الحي):
 
 ```powershell
-C:\src\flutter\bin\flutter.bat build apk --dart-define=API_BASE_URL=https://alaq.site
-C:\src\flutter\bin\flutter.bat build appbundle --dart-define=API_BASE_URL=https://alaq.site
+flutter test test/live_server_test.dart --dart-define=ONS_TEST_SERVER=http://localhost:4173 --dart-define=ONS_TEST_OWNER_PASSWORD=<كلمة مرور المالك التجريبي من سجل الخادم>
 ```
 
-بناء iOS يحتاج macOS وXcode وحساب مطور Apple:
+## إصدار Google Play
 
-```bash
-flutter build ios --dart-define=API_BASE_URL=https://alaq.site
-```
+1. أنشئ مفتاح التوقيع مرة واحدة واحفظه في مكان آمن خارج المشروع (فقدانه يمنع تحديث التطبيق):
+
+   ```powershell
+   keytool -genkey -v -keystore C:\keys\ons-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   ```
+
+2. أنشئ `android/key.properties` (مستبعد من git):
+
+   ```properties
+   storeFile=C:/keys/ons-upload.jks
+   storePassword=...
+   keyAlias=upload
+   keyPassword=...
+   ```
+
+3. ارفع رقم الإصدار في `pubspec.yaml` مع كل تحديث (`1.0.0+1` ثم `1.0.1+2`...)، ثم:
+
+   ```powershell
+   flutter build appbundle --release
+   ```
+
+   الملف: `build/app/outputs/bundle/release/app-release.aab`.
+
+بدون `key.properties` يوقَّع الإصدار بمفتاح التطوير ولا يقبله Google Play.
+
+## iOS
+
+يحتاج macOS وXcode وحساب Apple Developer. من نفس الكود: `flutter build ipa --release`، ثم الرفع عبر Transporter أو Xcode.
+
+## السياسات والشروط
+
+تُكتب في لوحة الإدارة («المستندات القانونية») ويقرأها التطبيق من `/api/legal-documents`، فيظهر أي تعديل فورًا دون تحديث التطبيق. لكل مستند صفحة عامة على الموقع، مثل `https://alaq.site/legal/privacy-policy`، وهي الرابط المطلوب في Google Play وApp Store.

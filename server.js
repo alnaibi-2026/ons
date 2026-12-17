@@ -12,7 +12,9 @@ import { sendEmail, sendEmailOtp, sendTwilioSms } from './messaging.js';
 import { backupDatabase } from './database-backup.js';
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
-import { findPublicVenue, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath } from './public-pages.js';
+import {
+  findPublicVenue, legalKeyFromPath, renderLegalPage, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath,
+} from './public-pages.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
@@ -1986,6 +1988,11 @@ export async function createRiwaqApp({
     };
     if (pathname === '/robots.txt') return send(200, 'text/plain', renderRobots(origin));
     if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin));
+    const legalKey = legalKeyFromPath(pathname);
+    if (legalKey) {
+      const settings = loadPlatformSettings(db);
+      return send(200, 'text/html', renderLegalPage(legalKey, loadLegalDocuments(db)[legalKey], { platformName: settings.platform_name }));
+    }
     const venueId = venueIdFromPath(pathname);
     if (!venueId) return false;
     const html = await readFile(path.join(ROOT, 'index.html'), 'utf8');

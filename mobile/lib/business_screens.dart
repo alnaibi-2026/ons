@@ -1,0 +1,588 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'app_state.dart';
+import 'customer_screens.dart';
+import 'format.dart';
+import 'widgets.dart';
+
+const _heldHelp = 'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.';
+
+String _path(String collection, dynamic id, String action) => '/api/$collection/${Uri.encodeComponent(text(id))}/$action';
+
+Future<void> _pickAndToggleDate(BuildContext context, AppState state, String path, {required bool blocked}) async {
+  final now = DateTime.now();
+  final picked = await showDatePicker(
+    context: context,
+    initialDate: now.add(const Duration(days: 1)),
+    firstDate: now,
+    lastDate: now.add(const Duration(days: 730)),
+    helpText: blocked ? 'اختر يومًا لإغلاقه' : 'اختر يومًا لإتاحته',
+  );
+  if (picked == null) return;
+  await state.act(() => state.api.put(path, {'date': isoDate(picked), 'blocked': blocked}),
+      success: blocked ? 'أُغلق التاريخ أمام الحجوزات.' : 'أصبح التاريخ متاحًا.');
+}
+
+class BlockedDates extends StatelessWidget {
+  const BlockedDates({super.key, required this.state, required this.dates, required this.path});
+
+  final AppState state;
+  final List<String> dates;
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = isoDate(DateTime.now());
+    final upcoming = dates.where((date) => date.compareTo(today) >= 0).toList()..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (upcoming.isEmpty) const Text('لا توجد أيام مغلقة.', style: TextStyle(color: muted)),
+        for (final date in upcoming)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.block, color: bad, size: 20),
+            title: Text(dateLabel(date)),
+            trailing: TextButton(
+              onPressed: () => state.act(() => state.api.put(path, {'date': date, 'blocked': false}), success: 'أصبح التاريخ متاحًا.'),
+              child: const Text('إتاحة'),
+            ),
+          ),
+        const SizedBox(height: 6),
+        OutlinedButton.icon(
+          onPressed: () => _pickAndToggleDate(context, state, path, blocked: true),
+          icon: const Icon(Icons.event_busy),
+          label: const Text('إغلاق يوم'),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------- Venue owner ----------------
+
+List<Widget> ownerBookingActions(BuildContext context, AppState state, Map<String, dynamic> booking) {
+  final status = text(booking['status']);
+  final canDecideDeposit = status == 'confirmed' && booking['payment_status'] == 'paid' && booking['deposit_status'] == 'awaiting_owner';
+  final canReviewPayment = booking['payment_method'] == 'bank_transfer' && booking['payment_review_status'] == 'pending_review';
+  return [
+    if (status == 'pending') ...[
+      FilledButton(
+        onPressed: () async {
+          if (await confirmDialog(context, 'قبول الطلب', 'سيُطلب من العميل إتمام الدفع لتأكيد الحجز.', action: 'قبول')) {
+            await state.act(() => state.api.post(_path('bookings', booking['id'], 'approve')), success: 'قُبل الطلب وبانتظار دفع العميل.');
+          }
+        },
+        child: const Text('قبول'),
+      ),
+      OutlinedButton(
+        onPressed: () async {
+          final values = await formDialog(context, 'رفض الطلب', [const FieldSpec('reason', 'سبب الرفض', lines: 3, minLength: 5)], action: 'رفض');
+          if (values == null) return;
+          await state.act(() => state.api.post(_path('bookings', booking['id'], 'reject'), {'reason': values['reason']}), success: 'رُفض الطلب.');
+        },
+        child: const Text('رفض'),
+      ),
+    ],
+    if (canReviewPayment) ...[
+      FilledButton(
+        onPressed: () async {
+          if (await confirmDialog(context, 'قبول إيصال التحويل', 'تأكد من وصول المبلغ إلى حسابك قبل القبول.', action: 'قبول الإيصال')) {
+            await state.act(() => state.api.post(_path('bookings', booking['id'], 'verify-payment')), success: 'تأكد الحجز.');
+          }
+        },
+        child: const Text('قبول الإيصال'),
+      ),
+      OutlinedButton(
+        onPressed: () async {
+          final values = await formDialog(context, 'رفض الإيصال', [const FieldSpec('reason', 'السبب', lines: 3, minLength: 5)], action: 'رفض');
+          if (values == null) return;
+          await state.act(() => state.api.post(_path('bookings', booking['id'], 'reject-payment'), {'reason': values['reason']}), success: 'رُفض الإيصال.');
+        },
+        child: const Text('رفض الإيصال'),
+      ),
+    ],
+    if (canDecideDeposit) ...[
+      FilledButton(
+        onPressed: () async {
+          if (await confirmDialog(context, 'إرجاع التأمين', 'تؤكد سلامة القاعة بعد المناسبة، فيُعاد التأمين إلى العميل.', action: 'موافقة')) {
+            await state.act(() => state.api.post(_path('bookings', booking['id'], 'deposit-owner'), {'decision': 'approve'}),
+                success: 'سُجلت موافقتك على إرجاع التأمين.');
+          }
+        },
+        child: const Text('إرجاع التأمين'),
+      ),
+      OutlinedButton(
+        onPressed: () async {
+          final values = await formDialog(context, 'الاعتراض على التأمين', [
+            FieldSpec('amount', 'قيمة الضرر (حتى ${money(booking['deposit'], booking['currency'])})', number: true),
+            const FieldSpec('reason', 'السبب', lines: 3, minLength: 5),
+          ], action: 'إرسال الاعتراض', note: 'يتوقف إرجاع التأمين حتى تقرر الإدارة.');
+          if (values == null) return;
+          await state.act(
+            () => state.api.post(_path('bookings', booking['id'], 'deposit-owner'),
+                {'decision': 'object', 'amount': double.parse(values['amount']!), 'reason': values['reason']}),
+            success: 'أُرسل اعتراضك إلى الإدارة.',
+          );
+        },
+        child: const Text('اعتراض على التأمين'),
+      ),
+    ],
+  ];
+}
+
+class OwnerBookingsTab extends StatefulWidget {
+  const OwnerBookingsTab({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  State<OwnerBookingsTab> createState() => _OwnerBookingsTabState();
+}
+
+class _OwnerBookingsTabState extends State<OwnerBookingsTab> {
+  String _filter = 'open';
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final userId = state.user?['id'];
+    final all = state.bookings.where((booking) => booking['owner_id'] == userId).toList();
+    final bookings = all.where((booking) {
+      if (_filter == 'all') return true;
+      if (_filter == 'open') {
+        return ['pending', 'awaiting_payment'].contains(booking['status']) || booking['deposit_status'] == 'awaiting_owner'
+            || booking['payment_review_status'] == 'pending_review';
+      }
+      return booking['status'] == _filter;
+    }).toList();
+    const filters = {'open': 'بحاجة لإجراء', 'confirmed': 'مؤكدة', 'all': 'الكل'};
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Wrap(spacing: 8, children: [
+            for (final entry in filters.entries)
+              ChoiceChip(label: Text(entry.value), selected: _filter == entry.key, onSelected: (_) => setState(() => _filter = entry.key)),
+          ]),
+          const SizedBox(height: 12),
+          if (bookings.isEmpty) const EmptyState('لا توجد طلبات هنا', detail: 'ستظهر الطلبات الجديدة هنا تلقائيًا.'),
+          for (final booking in bookings)
+            VenueBookingCard(state: state, booking: booking, showCustomer: true, actions: ownerBookingActions(context, state, booking)),
+        ],
+      ),
+    );
+  }
+}
+
+class OwnerVenuesTab extends StatelessWidget {
+  const OwnerVenuesTab({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final venues = state.venues.where((venue) => venue['owner_id'] == state.user?['id']).toList();
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (venues.isEmpty) const EmptyState('لا توجد قاعات مرتبطة بحسابك', icon: Icons.apartment_outlined),
+          for (final venue in venues)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    NetImage(state.api, text(venue['image']), height: 140),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            Expanded(child: Text(text(venue['name']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                            StatusChip(text(venue['status']), label: switch (venue['status']) {
+                              'active' => 'منشورة',
+                              'review' => 'قيد المراجعة',
+                              _ => 'متوقفة',
+                            }),
+                          ]),
+                          const SizedBox(height: 6),
+                          InfoRow('السعر الأساسي', money(venue['price'])),
+                          InfoRow('السعة', '${venue['capacity']} ضيف'),
+                          if (numberOf(venue['deposit']) > 0) InfoRow('التأمين', money(venue['deposit'])),
+                          const SectionTitle('الأيام المغلقة'),
+                          BlockedDates(
+                            state: state,
+                            dates: (venue['blocked_dates'] as List? ?? const []).map((date) => '$date').toList(),
+                            path: _path('venues', venue['id'], 'unavailable-dates'),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton.icon(
+                            onPressed: () => launchUrl(Uri.parse(apiBaseUrl), mode: LaunchMode.externalApplication),
+                            icon: const Icon(Icons.open_in_new, size: 18),
+                            label: const Text('تعديل بيانات القاعة وصورها من الموقع'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class OwnerBalancesTab extends StatelessWidget {
+  const OwnerBalancesTab({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final balances = listOf(state.data['payoutBalances']);
+    final payouts = listOf(state.data['ownerPayouts']);
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (balances.isEmpty) const EmptyState('لا توجد مستحقات بعد', icon: Icons.account_balance_wallet_outlined),
+          for (final balance in balances)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: BalanceCard(title: text(balance['venue']), rows: [
+                ('المستحق', balance['earned']),
+                ('موقوف مؤقتًا', balance['held']),
+                ('حُوّل إليك', balance['transferred']),
+                ('المتبقي للتحويل', balance['remaining']),
+              ]),
+            ),
+          if (balances.isNotEmpty) const Text(_heldHelp, style: TextStyle(color: muted, fontSize: 12)),
+          if (payouts.isNotEmpty) const SectionTitle('التحويلات'),
+          for (final payout in payouts)
+            Card(
+              child: ListTile(
+                title: Text(money(payout['amount'], payout['currency'])),
+                subtitle: Text('${payout['venue']} · ${dateLabel(payout['transfer_date'])}${text(payout['reference']).isEmpty ? '' : '\nالمرجع: ${payout['reference']}'}'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------- Service provider ----------------
+
+List<Widget> providerBookingActions(BuildContext context, AppState state, Map<String, dynamic> booking) {
+  if (booking['status'] != 'pending') return [];
+  return [
+    FilledButton(
+      onPressed: () async {
+        if (await confirmDialog(context, 'الموافقة على الطلب', 'سيُطلب من العميل إتمام الدفع.', action: 'موافقة')) {
+          await state.act(() => state.api.post(_path('service-bookings', booking['id'], 'approve')), success: 'تمت الموافقة على الطلب.');
+        }
+      },
+      child: const Text('موافقة'),
+    ),
+    OutlinedButton(
+      onPressed: () async {
+        if (await confirmDialog(context, 'رفض الطلب', 'سيُبلغ العميل برفض الطلب.', action: 'رفض', danger: true)) {
+          await state.act(() => state.api.post(_path('service-bookings', booking['id'], 'reject')), success: 'رُفض الطلب.');
+        }
+      },
+      child: const Text('رفض'),
+    ),
+  ];
+}
+
+class ProviderBookingsTab extends StatelessWidget {
+  const ProviderBookingsTab({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final bookings = state.serviceBookings.where((booking) => booking['provider_id'] == state.user?['id']).toList();
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (bookings.isEmpty) const EmptyState('لا توجد طلبات خدمات بعد'),
+          for (final booking in bookings) ServiceBookingCard(booking: booking, actions: providerBookingActions(context, state, booking)),
+        ],
+      ),
+    );
+  }
+}
+
+class ProviderServicesTab extends StatelessWidget {
+  const ProviderServicesTab({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final services = state.services;
+    final categories = (state.data['providerCategories'] as List? ?? const []).map((item) => '$item').toList();
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FilledButton.icon(
+            onPressed: categories.isEmpty
+                ? null
+                : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ServiceEditPage(state: state, categories: categories))),
+            icon: const Icon(Icons.add),
+            label: const Text('إضافة خدمة'),
+          ),
+          if (categories.isEmpty)
+            const Padding(padding: EdgeInsets.only(top: 8), child: Text('لم تُعتمد أنواع خدماتك بعد من الإدارة.', style: TextStyle(color: muted))),
+          const SizedBox(height: 12),
+          if (services.isEmpty) const EmptyState('لم تُضف خدمات بعد', icon: Icons.room_service_outlined),
+          for (final service in services)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.all(14),
+                  title: Text(text(service['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${categoryLabel(service['category'])} · ${service['start']} – ${service['end']}\n'
+                      '${service['active'] == 1 || service['active'] == true ? 'نشطة' : 'متوقفة'}'),
+                  isThreeLine: true,
+                  trailing: Text(money(service['price']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
+                  onTap: () => Navigator.push(
+                      context, MaterialPageRoute(builder: (_) => ServiceEditPage(state: state, categories: categories, service: service))),
+                ),
+              ),
+            ),
+          const SectionTitle('الأيام التي لا تعمل فيها'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: BlockedDates(
+                state: state,
+                dates: (state.data['providerUnavailableDates'] as List? ?? const []).map((date) => '$date').toList(),
+                path: '/api/provider/unavailable-dates',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ServiceEditPage extends StatefulWidget {
+  const ServiceEditPage({super.key, required this.state, required this.categories, this.service});
+
+  final AppState state;
+  final List<String> categories;
+  final Map<String, dynamic>? service;
+
+  @override
+  State<ServiceEditPage> createState() => _ServiceEditPageState();
+}
+
+class _ServiceEditPageState extends State<ServiceEditPage> {
+  final _form = GlobalKey<FormState>();
+  late final Map<String, TextEditingController> _fields;
+  late String _category;
+  late String _policy;
+  late bool _active;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = widget.service ?? {};
+    _fields = {
+      for (final key in ['name', 'description', 'vehicle_type', 'decoration_package', 'start', 'end'])
+        key: TextEditingController(text: text(service[key])),
+      'price': TextEditingController(text: service['price'] == null ? '' : text(service['price'])),
+      'cancellation_days': TextEditingController(text: text(service['cancellation_days'] ?? 1)),
+    };
+    _category = widget.categories.contains(service['category']) ? text(service['category']) : widget.categories.first;
+    _policy = service['cancellation_policy'] == 'deadline' ? 'deadline' : 'non_refundable';
+    _active = service.isEmpty || service['active'] == 1 || service['active'] == true;
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _fields.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _pickTime(String key) async {
+    final parts = _fields[key]!.text.split(':');
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: parts.length == 2
+          ? TimeOfDay(hour: int.tryParse(parts[0]) ?? 17, minute: int.tryParse(parts[1]) ?? 0)
+          : const TimeOfDay(hour: 17, minute: 0),
+    );
+    if (picked == null) return;
+    setState(() => _fields[key]!.text = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}');
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() => _busy = true);
+    final service = widget.service;
+    final body = {
+      for (final key in ['name', 'description', 'vehicle_type', 'decoration_package', 'start', 'end']) key: _fields[key]!.text.trim(),
+      'category': _category,
+      'price': double.parse(_fields['price']!.text.trim()),
+      'cancellation_policy': _policy,
+      'cancellation_days': int.tryParse(_fields['cancellation_days']!.text.trim()) ?? 1,
+      'active': _active,
+    };
+    final ok = await widget.state.act(
+      () => service == null
+          ? widget.state.api.post('/api/provider/services', body)
+          : widget.state.api.patch('/api/provider/services/${Uri.encodeComponent(text(service['id']))}', body),
+      success: 'حُفظت الخدمة.',
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ok) Navigator.pop(context);
+  }
+
+  Widget _field(String key, String label, {bool number = false, int lines = 1, bool required = true}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextFormField(
+          controller: _fields[key],
+          maxLines: lines,
+          keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : null,
+          decoration: InputDecoration(labelText: label),
+          validator: (value) {
+            final input = (value ?? '').trim();
+            if (required && input.isEmpty) return 'هذا الحقل مطلوب';
+            if (number && input.isNotEmpty && (double.tryParse(input) ?? 0) <= 0) return 'أدخل رقمًا أكبر من صفر';
+            return null;
+          },
+        ),
+      );
+
+  Widget _time(String key, String label) => Expanded(
+        child: TextFormField(
+          controller: _fields[key],
+          readOnly: true,
+          onTap: () => _pickTime(key),
+          decoration: InputDecoration(labelText: label, suffixIcon: const Icon(Icons.schedule)),
+          validator: (value) => (value ?? '').isEmpty ? 'مطلوب' : null,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final cars = _category == 'wedding_cars';
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.service == null ? 'خدمة جديدة' : 'تعديل الخدمة')),
+      body: Form(
+        key: _form,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _field('name', 'اسم الخدمة أو الباقة'),
+            DropdownButtonFormField<String>(
+              initialValue: _category,
+              decoration: const InputDecoration(labelText: 'النوع'),
+              items: [for (final category in widget.categories) DropdownMenuItem(value: category, child: Text(categoryLabel(category)))],
+              onChanged: (value) => setState(() => _category = value ?? _category),
+            ),
+            const SizedBox(height: 12),
+            if (cars) ...[
+              _field('vehicle_type', 'نوع السيارة'),
+              _field('decoration_package', 'باقة الزينة'),
+            ],
+            _field('description', 'الوصف', lines: 3, required: false),
+            _field('price', 'السعر (ر.ع.)', number: true),
+            Row(children: [_time('start', 'البداية'), const SizedBox(width: 12), _time('end', 'النهاية')]),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _policy,
+              decoration: const InputDecoration(labelText: 'سياسة الإلغاء'),
+              items: const [
+                DropdownMenuItem(value: 'non_refundable', child: Text('غير قابل للاسترداد')),
+                DropdownMenuItem(value: 'deadline', child: Text('استرداد قبل الموعد بعدد أيام')),
+              ],
+              onChanged: (value) => setState(() => _policy = value ?? _policy),
+            ),
+            const SizedBox(height: 12),
+            if (_policy == 'deadline') _field('cancellation_days', 'عدد الأيام قبل الموعد', number: true),
+            SwitchListTile(
+              value: _active,
+              title: const Text('الخدمة نشطة وتظهر للعملاء'),
+              onChanged: (value) => setState(() => _active = value),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'جارٍ الحفظ…' : 'حفظ')),
+        ),
+      ),
+    );
+  }
+}
+
+class ProviderBalancesTab extends StatelessWidget {
+  const ProviderBalancesTab({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final balances = listOf(state.data['serviceBalances']);
+    final payouts = listOf(state.data['servicePayouts']);
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (balances.isEmpty) const EmptyState('لا توجد مستحقات بعد', icon: Icons.account_balance_wallet_outlined),
+          for (final balance in balances)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: BalanceCard(title: 'مستحقات الخدمات', rows: [
+                ('إجمالي المدفوع', balance['gross']),
+                ('عمولة المنصة', balance['commission']),
+                ('الصافي', balance['net']),
+                ('موقوف مؤقتًا', balance['held']),
+                ('حُوّل إليك', balance['transferred']),
+                ('المتبقي للتحويل', balance['remaining']),
+              ]),
+            ),
+          if (balances.isNotEmpty) const Text(_heldHelp, style: TextStyle(color: muted, fontSize: 12)),
+          if (payouts.isNotEmpty) const SectionTitle('التحويلات'),
+          for (final payout in payouts)
+            Card(
+              child: ListTile(
+                title: Text(money(payout['amount'], payout['currency'])),
+                subtitle: Text('${dateLabel(payout['transfer_date'])}${text(payout['reference']).isEmpty ? '' : '\nالمرجع: ${payout['reference']}'}'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

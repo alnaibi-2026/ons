@@ -1,19 +1,176 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ons_mobile/api.dart';
+import 'package:ons_mobile/app_state.dart';
+import 'package:ons_mobile/format.dart';
+import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() {
-  testWidgets('login page renders Anas branding and fields',
-      (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(const OnsApp());
-    await tester.pump(const Duration(seconds: 2));
+http.Response json(Object body, {int status = 200, Map<String, String> headers = const {}}) => http.Response.bytes(
+      utf8.encode(jsonEncode(body)),
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8', ...headers},
+    );
 
+Map<String, dynamic> bootstrap(String role) => {
+      'user': {'id': 'u1', 'name': 'سالم', 'email': 'salem@example.com', 'role': role, 'roles': ['customer', 'owner']},
+      'version': 'v1',
+      'paymentMode': 'sandbox',
+      'venues': [
+        {
+          'id': 'v1', 'name': 'قاعة اللؤلؤة', 'city': 'مسقط', 'capacity': 200, 'price': 300, 'deposit': 50, 'status': 'active',
+          'owner_id': 'u1', 'booking_start': '17:00', 'booking_end': '23:00', 'market_code': 'OM', 'blocked_dates': <String>[],
+          'packages': [
+            {'name': 'الأساسية', 'price': 300, 'includes': ['القاعة']}
+          ],
+        },
+      ],
+      'bookings': [
+        {
+          'id': 'RW-0001', 'venue': 'قاعة اللؤلؤة', 'venue_id': 'v1', 'owner_id': 'u1', 'customer_id': 'u2', 'customer': 'منى',
+          'status': 'pending', 'date': '2027-01-10', 'start': '17:00', 'end': '23:00', 'guests': 100, 'total': 345, 'currency': 'OMR',
+          'deposit': 50,
+        },
+      ],
+      'serviceBookings': <Object>[],
+      'providerServices': <Object>[],
+      'notifications': <Object>[],
+      'favorites': <Object>[],
+      'markets': [
+        {'code': 'OM', 'tax': 5, 'currency_code': 'OMR'}
+      ],
+    };
+
+void main() {
+  setUpAll(() => initializeDateFormatting('ar'));
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('keeps the session cookies and sends the CSRF token on changes', () async {
+    final seen = <http.BaseRequest>[];
+    final api = OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        seen.add(request);
+        if (request.url.path == '/api/auth/login') {
+          return json({'user': {'id': 'u1'}, 'csrf': 'token-1'}, headers: {
+            'set-cookie': 'riwaq_session=abc%2F1; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800; Secure,'
+                'riwaq_csrf=token-1; SameSite=Strict; Path=/; Max-Age=604800; Secure',
+          });
+        }
+        if (request.url.path == '/api/auth/logout') {
+          return json({'ok': true}, headers: {
+            'set-cookie': 'riwaq_session=; HttpOnly; Path=/; Max-Age=0,riwaq_csrf=; Path=/; Max-Age=0',
+          });
+        }
+        return json({'ok': true});
+      }),
+    );
+    await api.post('/api/auth/login', {'email': 'a@b.c', 'password': 'x'});
+    expect(api.hasSession, isTrue);
+
+    await api.get('/api/bootstrap');
+    expect(seen.last.headers['Cookie'], 'riwaq_session=abc%2F1; riwaq_csrf=token-1');
+    expect(seen.last.headers.containsKey('X-CSRF-Token'), isFalse);
+
+    await api.post('/api/bookings/RW-1/approve');
+    expect(seen.last.headers['X-CSRF-Token'], 'token-1');
+
+    final restored = OnsApi(baseUrl: 'https://example.test', client: MockClient((_) async => json({})));
+    await restored.restore();
+    expect(restored.hasSession, isTrue);
+
+    await api.post('/api/auth/logout');
+    expect(api.hasSession, isFalse);
+  });
+
+  test('turns server errors into readable messages and forgets an expired session', () async {
+    SharedPreferences.setMockInitialValues({'ons_cookies': '{"riwaq_session":"old","riwaq_csrf":"c"}'});
+    final api = OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((_) async => json({'error': 'انتهت الجلسة', 'code': 'unauthorized'}, status: 401)),
+    );
+    await api.restore();
+    expect(api.hasSession, isTrue);
+    await expectLater(api.get('/api/bootstrap'), throwsA(isA<ApiError>().having((e) => e.message, 'message', 'انتهت الجلسة')));
+    expect(api.hasSession, isFalse);
+  });
+
+  testWidgets('shows the sign-in screen when there is no session', (tester) async {
+    final state = AppState(OnsApi(baseUrl: 'https://example.test', client: MockClient((_) async => json({'passwordMinLength': 8}))));
+    await tester.pumpWidget(OnsApp(state: state));
+    await tester.runAsync(state.start);
+    await tester.pumpAndSettle();
     expect(find.text('أنس'), findsOneWidget);
     expect(find.text('البريد الإلكتروني'), findsOneWidget);
-    expect(find.text('كلمة المرور'), findsOneWidget);
-    expect(find.byType(FilledButton), findsOneWidget);
-    expect(find.byType(OutlinedButton), findsOneWidget);
+    expect(find.text('دخول'), findsOneWidget);
+  });
+
+  testWidgets('a customer sees venues, and an owner can switch to their requests', (tester) async {
+    var role = 'customer';
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/auth/role') {
+          role = (jsonDecode(request.body) as Map)['role'] as String;
+          return json({'user': bootstrap(role)['user'], 'csrf': 'c'});
+        }
+        if (request.url.path == '/api/bootstrap') return json(bootstrap(role));
+        return json({});
+      }),
+    ));
+    await tester.pumpWidget(OnsApp(state: state));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': bootstrap('customer')['user']});
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
+    expect(find.text('حجوزاتي'), findsOneWidget);
+
+    await tester.runAsync(() => state.switchRole('owner'));
+    await tester.pumpAndSettle();
+    expect(find.text('قاعاتي'), findsOneWidget);
+    expect(find.text('منى'), findsOneWidget);
+    expect(find.text('قبول'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('shows the legal documents the admin published, and says which are not published', (tester) async {
+    final api = OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((_) async => json({
+            'documents': {
+              'privacy-policy': {
+                'updated_at': '2026-12-17T10:00:00Z',
+                'sections': [
+                  {'heading': 'من نحن', 'body': 'الجهة المشغلة: شركة أنس'}
+                ],
+              },
+            },
+          })),
+    );
+    await tester.pumpWidget(MaterialApp(home: LegalListPage(api: api)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text('لم تنشره الإدارة بعد'), findsNWidgets(3));
+    await tester.tap(find.text('سياسة الخصوصية'));
+    await tester.pumpAndSettle();
+    expect(find.text('من نحن'), findsOneWidget);
+    expect(find.text('الجهة المشغلة: شركة أنس'), findsOneWidget);
+  });
+
+  test('uses the service types and names the admin set', () {
+    applyCategoryTypes([
+      {'key': 'photography', 'name': 'تصوير المناسبات', 'active': true},
+      {'key': 'hospitality', 'name': 'الضيافة', 'active': false},
+    ]);
+    expect(categoryLabel('photography'), 'تصوير المناسبات');
+    expect(providerCategories.keys, ['photography']);
   });
 }

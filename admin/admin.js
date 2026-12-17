@@ -1284,8 +1284,9 @@ function payments() {
 
 function legal() {
   const docs = state.data.legalDocuments || {};
-  return `${head('المستندات القانونية')}${panel('', table(['المستند', 'آخر تحديث', ''], Object.entries(LEGAL_DOCS).map(([key, title]) =>
-    `<tr><td>${h(title)}</td><td>${docs[key] ? h(String(docs[key].updated_at).slice(0, 10)) : 'لم يُنشر بعد'}</td><td>${btn('تحرير', 'edit-legal', { key })}</td></tr>`)))}`;
+  // Each document has a public page (for the app stores and visitors) on the main site.
+  return `${head('المستندات القانونية')}${panel('', table(['المستند', 'آخر تحديث', 'الرابط العام', ''], Object.entries(LEGAL_DOCS).map(([key, title]) =>
+    `<tr><td>${h(title)}</td><td>${docs[key] ? h(String(docs[key].updated_at).slice(0, 10)) : 'لم يُنشر بعد'}</td><td><a href="/legal/${h(key)}" target="_blank" rel="noopener" dir="ltr">${h(globalThis.location?.origin || "")}/legal/${h(key)}</a></td><td>${btn('تحرير', 'edit-legal', { key })}</td></tr>`)))}`;
 }
 
 function settings() {

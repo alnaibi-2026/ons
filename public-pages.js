@@ -54,3 +54,37 @@ export function renderSitemap(db, origin) {
 
 // The API stays crawlable because search engines need it to render a venue page.
 export const renderRobots = (origin) => `User-agent: *\nDisallow: /admin\n\nSitemap: ${origin}/sitemap.xml\n`;
+
+export const LEGAL_TITLES = {
+  'privacy-policy': 'سياسة الخصوصية',
+  terms: 'الشروط والأحكام للمستخدم',
+  'owner-terms': 'الشروط والأحكام لأصحاب القاعات',
+  disclaimer: 'إخلاء المسؤولية',
+};
+
+const LEGAL_PATH = /^\/legal\/([a-z-]{1,40})$/;
+export const legalKeyFromPath = (pathname) => {
+  const key = LEGAL_PATH.exec(pathname)?.[1] || '';
+  return Object.hasOwn(LEGAL_TITLES, key) ? key : '';
+};
+
+/**
+ * A plain public page for a legal document as the admin saved it, so the
+ * stores and visitors have a fixed link. Text is escaped, never run as HTML.
+ */
+export function renderLegalPage(key, document, { platformName }) {
+  const title = `${LEGAL_TITLES[key]} · ${platformName}`;
+  const paragraphs = (text) => String(text ?? '').split(/\n{2,}/)
+    .map((block) => `<p>${escapeHtml(block).replace(/\n/g, '<br>')}</p>`).join('');
+  const body = document?.sections?.length
+    ? document.sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2>${paragraphs(section.body)}</section>`).join('')
+    : '<p>لم تنشر الإدارة هذا المستند بعد.</p>';
+  const updated = /^\d{4}-\d{2}-\d{2}/.test(document?.updated_at || '') ? `<p class="updated">آخر تحديث: ${document.updated_at.slice(0, 10)}</p>` : '';
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>body{margin:0;background:#faf6f4;color:#38252d;font-family:system-ui,Tahoma,sans-serif;line-height:1.9}
+main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{color:#59172e;font-size:1.7rem}h2{font-size:1.15rem;margin-top:28px}
+.updated{color:#83777a;font-size:.9rem}a{color:#59172e}</style></head>
+<body><main><h1>${escapeHtml(LEGAL_TITLES[key])}</h1>${updated}${body}<p><a href="/">${escapeHtml(platformName)}</a></p></main></body></html>`;
+}

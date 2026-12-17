@@ -1,0 +1,72 @@
+import 'package:intl/intl.dart' as intl;
+
+String text(dynamic value) => value == null ? '' : '$value';
+
+double numberOf(dynamic value) {
+  if (value is num) return value.toDouble();
+  return double.tryParse('$value') ?? 0;
+}
+
+List<Map<String, dynamic>> listOf(dynamic value) =>
+    value is List ? value.whereType<Map>().map((item) => Map<String, dynamic>.from(item)).toList() : [];
+
+String money(dynamic amount, [dynamic currency]) {
+  final value = numberOf(amount);
+  final code = text(currency).isEmpty ? 'OMR' : text(currency);
+  final symbol = code == 'OMR' ? 'ر.ع.' : code;
+  return '${intl.NumberFormat('#,##0.###', 'en').format(value)} $symbol';
+}
+
+/// Arabic date names keep Western digits, matching prices and times in the app.
+String latinDigits(String value) =>
+    value.replaceAllMapped(RegExp('[\u0660-\u0669]'), (match) => '${match.group(0)!.codeUnitAt(0) - 0x0660}');
+
+String dateLabel(dynamic value) {
+  final raw = text(value);
+  if (raw.length < 10) return raw.isEmpty ? '—' : raw;
+  final date = DateTime.tryParse(raw.substring(0, 10));
+  if (date == null) return raw;
+  return latinDigits(intl.DateFormat('EEEE d MMMM y', 'ar').format(date));
+}
+
+String dateTimeLabel(dynamic value) {
+  final date = DateTime.tryParse(text(value));
+  if (date == null) return text(value);
+  return latinDigits(intl.DateFormat('d MMM y · h:mm a', 'ar').format(date.toLocal()));
+}
+
+String isoDate(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+const bookingStatuses = {
+  'pending': 'بانتظار الموافقة',
+  'awaiting_payment': 'بانتظار الدفع',
+  'confirmed': 'حجز مؤكد',
+  'rejected': 'مرفوض',
+  'cancelled': 'ملغي',
+};
+
+String statusLabel(dynamic status) => bookingStatuses[text(status)] ?? text(status);
+
+/// Service types; replaced by the names and order the admin sets (providerCategoryTypes).
+final Map<String, String> providerCategories = {
+  'photography': 'التصوير',
+  'hospitality': 'الضيافة',
+  'wedding_cars': 'تأجير سيارات الأفراح وتزيينها',
+};
+
+void applyCategoryTypes(dynamic types) {
+  final active = listOf(types).where((type) => type['active'] != false && text(type['key']).isNotEmpty).toList();
+  if (active.isEmpty) return;
+  providerCategories
+    ..clear()
+    ..addEntries(active.map((type) => MapEntry(text(type['key']), text(type['name']))));
+}
+
+String categoryLabel(dynamic key) => providerCategories[text(key)] ?? text(key);
+
+const roleLabels = {
+  'customer': 'عميل',
+  'owner': 'صاحب قاعة',
+  'provider': 'مقدم خدمة',
+};

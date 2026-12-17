@@ -1,0 +1,246 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'app_state.dart';
+import 'format.dart';
+import 'widgets.dart';
+
+const reviewCategories = {
+  'staff_interaction': 'الموظفين والتعامل',
+  'facilities_services': 'المرافق والخدمات',
+  'cleanliness': 'النظافة',
+  'location': 'الموقع',
+  'photo_accuracy': 'مطابقة الصور للواقع',
+  'owner_response_time': 'سرعة استجابة صاحب القاعة',
+};
+
+String _path(String collection, dynamic id, String action) => '/api/$collection/${Uri.encodeComponent(text(id))}/$action';
+
+bool _cancellable(Map<String, dynamic> booking) =>
+    booking['cancellation_allowed'] != false && booking['cancellation_allowed'] != 0;
+
+/// The customer may object from the event start until 48 hours after it ends.
+bool canDispute(Map<String, dynamic> booking, String userId) {
+  if (booking['customer_id'] != userId || booking['status'] != 'confirmed' || booking['payment_status'] != 'paid') return false;
+  if (booking['payment_method'] == 'bank_transfer' || text(booking['dispute_status']).isNotEmpty) return false;
+  DateTime? at(String time) => DateTime.tryParse('${booking['date']}T$time:00+04:00');
+  final start = at(text(booking['start']));
+  final end = at(text(booking['end']));
+  if (start == null || end == null) return false;
+  final now = DateTime.now();
+  return !now.isBefore(start) && now.isBefore(end.add(const Duration(hours: 48)));
+}
+
+Future<void> payBooking(BuildContext context, AppState state, Map<String, dynamic> booking, {bool service = false}) async {
+  final collection = service ? 'service-bookings' : 'bookings';
+  final amount = service ? booking['price'] : booking['total'];
+  if (state.liveCard) {
+    final ok = await confirmDialog(context, 'الدفع عبر ثواني',
+        'ستنتقل إلى صفحة ثواني الآمنة لدفع ${money(amount, booking['currency'])} بالبطاقة. بعد إتمام الدفع أغلق الصفحة وارجع إلى التطبيق.',
+        action: 'متابعة للدفع');
+    if (!ok) return;
+    try {
+      final result = await state.api.post(_path(collection, booking['id'], 'thawani-checkout'));
+      if (result['paid'] == true) {
+        await state.reload();
+        state.onMessage?.call('اكتمل الدفع وتأكد الحجز.');
+        return;
+      }
+      state.pendingPayments.add(service ? 'service:${booking['id']}' : text(booking['id']));
+      final opened = await launchUrl(Uri.parse(text(result['url'])), mode: LaunchMode.inAppBrowserView);
+      if (!opened) {
+        state.pendingPayments.clear();
+        state.onMessage?.call('تعذر فتح صفحة الدفع.', error: true);
+      }
+    } catch (failure) {
+      state.onMessage?.call('$failure', error: true);
+    }
+    return;
+  }
+  final ok = await confirmDialog(context, 'دفع تجريبي', 'هذا دفع تجريبي بقيمة ${money(amount, booking['currency'])} ولا يخصم أي مبلغ حقيقي.',
+      action: 'ادفع تجريبيًا');
+  if (!ok) return;
+  await state.act(
+    () => state.api.post(_path(collection, booking['id'], 'pay'), service ? {} : {'payment_method': 'digital_wallet'}),
+    success: 'تم الدفع وتأكد الحجز.',
+  );
+}
+
+Future<void> cancelBooking(BuildContext context, AppState state, Map<String, dynamic> booking, {bool service = false}) async {
+  final policy = booking['cancellation_policy'] == 'deadline'
+      ? 'يُسترد المبلغ إذا كان الإلغاء قبل الموعد بـ${booking['cancellation_days']} أيام على الأقل.'
+      : 'الإيجار غير قابل للاسترداد بعد الدفع.';
+  final deposit = !service && numberOf(booking['deposit']) > 0 ? ' يُعاد التأمين كاملًا عند الإلغاء قبل الموعد.' : '';
+  final ok = await confirmDialog(context, 'إلغاء الحجز', '$policy$deposit', action: 'تأكيد الإلغاء', danger: true);
+  if (!ok) return;
+  await state.act(() => state.api.post(_path(service ? 'service-bookings' : 'bookings', booking['id'], 'cancel')), success: 'أُلغي الحجز.');
+}
+
+Future<void> disputeBooking(BuildContext context, AppState state, Map<String, dynamic> booking, {bool service = false}) async {
+  final values = await formDialog(context, 'الاعتراض على الحجز', [
+    const FieldSpec('reason', 'ما المشكلة؟', lines: 4, minLength: 10),
+  ], action: 'إرسال الاعتراض', note: 'تتوقف المستحقات حتى تراجع الإدارة اعتراضك. يمكن إرسال اعتراض واحد فقط للحجز.');
+  if (values == null) return;
+  await state.act(
+    () => state.api.post(_path(service ? 'service-bookings' : 'bookings', booking['id'], 'dispute'), {'reason': values['reason']}),
+    success: 'أُرسل اعتراضك إلى الإدارة.',
+  );
+}
+
+Future<void> reviewVenueBooking(BuildContext context, AppState state, Map<String, dynamic> booking) async {
+  try {
+    await state.api.get(_path('bookings', booking['id'], 'review-eligibility'));
+  } catch (failure) {
+    state.onMessage?.call('$failure', error: true);
+    return;
+  }
+  if (!context.mounted) return;
+  final criteria = <String, int>{};
+  final message = TextEditingController();
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialog) => AlertDialog(
+        title: const Text('قيّم تجربتك'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final entry in reviewCategories.entries) ...[
+                Text(entry.value),
+                StarPicker(value: criteria[entry.key] ?? 0, onChanged: (value) => setDialog(() => criteria[entry.key] = value)),
+              ],
+              TextField(controller: message, maxLength: 500, maxLines: 3, decoration: const InputDecoration(labelText: 'تعليقك (اختياري)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: criteria.length == reviewCategories.length ? () => Navigator.pop(context, true) : null,
+            child: const Text('إرسال التقييم'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (saved != true) return;
+  await state.act(
+    () => state.api.post('/api/venues/${Uri.encodeComponent(text(booking['venue_id']))}/reviews',
+        {'booking_id': booking['id'], 'criteria': criteria, 'message': message.text.trim()}),
+    success: 'شكرًا لك! سُجل تقييمك.',
+  );
+}
+
+Future<void> reviewServiceBooking(BuildContext context, AppState state, Map<String, dynamic> booking) async {
+  var rating = 0;
+  final message = TextEditingController();
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialog) => AlertDialog(
+        title: const Text('تقييم الخدمة'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          StarPicker(value: rating, onChanged: (value) => setDialog(() => rating = value)),
+          TextField(controller: message, maxLength: 500, maxLines: 3, decoration: const InputDecoration(labelText: 'تعليقك (اختياري)')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: rating > 0 ? () => Navigator.pop(context, true) : null, child: const Text('إرسال')),
+        ],
+      ),
+    ),
+  );
+  if (saved != true) return;
+  await state.act(
+    () => state.api.post(_path('service-bookings', booking['id'], 'review'), {'rating': rating, 'message': message.text.trim()}),
+    success: 'شكرًا لك! سُجل تقييمك.',
+  );
+}
+
+class StarPicker extends StatelessWidget {
+  const StarPicker({super.key, required this.value, required this.onChanged});
+
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var star = 1; star <= 5; star++)
+          IconButton(
+            tooltip: '$star',
+            onPressed: () => onChanged(star),
+            icon: Icon(star <= value ? Icons.star_rounded : Icons.star_outline_rounded, color: gold, size: 30),
+          ),
+      ],
+    );
+  }
+}
+
+/// Customer actions for a venue booking.
+List<Widget> customerVenueActions(BuildContext context, AppState state, Map<String, dynamic> booking) {
+  final userId = text(state.user?['id']);
+  final status = text(booking['status']);
+  final latitude = booking['venue_latitude'];
+  final longitude = booking['venue_longitude'];
+  return [
+    if (status == 'awaiting_payment')
+      FilledButton.icon(onPressed: () => payBooking(context, state, booking), icon: const Icon(Icons.payment), label: const Text('ادفع الآن')),
+    if (status == 'confirmed' && latitude != null && longitude != null)
+      OutlinedButton.icon(
+        onPressed: () => launchUrl(Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude'),
+            mode: LaunchMode.externalApplication),
+        icon: const Icon(Icons.directions_outlined),
+        label: const Text('الاتجاهات'),
+      ),
+    if (status == 'confirmed' && booking['rating'] == null)
+      OutlinedButton.icon(onPressed: () => reviewVenueBooking(context, state, booking), icon: const Icon(Icons.star_outline), label: const Text('تقييم')),
+    if (canDispute(booking, userId))
+      OutlinedButton.icon(onPressed: () => disputeBooking(context, state, booking), icon: const Icon(Icons.report_outlined), label: const Text('اعتراض')),
+    if (_cancellable(booking) && (['pending', 'awaiting_payment'].contains(status) || status == 'confirmed' && numberOf(booking['deposit']) > 0))
+      TextButton(onPressed: () => cancelBooking(context, state, booking), child: const Text('إلغاء الحجز', style: TextStyle(color: bad))),
+  ];
+}
+
+/// Customer actions for a service booking.
+List<Widget> customerServiceActions(BuildContext context, AppState state, Map<String, dynamic> booking) {
+  final userId = text(state.user?['id']);
+  final status = text(booking['status']);
+  return [
+    if (status == 'awaiting_payment')
+      FilledButton.icon(
+          onPressed: () => payBooking(context, state, booking, service: true), icon: const Icon(Icons.payment), label: const Text('ادفع الآن')),
+    if (status == 'confirmed' && booking['rating'] == null)
+      OutlinedButton.icon(onPressed: () => reviewServiceBooking(context, state, booking), icon: const Icon(Icons.star_outline), label: const Text('تقييم')),
+    if (canDispute(booking, userId))
+      OutlinedButton.icon(
+          onPressed: () => disputeBooking(context, state, booking, service: true), icon: const Icon(Icons.report_outlined), label: const Text('اعتراض')),
+    if (_cancellable(booking) && ['pending', 'awaiting_payment', 'confirmed'].contains(status))
+      TextButton(onPressed: () => cancelBooking(context, state, booking, service: true), child: const Text('إلغاء الحجز', style: TextStyle(color: bad))),
+  ];
+}
+
+/// Shared summary lines for a booking's money and settlement state.
+List<Widget> settlementLines(Map<String, dynamic> booking) {
+  final currency = booking['currency'];
+  final dispute = text(booking['dispute_status']);
+  return [
+    if (numberOf(booking['refund_due']) > 0)
+      InfoRow(booking['refund_status'] == 'refunded' ? 'المبلغ المُرجع' : 'المبلغ المستحق إرجاعه', money(booking['refund_due'], currency)),
+    if (numberOf(booking['refund_amount']) > 0)
+      InfoRow(booking['refund_status'] == 'refunded' ? 'المبلغ المُرجع' : 'المبلغ المستحق إرجاعه', money(booking['refund_amount'], currency)),
+    if (dispute.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(
+          '${dispute == 'open' ? 'اعتراض بانتظار قرار الإدارة' : 'أُغلق الاعتراض'}: ${booking['dispute_reason'] ?? ''}'
+          '${text(booking['dispute_resolution']).isEmpty ? '' : '\nقرار الإدارة: ${booking['dispute_resolution']}'}',
+          style: const TextStyle(color: muted, fontSize: 13),
+        ),
+      ),
+  ];
+}
