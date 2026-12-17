@@ -66,7 +66,9 @@ export function createThawaniCheckout({
     }
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.success) {
-      log(`Thawani refused ${body ? 'POST' : 'GET'} ${path.split('?')[0]}: HTTP ${response.status}, code ${Number(result?.code) || 'none'}`);
+      // Thawani's own reason (description) says why; it carries no card or key data.
+      const reason = String(result?.description || result?.message || '').replace(/\s+/g, ' ').slice(0, 300);
+      log(`Thawani refused ${body ? 'POST' : 'GET'} ${path.split('?')[0]}: HTTP ${response.status}, code ${Number(result?.code) || 'none'}${reason ? `, reason: ${reason}` : ''}`);
       const error = new HttpError(502, 'رفضت خدمة ثواني الطلب. حاول لاحقًا أو تواصل مع الإدارة.', 'thawani_rejected');
       // A clear refusal means nothing happened; a server error or unreadable answer leaves the outcome unknown.
       error.refused = result?.success === false && response.status >= 400 && response.status < 500 && response.status !== 408;
