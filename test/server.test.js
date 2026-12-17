@@ -795,7 +795,7 @@ test('pending owners and providers require an administrator decision and approve
         bank_alias: 'قاعة سمير',
         bank_iban: '',
         account_holder_english: 'SAMIR HASSAN ALI',
-        venue_name_ar: 'قاعة سمير',
+        policy_answers: { 'vp-children': { allowed: true }, 'vp-pets': { allowed: false }, 'vp-cancellation': { allowed: true, days: 7 }, 'vp-change': { allowed: false } }, venue_name_ar: 'قاعة سمير',
         venue_name_en: 'Samir Venue',
         venue_description_ar: '',
         venue_description_en: '',
@@ -902,7 +902,7 @@ test('customers can apply for owner access and switch roles only after administr
   const application = {
     owner_type: 'individual', owner_full_name: 'سمير حسن علي', owner_phone: '+96891880022',
     bank_name: 'بنك ظفار', bank_account_number: '555000222', bank_alias: 'قاعة سمير', bank_iban: '',
-    account_holder_english: 'SAMIR HASSAN ALI', venue_name_ar: 'قاعة سمير', venue_name_en: 'Samir Venue',
+    account_holder_english: 'SAMIR HASSAN ALI', policy_answers: { 'vp-children': { allowed: true }, 'vp-pets': { allowed: false }, 'vp-cancellation': { allowed: true, days: 7 }, 'vp-change': { allowed: false } }, venue_name_ar: 'قاعة سمير', venue_name_en: 'Samir Venue',
     venue_description_ar: '', venue_description_en: '', property_email: 'venue-owner-property@example.test',
     license_number: 'LIC-OWN-001', contact_phone_1: '+96891880022', contact_phone_2: '',
     property_type: 'قاعة مناسبات', country: 'سلطنة عُمان', governorate: 'محافظة مسقط',
@@ -943,6 +943,12 @@ test('customers can apply for owner access and switch roles only after administr
   assert.ok(approvedDraft);
   assert.equal(approvedDraft.status, 'review');
   assert.equal(approvedDraft.setup_complete, 0);
+  // The owner's cancellation answer becomes the refund policy; the other answers are kept for customers.
+  assert.equal(approvedDraft.cancellation_policy, 'deadline');
+  assert.equal(approvedDraft.cancellation_days, 7);
+  assert.deepEqual(JSON.parse(approvedDraft.policy_answers), {
+    'vp-children': { allowed: true, days: null }, 'vp-pets': { allowed: false, days: null }, 'vp-change': { allowed: false, days: null },
+  });
   assert.equal(fixture.db.prepare('SELECT COUNT(*) AS n FROM venue_media WHERE venue_id=?').get(approvedDraft.id).n, 2);
   assert.equal((await customer.request('/api/bootstrap')).status, 200);
 
@@ -1035,7 +1041,7 @@ test('approved customer owners stay disabled after restart, stay assignable and 
     body: { application: {
       owner_type: 'individual', owner_full_name: 'سالم حسن علي', owner_phone: '+96891880033',
       bank_name: 'بنك ظفار', bank_account_number: '555000333', bank_alias: 'قاعة سالم', bank_iban: '',
-      account_holder_english: 'SALIM HASSAN ALI', venue_name_ar: 'قاعة سالم', venue_name_en: 'Salim Venue',
+      account_holder_english: 'SALIM HASSAN ALI', policy_answers: { 'vp-children': { allowed: true }, 'vp-pets': { allowed: false }, 'vp-cancellation': { allowed: true, days: 7 }, 'vp-change': { allowed: false } }, venue_name_ar: 'قاعة سالم', venue_name_en: 'Salim Venue',
       property_email: 'salim-venue@example.test', license_number: 'LIC-OWN-002', contact_phone_1: '+96891880033',
       property_type: 'قاعة مناسبات', country: 'سلطنة عُمان', governorate: 'محافظة مسقط', city: 'السيب',
       village: 'الموالح', latitude: 23.68, longitude: 58.18, venue_area: 900, rooms: 4, bathrooms: 6, amenities: 'مواقف',
@@ -3715,4 +3721,78 @@ test('venue uploads block submission and a discarded upload cannot revive a draf
   assert.equal(result.status, 409);
   assert.equal(result.body.code, 'venue_upload_cancelled');
   assert.equal(fixture.db.prepare('SELECT 1 FROM venue_edit_drafts WHERE venue_id=?').get(venue.id), undefined);
+});
+
+test('administrators manage venue policy items and owners must answer them', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const config = await fixture.client().request('/api/public-config');
+  assert.deepEqual(config.body.venuePolicyItems.map((item) => item.id), ['vp-children', 'vp-pets', 'vp-cancellation', 'vp-change']);
+
+  const created = await admin.request('/api/admin/venue-policy-items', {
+    method: 'POST', body: { label_ar: 'السماح بالتصوير', label_en: 'Photography allowed', kind: 'yes_no' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.items.at(-1).label_ar, 'السماح بالتصوير');
+  const edited = await admin.request(`/api/admin/venue-policy-items/${created.body.id}`, {
+    method: 'PATCH', body: { label_ar: 'السماح بالتصوير الاحترافي', kind: 'yes_no_days', position: 0 },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.items[0].id, created.body.id);
+  assert.equal(edited.body.items[0].kind, 'yes_no_days');
+
+  // The cancellation item drives refunds: its text can change, but it cannot be deleted, hidden or lose its days.
+  const renamed = await admin.request('/api/admin/venue-policy-items/vp-cancellation', {
+    method: 'PATCH', body: { label_ar: 'إمكانية إلغاء الحجز', kind: 'yes_no' },
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.items.find((item) => item.id === 'vp-cancellation').kind, 'yes_no_days');
+  assert.equal((await admin.request('/api/admin/venue-policy-items/vp-cancellation', { method: 'PATCH', body: { active: false } })).status, 400);
+  assert.equal((await admin.request('/api/admin/venue-policy-items/vp-cancellation', { method: 'DELETE' })).status, 400);
+  const deleted = await admin.request('/api/admin/venue-policy-items/vp-pets', { method: 'DELETE' });
+  assert.equal(deleted.status, 200);
+  assert.ok(!deleted.body.items.some((item) => item.id === 'vp-pets'));
+
+  const customer = fixture.client();
+  await customer.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'عميل بسياسات', email: 'policy-customer@example.test', password: 'customer-private-passphrase-2026', role: 'customer' },
+  });
+  const application = {
+    owner_type: 'individual', owner_full_name: 'سمير حسن علي', owner_phone: '+96891880022',
+    bank_name: 'بنك ظفار', bank_account_number: '555000222', bank_alias: 'قاعة سمير', bank_iban: '',
+    account_holder_english: 'SAMIR HASSAN ALI', venue_name_ar: 'قاعة سمير', venue_name_en: 'Samir Venue',
+    venue_description_ar: '', venue_description_en: '', property_email: 'policy-property@example.test',
+    license_number: 'LIC-POL-001', contact_phone_1: '+96891880022', contact_phone_2: '',
+    property_type: 'قاعة مناسبات', country: 'سلطنة عُمان', governorate: 'محافظة مسقط',
+    city: 'السيب', village: 'الموالح', latitude: 23.681234, longitude: 58.182345,
+    venue_area: 900, rooms: 4, bathrooms: 6, amenities: 'مواقف، ضيافة',
+  };
+  const apply = (policy_answers) => customer.request('/api/customer/owner-application', { method: 'POST', body: { application: { ...application, policy_answers } } });
+  const answers = {
+    [created.body.id]: { allowed: true, days: 2 }, 'vp-children': { allowed: false },
+    'vp-cancellation': { allowed: false }, 'vp-change': { allowed: true, days: 3 },
+  };
+  assert.equal((await apply({ ...answers, 'vp-change': undefined })).body.code, 'policy_answer_required');
+  assert.equal((await apply({ ...answers, 'vp-change': { allowed: true } })).body.code, 'invalid_policy_days');
+  assert.equal((await apply({ ...answers, 'vp-children': { allowed: 'yes' } })).body.code, 'invalid_policy_answers');
+  const submitted = await apply(answers);
+  assert.equal(submitted.status, 201, JSON.stringify(submitted.body));
+  const applicationId = fixture.db.prepare("SELECT id FROM owner_applications WHERE property_email='policy-property@example.test'").get().id;
+  assert.equal((await admin.request(`/api/admin/owner-applications/${applicationId}/approve`, { method: 'POST', body: {} })).status, 200);
+  const venue = fixture.db.prepare("SELECT * FROM venues WHERE name='قاعة سمير'").get();
+  assert.equal(venue.cancellation_policy, 'non_refundable');
+  assert.deepEqual(JSON.parse(venue.policy_answers)['vp-change'], { allowed: true, days: 3 });
+
+  // The admin edits answers directly; answering yes to cancellation sets the refund deadline.
+  const updated = await admin.request(`/api/venues/${venue.id}`, {
+    method: 'PATCH', body: { policy_answers: { 'vp-cancellation': { allowed: true, days: 10 }, 'vp-children': { allowed: true } } },
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  assert.equal(updated.body.venue.cancellation_policy, 'deadline');
+  assert.equal(updated.body.venue.cancellation_days, 10);
+  assert.deepEqual(updated.body.venue.policy_answers['vp-children'], { allowed: true, days: null });
+  assert.deepEqual(updated.body.venue.policy_answers['vp-change'], { allowed: true, days: 3 });
 });

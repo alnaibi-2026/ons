@@ -352,6 +352,18 @@ export function createSchema(db) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS venue_policy_items (
+      id TEXT PRIMARY KEY,
+      label_ar TEXT NOT NULL,
+      label_en TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL CHECK (kind IN ('yes_no','yes_no_days')),
+      system_key TEXT UNIQUE,
+      position INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS legal_documents (
       document_key TEXT PRIMARY KEY CHECK (document_key IN ('privacy-policy','terms','owner-terms','disclaimer')),
       sections TEXT NOT NULL,
@@ -510,6 +522,11 @@ export function createSchema(db) {
   for (const [table, definitions] of [
     ['owner_applications', [
       ['property_email', "TEXT NOT NULL DEFAULT ''"],
+      // Owner answers to the admin-managed venue policy items: {itemId: {allowed, days}}.
+      ['policy_answers', "TEXT NOT NULL DEFAULT '{}'"],
+    ]],
+    ['venues', [
+      ['policy_answers', "TEXT NOT NULL DEFAULT '{}'"],
     ]],
     // English version of each legal document, shown to users who chose English.
     ['legal_documents', [
@@ -553,6 +570,7 @@ export function createSchema(db) {
   if (!serviceReviewColumns.has('rejection_reason')) {
     db.exec("ALTER TABLE service_reviews ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''");
   }
+  seedVenuePolicyItems(db);
   db.exec('DROP TABLE IF EXISTS booking_messages');
   db.prepare(`DELETE FROM notifications WHERE title='رسالة جديدة عن حجزك'`).run();
   const venueTypeColumnNames = new Set(db.prepare('PRAGMA table_info(venue_types)').all().map((column) => column.name));
@@ -714,4 +732,18 @@ export function migrateProviderCategoryConstraints(db) {
   } finally {
     db.exec('PRAGMA foreign_keys=ON');
   }
+}
+
+// Default venue policy items. Seeded once; the admin can edit, reorder or delete them afterwards
+// (the cancellation item can be edited but not deleted, because it drives refunds).
+function seedVenuePolicyItems(db) {
+  const seeded = db.prepare("SELECT 1 FROM venue_policy_items WHERE system_key='cancellation'").get();
+  if (seeded) return;
+  const at = new Date().toISOString();
+  const insert = db.prepare(`INSERT OR IGNORE INTO venue_policy_items(id,label_ar,label_en,kind,system_key,position,active,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,1,?,?)`);
+  insert.run('vp-children', 'السماح بدخول الأطفال', 'Children allowed', 'yes_no', null, 1, at, at);
+  insert.run('vp-pets', 'اصطحاب الحيوانات الأليفة', 'Pets allowed', 'yes_no', null, 2, at, at);
+  insert.run('vp-cancellation', 'السماح بإلغاء الحجز', 'Booking cancellation allowed', 'yes_no_days', 'cancellation', 3, at, at);
+  insert.run('vp-change', 'السماح بتغيير موعد الحجز', 'Booking date change allowed', 'yes_no_days', null, 4, at, at);
 }

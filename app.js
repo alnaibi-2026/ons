@@ -740,6 +740,79 @@ function providerRegistrationFields(prefix = '') {
     </section>`;
 }
 
+// ---------- venue policy items ----------
+// The admin writes these items (children, pets, cancellation, ...); the owner answers each with yes or no,
+// and gives a number of days for "yes" when the item asks for it. The cancellation item is not kept with
+// the other answers: it becomes the venue's refund policy (yes = refund until N days before, no = non-refundable).
+function venuePolicyItems() {
+  return (state.data?.venuePolicyItems || state.venuePolicyItems || []).filter((item) => item.active !== false);
+}
+
+function policyItemLabel(item) {
+  return appLanguage() === 'en' && item.label_en ? item.label_en : item.label_ar;
+}
+
+function venuePolicyAnswer(item, venue) {
+  if (item.system_key === 'cancellation') {
+    return venue.cancellation_policy === 'deadline' ? { allowed: true, days: venue.cancellation_days } : { allowed: false, days: null };
+  }
+  return venue.policy_answers?.[item.id] || null;
+}
+
+function policyAnswerFieldsMarkup(venue = null) {
+  return venuePolicyItems().map((item) => {
+    const answer = venue ? venuePolicyAnswer(item, venue) : null;
+    const value = answer ? (answer.allowed ? 'yes' : 'no') : '';
+    const choice = `<label class="form-field"><span>${h(policyItemLabel(item))} <b>*</b></span><select name="policy__${h(item.id)}" data-policy-choice="${h(item.id)}" required><option value="">اختر</option><option value="yes" ${value === 'yes' ? 'selected' : ''}>نعم</option><option value="no" ${value === 'no' ? 'selected' : ''}>لا</option></select></label>`;
+    const days = item.kind === 'yes_no_days'
+      ? `<label class="form-field" data-policy-days-for="${h(item.id)}" ${value === 'yes' ? '' : 'hidden'}><span>المدة بالأيام قبل الموعد <b>*</b></span><input name="policy_days__${h(item.id)}" type="number" min="1" max="365" step="1" value="${h(answer?.days ?? '')}" /></label>`
+      : '';
+    return choice + days;
+  }).join('');
+}
+
+function policyAnswersSection(venue = null) {
+  return `<h3 class="form-field full">سياسات القاعة</h3><div class="form-field full policy-answer-grid" data-policy-fields>${policyAnswerFieldsMarkup(venue)}</div>`;
+}
+
+/** Moves the policy__ and policy_days__ form values out of fields into {itemId: {allowed, days}}. */
+function takePolicyAnswers(fields) {
+  const answers = {};
+  for (const key of Object.keys(fields)) {
+    if (!key.startsWith('policy__')) continue;
+    const id = key.slice('policy__'.length);
+    const value = fields[key];
+    if (value === 'yes' || value === 'no') {
+      answers[id] = { allowed: value === 'yes' };
+      const item = venuePolicyItems().find((entry) => entry.id === id);
+      if (value === 'yes' && item?.kind === 'yes_no_days') {
+        const days = Number(fields[`policy_days__${id}`]);
+        if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error(`حدد عدد الأيام لبند «${policyItemLabel(item)}» بين 1 و365.`);
+        answers[id].days = days;
+      }
+    }
+  }
+  for (const key of Object.keys(fields)) if (key.startsWith('policy__') || key.startsWith('policy_days__')) delete fields[key];
+  return answers;
+}
+
+/** Answered items other than cancellation, which the venue page already explains. */
+function venuePolicyAnswersMarkup(venue) {
+  return venuePolicyItems().filter((item) => item.system_key !== 'cancellation').map((item) => {
+    const answer = venuePolicyAnswer(item, venue);
+    if (!answer) return '';
+    const text = !answer.allowed ? 'غير مسموح' : item.kind === 'yes_no_days' && answer.days ? `مسموح حتى ${number(answer.days)} أيام قبل الموعد` : 'مسموح';
+    return `<div class="venue-policy-item"><strong>${h(policyItemLabel(item))}</strong><p>${h(text)}</p></div>`;
+  }).join('');
+}
+
+globalThis.document?.addEventListener?.('change', (event) => {
+  const select = event.target?.closest?.('[data-policy-choice]');
+  if (!select) return;
+  const days = select.form?.querySelector(`[data-policy-days-for="${CSS.escape(select.dataset.policyChoice)}"]`);
+  if (days) days.hidden = select.value !== 'yes';
+});
+
 function ownerRegistrationFields(prefix = '') {
   const id = (name) => prefix ? `${prefix}-${name}` : name;
   const markets = (state.data?.markets || []).filter((market) => market.active);
@@ -786,6 +859,7 @@ function ownerRegistrationFields(prefix = '') {
       ${renderFormField('عدد الغرف', 'rooms', '', { type: 'number', min: 0, required: true })}
       ${renderFormField('عدد دورات المياه', 'bathrooms', '', { type: 'number', min: 1, required: true })}
       ${renderFormField('مرافق أخرى', 'amenities', '', { required: true })}
+      ${policyAnswersSection()}
       <label class="form-field full"><span>صور القاعة (حتى 8 صور)</span><input name="venue_images" type="file" accept="image/jpeg,image/png,image/webp" multiple /><small class="help-text">أرفق صورًا واضحة للقاعة لمساعدة الإدارة في مراجعة طلبك. JPEG أو PNG أو WebP، حتى 2 ميغابايت للصورة.</small></label>
     </section>`;
 }
@@ -1823,6 +1897,7 @@ async function openOwnerApplication() {
     onSubmit: async (form) => {
       const application = Object.fromEntries(form.entries());
       delete application.venue_images;
+      application.policy_answers = takePolicyAnswers(application);
       application.images = await ownerApplicationImages(form.getAll('venue_images'));
       await api('/api/customer/owner-application', { method: 'POST', body: { application } });
       const status = await api('/api/customer/owner-application');
@@ -2788,7 +2863,7 @@ function openVenueDetails(venue) {
     eyebrow: `${h(venue.type)} · ${h(location)}`,
     wide: true,
     venueDetail: true,
-    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة عبر ثواني أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
+    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section><section class="venue-detail-block"><h3>مرفقات القاعة</h3>${documents}</section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة عبر ثواني أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}${venuePolicyAnswersMarkup(venue)}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
     buttons: isOwnVenue(venue) ? [{ label: 'إغلاق', action: 'close' }]
       : [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
@@ -3108,11 +3183,12 @@ function addOrEditVenue(venue = null) {
   ];
   const packageEditor = `<section class="venue-package-editor form-field full"><div class="section-heading"><div><h2>باقات القاعة</h2><p>حدد اسم كل باقة وسعرها والخدمات التي تشملها.</p></div><button class="button button-soft button-small" type="button" id="add-venue-package" ${packages.length >= 5 ? 'disabled' : ''}>+ إضافة باقة</button></div><div id="venue-package-list">${packages.slice(0, 5).map((item, index) => venuePackageEditorRow(item, index)).join('')}</div></section>`;
   const bookingTimes = `${renderFormField('وقت دخول العميل', 'booking_start', venue?.booking_start || '', { type: 'time' })}${renderFormField('وقت خروج العميل', 'booking_end', venue?.booking_end || '', { type: 'time' })}<p class="help-text form-field full">حدد الوقتين في اليوم نفسه؛ سيظهران للعميل دون إمكانية تعديلهما.</p>`;
+  const cancellationItem = venuePolicyItems().some((item) => item.system_key === 'cancellation');
   const depositField = `${renderFormField('مبلغ التأمين', 'deposit', venue?.deposit ?? 0, { type: 'number', min: 0, max: 1000000, step: 0.01 })}
-    <label class="form-field"><span>سياسة استرداد الإيجار عند الإلغاء</span><select name="cancellation_policy"><option value="non_refundable" ${venue?.cancellation_policy !== 'deadline' ? 'selected' : ''}>غير قابل للاسترداد</option><option value="deadline" ${venue?.cancellation_policy === 'deadline' ? 'selected' : ''}>استرداد كامل قبل الموعد بفترة محددة</option></select></label>
-    ${renderFormField('الحد الأدنى للأيام قبل الموعد', 'cancellation_days', venue?.cancellation_days ?? 1, { type: 'number', min: 1, max: 365, step: 1 })}
+    ${cancellationItem ? '' : `<label class="form-field"><span>سياسة استرداد الإيجار عند الإلغاء</span><select name="cancellation_policy"><option value="non_refundable" ${venue?.cancellation_policy !== 'deadline' ? 'selected' : ''}>غير قابل للاسترداد</option><option value="deadline" ${venue?.cancellation_policy === 'deadline' ? 'selected' : ''}>استرداد كامل قبل الموعد بفترة محددة</option></select></label>
+    ${renderFormField('الحد الأدنى للأيام قبل الموعد', 'cancellation_days', venue?.cancellation_days ?? 1, { type: 'number', min: 1, max: 365, step: 1 })}`}
     <p class="help-text form-field full">يسري الإعداد على الحجوزات الجديدة التي تشمل تأمينًا. التأمين يُعاد كاملًا عند الإلغاء قبل بدء الموعد، والإيجار غير المسترد يستحقه المالك بعد الرسوم.${paymentText(' الدفع والإرجاع محاكاة فقط.', '')}</p>`;
-  const policyFields = `<label class="form-field full"><span>سياسات القاعة</span><textarea name="policies" maxlength="2000" placeholder="مثل قواعد الضيافة واستخدام المرافق.">${h(venue?.policies || '')}</textarea></label>`;
+  const policyFields = `${policyAnswersSection(venue)}<label class="form-field full"><span>ملاحظات إضافية عن سياسات القاعة</span><textarea name="policies" maxlength="2000" placeholder="مثل قواعد الضيافة واستخدام المرافق.">${h(venue?.policies || '')}</textarea></label>`;
   const adminFields = state.user.role === 'admin'
     ? `<div class="form-field"><span>رقم القاعة الإلكتروني</span><strong dir="ltr">${h(venue?.venue_number || 'يُنشأ تلقائيًا عند الحفظ')}</strong></div>${renderFormField('رقم الترخيص', 'license_number', venue?.license_number || '', { required: false })}<label class="form-field full"><span>سياسة تعديل الحجز</span><textarea name="change_policy" maxlength="1000">${h(venue?.change_policy || '')}</textarea></label><label class="form-field full"><span>معلومات التقسيط (للعرض فقط)</span><textarea name="installment_details" maxlength="500" placeholder="تظهر للعميل كمعلومة، ولا تفعّل تقسيطًا داخل النظام.">${h(venue?.installment_details || '')}</textarea></label>`
     : '';
@@ -3166,8 +3242,11 @@ function addOrEditVenue(venue = null) {
       data.booking_start = String(form.get('booking_start') || '');
       data.booking_end = String(form.get('booking_end') || '');
       data.deposit = Number(form.get('deposit'));
-      data.cancellation_policy = String(form.get('cancellation_policy'));
-      data.cancellation_days = Number(form.get('cancellation_days'));
+      if (form.get('cancellation_policy') !== null) {
+        data.cancellation_policy = String(form.get('cancellation_policy'));
+        data.cancellation_days = Number(form.get('cancellation_days'));
+      }
+      data.policy_answers = takePolicyAnswers(typeof form.entries === 'function' ? Object.fromEntries(form.entries()) : {});
       data.policies = String(form.get('policies') || '').trim();
       if (state.user.role === 'admin') {
         data.license_number = String(form.get('license_number') || '').trim();
@@ -4183,6 +4262,7 @@ async function registerWithOtp(channel, identifier, code, pendingData = {}) {
   let application;
   if (pendingData.role === 'owner') {
     const { venue_images: selectedImages = [], ...ownerFields } = pendingData;
+    ownerFields.policy_answers = takePolicyAnswers(ownerFields);
     application = { ...ownerFields, images: await ownerApplicationImages(Array.isArray(selectedImages) ? selectedImages : [selectedImages]) };
   } else if (pendingData.role === 'provider') {
     application = pendingData;
@@ -4290,6 +4370,14 @@ async function initializeOneSignal() {
     const nameChanged = state.platformName !== config.platformName && typeof config.platformName === 'string';
     if (nameChanged) state.platformName = config.platformName;
     state.supportEmail = typeof config.supportEmail === 'string' ? config.supportEmail : '';
+    state.venuePolicyItems = Array.isArray(config.venuePolicyItems) ? config.venuePolicyItems : [];
+    // A signup form drawn before the items arrived gets them now; hidden owner fields stay disabled.
+    document.querySelectorAll('[data-policy-fields]').forEach((container) => {
+      if (container.children.length) return;
+      container.innerHTML = policyAnswerFieldsMarkup();
+      const off = Boolean(container.closest('[data-owner-fields]')?.hidden);
+      container.querySelectorAll('input,select').forEach((field) => { field.disabled = off; });
+    });
     const brand = document.querySelector('.brand-copy strong');
     if (brand) brand.textContent = state.platformName;
     if (!localStorage.getItem('ons.language') && ['ar', 'en'].includes(config.defaultLanguage)) {

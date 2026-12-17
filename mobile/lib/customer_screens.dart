@@ -177,6 +177,9 @@ class VenueDetailPage extends StatelessWidget {
                               : venue['cancellation_policy'] == 'deadline'
                                   ? 'استرداد قبل الموعد بـ${venue['cancellation_days']} أيام'
                                   : 'الإيجار غير مسترد'),
+                          for (final row in venuePolicyRows(
+                              (state.data['venuePolicyItems'] ?? state.config['venuePolicyItems']) as List? ?? const [], venue))
+                            InfoRow(row.key, row.value),
                         ]),
                       ),
                     ),

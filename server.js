@@ -294,6 +294,47 @@ function validateCancellationPolicy(policy, days) {
   return { policy, days };
 }
 
+/** Venue policy items the admin manages (children, pets, cancellation, ...), in display order. */
+function loadVenuePolicyItems(db, { includeInactive = false } = {}) {
+  return db.prepare(`SELECT id,label_ar,label_en,kind,system_key,position,active FROM venue_policy_items
+    ${includeInactive ? '' : 'WHERE active=1'} ORDER BY position,created_at`).all()
+    .map((item) => ({ ...item, system_key: item.system_key || '', active: Boolean(item.active) }));
+}
+
+/**
+ * Checks the owner's answers to the policy items: {itemId: {allowed: boolean, days?: number}}.
+ * The cancellation item is not stored with the answers; it becomes the venue's refund policy.
+ * With required, every active item needs an answer (signup); otherwise missing items are left out.
+ */
+function validatePolicyAnswers(db, raw, { required = false } = {}) {
+  httpErrorIf(raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw)),
+    400, 'إجابات سياسات القاعة غير صالحة.', 'invalid_policy_answers');
+  const input = raw || {};
+  const answers = {};
+  let cancellation = null;
+  for (const item of loadVenuePolicyItems(db)) {
+    const answer = input[item.id];
+    if (answer === undefined || answer === null) {
+      httpErrorIf(required, 400, `أجب عن بند «${item.label_ar}» في سياسات القاعة.`, 'policy_answer_required');
+      continue;
+    }
+    httpErrorIf(typeof answer !== 'object' || typeof answer.allowed !== 'boolean',
+      400, `اختر نعم أو لا لبند «${item.label_ar}».`, 'invalid_policy_answers');
+    let days = null;
+    if (item.kind === 'yes_no_days' && answer.allowed) {
+      days = Number(answer.days);
+      httpErrorIf(!Number.isSafeInteger(days) || days < 1 || days > 365,
+        400, `حدد عدد الأيام لبند «${item.label_ar}» بين 1 و365.`, 'invalid_policy_days');
+    }
+    if (item.system_key === 'cancellation') {
+      cancellation = answer.allowed ? { policy: 'deadline', days } : { policy: 'non_refundable', days: 1 };
+    } else {
+      answers[item.id] = { allowed: answer.allowed, days };
+    }
+  }
+  return { answers, cancellation };
+}
+
 function localDateTime(timeZone, date) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -329,6 +370,7 @@ function venueFromRow(row) {
     latitude: row.latitude === null ? null : Number(row.latitude),
     longitude: row.longitude === null ? null : Number(row.longitude),
     features: safeJson(row.features),
+    policy_answers: safeJson(row.policy_answers, {}) || {},
     packages: Number(row.setup_complete) === 0
       ? []
       : Array.isArray(packages) && packages.length ? packages : defaultVenuePackages(row.price),
@@ -914,15 +956,19 @@ function createOwnerVenueDraft(db, application, createdAt = now()) {
     WHERE application_id=? ORDER BY created_at,id`).all(application.id);
   const venueId = `v-${randomId(12)}`;
   const features = application.amenities.split(/[,،]/).map((item) => item.trim()).filter(Boolean);
+  const policy = safeJson(application.policy_answers, {}) || {};
+  const cancellation = policy.cancellation || { policy: 'non_refundable', days: 1 };
   db.prepare(`INSERT INTO venues(
     id,venue_number,license_number,governorate,name,city,area,capacity,price,packages,latitude,longitude,
-    type,features,market_code,owner_id,status,image_path,setup_complete,bank_name,bank_account_name,bank_iban,created_at,updated_at
-  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    type,features,market_code,owner_id,status,image_path,setup_complete,bank_name,bank_account_name,bank_iban,created_at,updated_at,
+    policy_answers,cancellation_policy,cancellation_days
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     venueId, nextVenueNumber(db), application.license_number, application.governorate,
     application.venue_name_ar, application.city, application.village, 1, 1, '[]',
     application.latitude, application.longitude, application.property_type, JSON.stringify(features),
     'OM', application.user_id, 'review', media[0]?.path || null, 0,
     application.bank_name, application.account_holder_english, application.bank_iban, createdAt, createdAt,
+    JSON.stringify(policy.answers || {}), cancellation.policy, cancellation.days,
   );
   const insertMedia = db.prepare(`INSERT INTO venue_media(id,venue_id,kind,name,path,mime_type,size,created_at)
     VALUES(?,?,'image',?,?,?,?,?)`);
@@ -1025,8 +1071,8 @@ async function insertOwnerApplication(db, userId, application, createdAt, images
       id,user_id,owner_type,owner_full_name,phone,bank_name,bank_account_number,bank_alias,bank_iban,
       account_holder_english,venue_name_ar,venue_name_en,venue_description_ar,venue_description_en,property_email,
       license_number,contact_phone_1,contact_phone_2,property_type,country,governorate,city,village,map_url,
-      latitude,longitude,venue_area,rooms,bathrooms,amenities,status,created_at
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      latitude,longitude,venue_area,rooms,bathrooms,amenities,policy_answers,status,created_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(user_id) DO UPDATE SET
       owner_type=excluded.owner_type,owner_full_name=excluded.owner_full_name,phone=excluded.phone,
       bank_name=excluded.bank_name,bank_account_number=excluded.bank_account_number,bank_alias=excluded.bank_alias,
@@ -1039,7 +1085,7 @@ async function insertOwnerApplication(db, userId, application, createdAt, images
       city=excluded.city,village=excluded.village,map_url=excluded.map_url,
       latitude=excluded.latitude,longitude=excluded.longitude,venue_area=excluded.venue_area,
       rooms=excluded.rooms,bathrooms=excluded.bathrooms,amenities=excluded.amenities,
-      status='pending',rejection_reason='',created_at=excluded.created_at,reviewed_at=NULL`).run(
+      policy_answers=excluded.policy_answers,status='pending',rejection_reason='',created_at=excluded.created_at,reviewed_at=NULL`).run(
       applicationId, userId, application.owner_type, application.owner_full_name, application.phone,
       application.bank_name, application.bank_account_number, application.bank_alias, application.bank_iban,
       application.account_holder_english, application.venue_name_ar, application.venue_name_en,
@@ -1048,7 +1094,7 @@ async function insertOwnerApplication(db, userId, application, createdAt, images
       application.property_type, application.country, application.governorate, application.city,
       application.village, application.map_url, application.latitude, application.longitude,
       application.venue_area, application.rooms, application.bathrooms, application.amenities,
-      'pending', createdAt,
+      JSON.stringify(application.policy_answers || { answers: {}, cancellation: null }), 'pending', createdAt,
     );
     return db.prepare('SELECT id FROM owner_applications WHERE user_id=?').get(userId).id;
   });
@@ -1100,7 +1146,7 @@ const VENUE_EDIT_FIELDS = [
   'cancellation_policy', 'cancellation_days', 'booking_start', 'booking_end',
   'packages', 'latitude', 'longitude', 'features', 'policies', 'offer_title',
   'offer_description', 'offer_expires_at', 'bank_name', 'bank_account_name', 'bank_iban',
-  'image_path', 'setup_complete',
+  'image_path', 'setup_complete', 'policy_answers',
 ];
 
 function venueEditSnapshot(db, venue) {
@@ -1580,6 +1626,7 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
     legalDocuments: loadLegalDocuments(db),
     platformSettings: user.role === 'admin' ? loadPlatformSettings(db) : undefined,
     providerCategoryTypes: loadProviderCategoryTypes(db),
+    venuePolicyItems: loadVenuePolicyItems(db, { includeInactive: user.role === 'admin' }),
   };
 }
 
@@ -2047,6 +2094,7 @@ export async function createRiwaqApp({
             && process.env.RIWAQ_ALLOW_DEMO_PROVIDER === 'true'
           : false,
         phoneLoginEnabled: false,
+        venuePolicyItems: loadVenuePolicyItems(db),
       });
     }
 
@@ -2175,6 +2223,7 @@ export async function createRiwaqApp({
       let providerApplication = null;
       if (body.role === 'owner' && body.application) {
         ownerApplication = validateOwnerApplication(body.application);
+        ownerApplication.policy_answers = validatePolicyAnswers(db, body.application.policy_answers, { required: true });
         ownerApplicationImages = validateOwnerApplicationImages(body.application.images || []);
       }
       if (body.role === 'provider' && body.application) {
@@ -2529,6 +2578,7 @@ export async function createRiwaqApp({
         httpErrorIf(existing?.status === 'approved' || hasUserRole(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role, 'owner'),
           409, 'تمت الموافقة على حسابك كصاحب قاعة بالفعل.', 'owner_already_approved');
         const application = validateOwnerApplication(body.application || body);
+        application.policy_answers = validatePolicyAnswers(db, (body.application || body).policy_answers, { required: true });
         const images = validateOwnerApplicationImages(body.application?.images || []);
         const createdAt = getNow().toISOString();
         await insertOwnerApplication(db, user.id, application, createdAt, images, uploadsDirectory);
@@ -3430,6 +3480,51 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { ok: true });
     }
 
+    if (pathname === '/api/admin/venue-policy-items' || pathname.startsWith('/api/admin/venue-policy-items/')) {
+      requireRole(user, ['admin']);
+      const itemId = pathname.split('/')[4] || '';
+      const readItem = (body, existing) => {
+        const labelAr = validateText(body.label_ar ?? existing?.label_ar, 'نص البند بالعربية', { min: 2, max: 120 });
+        const labelEn = validateText(body.label_en ?? existing?.label_en ?? '', 'نص البند بالإنجليزية', { min: 0, max: 120 });
+        // The cancellation item always asks for days: its answer sets the refund deadline.
+        const kind = existing?.system_key ? existing.kind : body.kind ?? existing?.kind;
+        httpErrorIf(!['yes_no', 'yes_no_days'].includes(kind), 400, 'نوع البند غير صالح.', 'invalid_policy_kind');
+        const position = body.position === undefined ? existing?.position : Number(body.position);
+        httpErrorIf(position !== undefined && (!Number.isSafeInteger(position) || position < 0 || position > 1000),
+          400, 'ترتيب البند غير صالح.', 'invalid_position');
+        httpErrorIf(body.active !== undefined && typeof body.active !== 'boolean', 400, 'حالة البند غير صالحة.', 'invalid_active');
+        const active = body.active === undefined ? existing?.active ?? 1 : body.active ? 1 : 0;
+        httpErrorIf(existing?.system_key && !active, 400, 'بند الإلغاء مرتبط بالاسترداد ولا يمكن إيقافه.', 'system_policy_item');
+        return { labelAr, labelEn, kind, position, active };
+      };
+      if (method === 'POST' && !itemId) {
+        const item = readItem(await readJson(req));
+        const id = `vp-${randomId(10)}`;
+        const position = item.position ?? Number(db.prepare('SELECT COALESCE(MAX(position),0)+1 AS n FROM venue_policy_items').get().n);
+        const at = getNow().toISOString();
+        db.prepare(`INSERT INTO venue_policy_items(id,label_ar,label_en,kind,system_key,position,active,created_at,updated_at)
+          VALUES(?,?,?,?,NULL,?,?,?,?)`).run(id, item.labelAr, item.labelEn, item.kind, position, item.active, at, at);
+        saveAudit(db, user.id, `إضافة بند سياسة القاعات «${item.labelAr}»`);
+        return jsonResponse(res, 201, { id, items: loadVenuePolicyItems(db, { includeInactive: true }) });
+      }
+      const existing = itemId ? db.prepare('SELECT * FROM venue_policy_items WHERE id=?').get(itemId) : null;
+      httpErrorIf(itemId && !existing, 404, 'البند غير موجود.', 'not_found');
+      if (method === 'PATCH' && existing) {
+        const item = readItem(await readJson(req), existing);
+        db.prepare('UPDATE venue_policy_items SET label_ar=?,label_en=?,kind=?,position=?,active=?,updated_at=? WHERE id=?')
+          .run(item.labelAr, item.labelEn, item.kind, item.position, item.active, getNow().toISOString(), existing.id);
+        saveAudit(db, user.id, `تعديل بند سياسة القاعات «${item.labelAr}»`);
+        return jsonResponse(res, 200, { items: loadVenuePolicyItems(db, { includeInactive: true }) });
+      }
+      if (method === 'DELETE' && existing) {
+        httpErrorIf(Boolean(existing.system_key), 400, 'بند الإلغاء مرتبط بالاسترداد ولا يمكن حذفه؛ يمكنك تعديل نصه فقط.', 'system_policy_item');
+        db.prepare('DELETE FROM venue_policy_items WHERE id=?').run(existing.id);
+        saveAudit(db, user.id, `حذف بند سياسة القاعات «${existing.label_ar}»`);
+        return jsonResponse(res, 200, { items: loadVenuePolicyItems(db, { includeInactive: true }) });
+      }
+      throw new HttpError(405, 'الطريقة غير مدعومة.', 'method_not_allowed');
+    }
+
     if (method === 'POST' && pathname === '/api/venue-types') {
       requireRole(user, ['admin']);
       const body = await readJson(req);
@@ -3970,7 +4065,9 @@ export async function createRiwaqApp({
       const capacity = Number(body.capacity);
       const price = Number(body.price);
       const deposit = body.deposit === undefined ? 0 : validateVenueDeposit(body.deposit);
-      const cancellation = validateCancellationPolicy(body.cancellation_policy ?? 'non_refundable', body.cancellation_days ?? 1);
+      const policyAnswers = validatePolicyAnswers(db, body.policy_answers);
+      const cancellation = policyAnswers.cancellation
+        || validateCancellationPolicy(body.cancellation_policy ?? 'non_refundable', body.cancellation_days ?? 1);
       const bookingTimes = validateVenueTimes(body.booking_start, body.booking_end);
       const packages = validateVenuePackages(body.packages, price);
       const startingPrice = body.packages === undefined ? price : Math.min(...packages.map((item) => item.price));
@@ -3991,11 +4088,12 @@ export async function createRiwaqApp({
       const status = user.role === 'admin'
         ? (body.status === 'inactive' ? 'inactive' : 'active')
         : settings.auto_approve_venues ? 'active' : 'review';
-      db.prepare(`INSERT INTO venues(id,venue_number,license_number,governorate,name,city,area,capacity,price,deposit,cancellation_policy,cancellation_days,booking_start,booking_end,packages,latitude,longitude,type,features,policies,change_policy,installment_details,market_code,owner_id,status,is_featured,offer_title,offer_description,offer_expires_at,bank_name,bank_account_name,bank_iban,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      db.prepare(`INSERT INTO venues(id,venue_number,license_number,governorate,name,city,area,capacity,price,deposit,cancellation_policy,cancellation_days,booking_start,booking_end,packages,latitude,longitude,type,features,policies,change_policy,installment_details,market_code,owner_id,status,is_featured,offer_title,offer_description,offer_expires_at,bank_name,bank_account_name,bank_iban,created_at,updated_at,policy_answers)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id, nextVenueNumber(db), licenseNumber, governorate, name, city, area, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, type, JSON.stringify(features), policies, changePolicy, installmentDetails, market.code,
         user.role === 'owner' ? user.id : null, status, promotion.isFeatured ? 1 : 0, promotion.offerTitle,
         promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, getNow().toISOString(), getNow().toISOString(),
+        JSON.stringify(policyAnswers.answers),
       );
       saveAudit(db, user.id, `تسجيل قاعة «${name}»`);
       notifyAdmins(db, 'طلب قاعة جديد', `${name} · ${city}`, 'notify_admin_new_venue');
@@ -4042,7 +4140,10 @@ export async function createRiwaqApp({
       const capacity = body.capacity === undefined ? venue.capacity : Number(body.capacity);
       const price = body.price === undefined ? venue.price : Number(body.price);
       const deposit = body.deposit === undefined ? venue.deposit : validateVenueDeposit(body.deposit);
-      const cancellation = validateCancellationPolicy(body.cancellation_policy ?? venue.cancellation_policy, body.cancellation_days ?? venue.cancellation_days);
+      const answered = body.policy_answers === undefined ? null : validatePolicyAnswers(db, body.policy_answers);
+      const policyAnswers = answered ? { ...(venue.policy_answers || {}), ...answered.answers } : (venue.policy_answers || {});
+      const cancellation = answered?.cancellation
+        || validateCancellationPolicy(body.cancellation_policy ?? venue.cancellation_policy, body.cancellation_days ?? venue.cancellation_days);
       const bookingTimes = validateVenueTimes(
         body.booking_start === undefined ? venue.booking_start : body.booking_start,
         body.booking_end === undefined ? venue.booking_end : body.booking_end,
@@ -4100,7 +4201,7 @@ export async function createRiwaqApp({
           name, governorate: location.governorate, city: location.city, area, type, capacity,
           price: startingPrice, deposit, cancellation_policy: cancellation.policy, cancellation_days: cancellation.days,
           booking_start: bookingTimes.start, booking_end: bookingTimes.end, packages,
-          latitude: coordinates.latitude, longitude: coordinates.longitude, features, policies,
+          latitude: coordinates.latitude, longitude: coordinates.longitude, features, policies, policy_answers: policyAnswers,
           offer_title: promotion.offerTitle, offer_description: promotion.offerDescription, offer_expires_at: promotion.offerExpiresAt,
           bank_name: bankName, bank_account_name: bankAccountName, bank_iban: bankIban, setup_complete: Boolean(setupComplete),
         }));
@@ -4108,9 +4209,9 @@ export async function createRiwaqApp({
         return jsonResponse(res, 200, { venue: venueEditView(venue, edit), edit_revision: edit.revision });
       }
       db.prepare(`UPDATE venues SET license_number=?,governorate=?,name=?,city=?,area=?,type=?,capacity=?,price=?,deposit=?,cancellation_policy=?,cancellation_days=?,booking_start=?,booking_end=?,packages=?,latitude=?,longitude=?,features=?,policies=?,change_policy=?,installment_details=?,owner_id=?,status=?,setup_complete=?,
-        is_featured=?,offer_title=?,offer_description=?,offer_expires_at=?,bank_name=?,bank_account_name=?,bank_iban=?,updated_at=? WHERE id=?`)
+        is_featured=?,offer_title=?,offer_description=?,offer_expires_at=?,bank_name=?,bank_account_name=?,bank_iban=?,policy_answers=?,updated_at=? WHERE id=?`)
         .run(licenseNumber, location.governorate, name, location.city, area, type, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, JSON.stringify(features), policies, changePolicy, installmentDetails, ownerId, status, setupComplete,
-          promotion.isFeatured ? 1 : 0, promotion.offerTitle, promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, getNow().toISOString(), venue.id);
+          promotion.isFeatured ? 1 : 0, promotion.offerTitle, promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, JSON.stringify(policyAnswers), getNow().toISOString(), venue.id);
       if (user.role === 'owner') syncOwnerApplicationVenueMedia(db, venue.id);
       saveAudit(db, user.id, `تحديث قاعة «${name}»`);
       return jsonResponse(res, 200, { venue: venueFromRow(db.prepare('SELECT * FROM venues WHERE id=?').get(venue.id)) });
@@ -4144,11 +4245,14 @@ export async function createRiwaqApp({
         } else {
           httpErrorIf(action === 'approve' && edit.status !== 'pending', 409, 'لم تعد التعديلات جاهزة للمراجعة.', 'venue_edit_changed');
           if (action === 'approve') {
+            // Drafts saved before policy answers existed have none; treat them as unchanged.
+            if (edit.base.fields.policy_answers === undefined) edit.base.fields.policy_answers = venue.policy_answers;
+            if (edit.draft.fields.policy_answers === undefined) edit.draft.fields.policy_answers = venue.policy_answers;
             httpErrorIf(JSON.stringify(venueEditSnapshot(db, venue)) !== JSON.stringify(edit.base), 409,
               'تغيرت بيانات القاعة المنشورة منذ إرسال التعديلات. ارفض الطلب واطلب من المالك إعادة إرساله.', 'venue_edit_conflict');
             const values = VENUE_EDIT_FIELDS.map((key) => {
               const value = edit.draft.fields[key];
-              return ['features', 'packages'].includes(key) ? JSON.stringify(value) : key === 'setup_complete' ? Number(value) : value;
+              return ['features', 'packages', 'policy_answers'].includes(key) ? JSON.stringify(value) : key === 'setup_complete' ? Number(value) : value;
             });
             db.prepare(`UPDATE venues SET ${VENUE_EDIT_FIELDS.map((key) => `${key}=?`).join(',')},updated_at=? WHERE id=?`)
               .run(...values, getNow().toISOString(), venue.id);

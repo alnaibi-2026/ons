@@ -383,7 +383,7 @@ const PAGE_GROUPS = [
   ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
   ['المالية', [['payouts', 'التحويلات المالية'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
-  ['الإعدادات', [['types', 'أنواع القاعات'], ['legal', 'المستندات القانونية'], ['settings', 'إعدادات النظام']]],
+  ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
 
@@ -402,6 +402,7 @@ const ICONS = {
   audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   types: '<path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/>',
   legal: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/>',
+  policies: '<path d="M5 4h14v16H5zM8 9l1.5 1.5L12 8M8 15l1.5 1.5L12 14M14 9h3M14 15h3"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -422,6 +423,85 @@ const livePayments = () => state.data?.paymentMode === 'live';
 const thawaniPayment = (bookingId) => (state.data?.thawaniPayments || []).find((item) => item.booking_id === bookingId && item.status === 'paid');
 
 const GATEWAYS = { thawani: 'ثواني', custom: 'مخصص' };
+// ---------- venue policy items ----------
+// The admin writes the items; owners answer yes or no (and days for "yes" when the item asks for them).
+// The cancellation item (system_key "cancellation") is stored as the venue's refund policy, not in policy_answers.
+const POLICY_KINDS = { yes_no: 'نعم / لا', yes_no_days: 'نعم / لا مع عدد الأيام' };
+
+function policyAnswerOf(item, venue) {
+  if (item.system_key === 'cancellation') {
+    return venue.cancellation_policy === 'deadline' ? { allowed: true, days: venue.cancellation_days } : { allowed: false, days: null };
+  }
+  return venue.policy_answers?.[item.id] || null;
+}
+
+function policyAnswerText(item, answer) {
+  if (!answer) return 'لم يُحدد';
+  if (!answer.allowed) return 'لا';
+  return item.kind === 'yes_no_days' && answer.days ? `نعم · قبل ${answer.days} يوم` : 'نعم';
+}
+
+/** One "label: answer" line per item, for venue and application details. */
+function policyAnswerLines(venue) {
+  return (state.data.venuePolicyItems || []).map((item) => `${item.label_ar}: ${policyAnswerText(item, policyAnswerOf(item, venue))}`).join('\n');
+}
+
+/** Yes/no selects with a days input that shows only for "yes". Cancellation is left to the venue's own fields. */
+function policyFields(venue) {
+  const items = (state.data.venuePolicyItems || []).filter((item) => item.active && item.system_key !== 'cancellation');
+  if (!items.length) return '';
+  return `<section><h3>بنود سياسات القاعة</h3>${items.map((item) => {
+    const answer = venue?.policy_answers?.[item.id];
+    const value = answer ? (answer.allowed ? 'yes' : 'no') : '';
+    return `<div class="row">${field({ name: `policy_${item.id}`, label: item.label_ar, value, options: [['', 'لم يُحدد'], ['yes', 'نعم'], ['no', 'لا']] })}
+      ${item.kind === 'yes_no_days' ? `<span data-policy-days="${h(item.id)}" ${value === 'yes' ? '' : 'hidden'}>${field({ name: `policy_days_${item.id}`, label: 'المدة بالأيام', type: 'number', min: 1, max: 365, value: answer?.days ?? '' })}</span>` : ''}</div>`;
+  }).join('')}</section>`;
+}
+
+function bindPolicyFields(form) {
+  form.querySelectorAll('select[name^="policy_"]').forEach((select) => {
+    const days = form.querySelector(`[data-policy-days="${CSS.escape(select.name.slice(7))}"]`);
+    if (days) select.addEventListener('change', () => { days.hidden = select.value !== 'yes'; });
+  });
+}
+
+function readPolicyFields(form) {
+  const answers = {};
+  for (const item of (state.data.venuePolicyItems || []).filter((x) => x.active && x.system_key !== 'cancellation')) {
+    const value = form.get(`policy_${item.id}`);
+    if (!value) continue;
+    answers[item.id] = { allowed: value === 'yes', ...(value === 'yes' && item.kind === 'yes_no_days' ? { days: Number(form.get(`policy_days_${item.id}`)) } : {}) };
+  }
+  return answers;
+}
+
+function policies() {
+  const items = state.data.venuePolicyItems || [];
+  return `${head('بنود سياسات القاعات', btn('إضافة بند', 'add-policy-item'))}${panel('', `<p style="color:var(--muted)">تظهر هذه البنود لصاحب القاعة عند التسجيل وعند تعديل قاعته، ويجيب عن كل بند بنعم أو لا، ثم تظهر إجاباته للعملاء في صفحة القاعة. بند إلغاء الحجز مرتبط باسترداد المبلغ، فلا يمكن حذفه أو إيقافه، ويمكن تعديل نصه.</p>${table(['الترتيب', 'البند', 'English', 'النوع', 'الحالة', ''], items.map((item) =>
+    `<tr><td>${h(item.position)}</td><td>${h(item.label_ar)}${item.system_key ? ` ${pill('مرتبط بالاسترداد', 'info')}` : ''}</td><td dir="ltr">${h(item.label_en || '—')}</td><td>${h(POLICY_KINDS[item.kind] || item.kind)}</td>
+      <td>${item.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
+      <td class="actions">${btn('تعديل', 'edit-policy-item', { id: item.id })}${item.system_key ? '' : `${btn(item.active ? 'إخفاء' : 'إظهار', 'toggle-policy-item', { id: item.id, active: item.active ? '0' : '1' })}${btn('حذف', 'delete-policy-item', { id: item.id }, 'danger')}`}</td></tr>`), 'لا توجد بنود.')}`)}`;
+}
+
+function policyItemDialog(id) {
+  const item = id ? (state.data.venuePolicyItems || []).find((x) => x.id === id) : null;
+  openDialog({
+    title: item ? 'تعديل البند' : 'إضافة بند',
+    body: `${field({ name: 'label_ar', label: 'نص البند بالعربية', value: item?.label_ar, required: true, placeholder: 'مثال: السماح بدخول الأطفال' })}
+      ${field({ name: 'label_en', label: 'نص البند بالإنجليزية', value: item?.label_en, placeholder: 'Children allowed' })}
+      <div class="row">${item?.system_key ? '' : field({ name: 'kind', label: 'نوع الإجابة', value: item?.kind || 'yes_no', options: Object.entries(POLICY_KINDS) })}
+      ${field({ name: 'position', label: 'الترتيب', type: 'number', min: 0, max: 1000, value: item?.position ?? '' })}</div>`,
+    onOpen: (form) => form.querySelector('input[name="label_en"]')?.setAttribute('dir', 'ltr'),
+    onSubmit: async (form) => {
+      const body = { label_ar: String(form.get('label_ar')).trim(), label_en: String(form.get('label_en')).trim() };
+      if (form.get('kind')) body.kind = form.get('kind');
+      if (String(form.get('position')).trim() !== '') body.position = Number(form.get('position'));
+      await api(item ? `/api/admin/venue-policy-items/${item.id}` : '/api/admin/venue-policy-items', { method: item ? 'PATCH' : 'POST', body });
+      toast('تم حفظ البند.');
+    },
+  });
+}
+
 const LEGAL_DOCS = { 'privacy-policy': 'سياسة الخصوصية', terms: 'الشروط والأحكام', 'owner-terms': 'شروط أصحاب القاعات', disclaimer: 'إخلاء المسؤولية' };
 
 const $ = (selector) => document.querySelector(selector);
@@ -687,7 +767,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, types, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, types, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -1008,6 +1088,15 @@ function venueMapLink(latitude, longitude) {
   return url ? `<a href="${h(url)}" target="_blank" rel="noopener noreferrer">فتح الموقع على الخريطة</a>` : '';
 }
 
+/** The application keeps {answers, cancellation}; show them like a venue's answers. */
+function applicationPolicyLines(application) {
+  let saved = {};
+  try { saved = JSON.parse(application.policy_answers || '{}') || {}; } catch { saved = {}; }
+  if (!saved.answers && !saved.cancellation) return '';
+  const cancellation = saved.cancellation || {};
+  return policyAnswerLines({ policy_answers: saved.answers || {}, cancellation_policy: cancellation.policy, cancellation_days: cancellation.days });
+}
+
 function ownerApplicationDetails(application) {
   const groups = [
     ['بيانات المالك', [
@@ -1028,6 +1117,7 @@ function ownerApplicationDetails(application) {
       ['الغرف', application.rooms],
       ['دورات المياه', application.bathrooms],
       ['المرافق', application.amenities],
+      ['سياسات القاعة', applicationPolicyLines(application)],
     ]],
     ['الموقع والتواصل', [
       ['الدولة', application.country],
@@ -1073,6 +1163,7 @@ function ownerApplicationDetails(application) {
         ['التأمين وسياسة الإلغاء', [venue.deposit ? money(venue.deposit, currencyOf(venue)) : '', venue.cancellation_policy, venue.cancellation_days ? `${venue.cancellation_days} يوم` : ''].filter(Boolean).join(' · ')],
         ['المرافق والتجهيزات', Array.isArray(venue.features) ? venue.features.join('، ') : venue.features],
         ['سياسات القاعة', venue.policies],
+        ['بنود السياسات', policyAnswerLines(venue)],
         ['البنك', venue.bank_name],
         ['اسم صاحب الحساب', venue.bank_account_name],
         ['IBAN', venue.bank_iban],
@@ -1484,7 +1575,7 @@ function venueEditDialog(id) {
     packages: 'الباقات', latitude: 'خط العرض', longitude: 'خط الطول', features: 'المزايا',
     policies: 'سياسات القاعة', offer_title: 'عنوان العرض', offer_description: 'تفاصيل العرض',
     offer_expires_at: 'انتهاء العرض', bank_name: 'البنك', bank_account_name: 'صاحب الحساب',
-    bank_iban: 'IBAN', setup_complete: 'اكتملت البيانات',
+    bank_iban: 'IBAN', setup_complete: 'اكتملت البيانات', policy_answers: 'بنود السياسات',
   };
   const normalize = (key, value) => key === 'packages' && Array.isArray(value)
     ? value.map(({ included_services, ...item }) => ({
@@ -1498,6 +1589,8 @@ function venueEditDialog(id) {
     }).join('\n\n');
     if (Array.isArray(value)) return value.join('، ');
     if (key === 'cancellation_policy') return value === 'deadline' ? 'استرداد قبل مهلة محددة' : 'غير قابل للاسترداد';
+    if (key === 'policy_answers') return (state.data.venuePolicyItems || []).filter((item) => item.system_key !== 'cancellation')
+      .map((item) => `${item.label_ar}: ${policyAnswerText(item, value?.[item.id])}`).join('\n');
     return typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value ?? '—');
   };
   const changes = Object.entries(labels).filter(([key]) => JSON.stringify(normalize(key, venue[key])) !== JSON.stringify(normalize(key, edit.fields[key])))
@@ -1562,6 +1655,7 @@ function venueDialog(id) {
       <div class="row">${field({ name: 'booking_start', label: 'وقت الدخول', type: 'time', value: v?.booking_start || '17:00', required: true })}
       ${field({ name: 'booking_end', label: 'وقت الخروج', type: 'time', value: v?.booking_end || '23:00', required: true })}</div>
       ${field({ name: 'features', label: 'المزايا (افصل بفاصلة)', value: (v?.features || []).join('، ') })}
+      ${policyFields(v)}
       <div class="row">${field({ name: 'latitude', label: 'خط العرض', type: 'number', step: 'any', value: v?.latitude ?? '' })}${field({ name: 'longitude', label: 'خط الطول', type: 'number', step: 'any', value: v?.longitude ?? '' })}</div>
       ${v ? `<section><h3>موقع القاعة المحفوظ</h3>${venueMapLink(v.latitude, v.longitude) || '<p>لم يُحدد موقع لهذه القاعة.</p>'}</section>` : ''}
       <div class="row">${field({ name: 'offer_title', label: 'عنوان العرض', value: v?.offer_title })}${field({ name: 'offer_expires_at', label: 'انتهاء العرض', type: 'date', value: v?.offer_expires_at })}</div>
@@ -1578,6 +1672,7 @@ function venueDialog(id) {
       <label class="field"><span>مرفقات PDF (حتى 10)</span><input type="file" name="attachments" accept="application/pdf" multiple /></label>`,
     onOpen: (form) => {
       bindLocation(form, v);
+      bindPolicyFields(form);
       form.querySelectorAll('[data-delete-venue-image]').forEach((button) => {
         button.addEventListener('click', async () => {
           if (!window.confirm(translateText('هل تريد حذف هذه الصورة؟ يُحفظ الحذف فورًا.'))) return;
@@ -1626,6 +1721,7 @@ function venueDialog(id) {
         offer_title: String(form.get('offer_title')).trim(), offer_description: String(form.get('offer_description')).trim(), offer_expires_at: String(form.get('offer_expires_at')).trim(),
         bank_name: String(form.get('bank_name')).trim(), bank_account_name: String(form.get('bank_account_name')).trim(), bank_iban: String(form.get('bank_iban')).trim(),
         status: form.get('status'), is_featured: form.get('is_featured') === 'on',
+        policy_answers: readPolicyFields(form),
       };
       // The server rejects blank bank details, so only send them when filled in.
       for (const key of ['bank_name', 'bank_account_name', 'bank_iban']) if (!body[key]) delete body[key];
@@ -2307,6 +2403,13 @@ const handlers = {
   'toggle-gateway': ({ id, active }) => act(() => api('/api/payment-gateways', { method: 'PATCH', body: { id, active: active === '1' } }), 'تم التحديث.'),
   'delete-gateway': ({ id }) => confirmDialog('حذف هذه البوابة؟', () => api('/api/payment-gateways', { method: 'DELETE', body: { id } }), 'حذف'),
   'edit-legal': ({ key, lang }) => legalDialog(key, lang),
+  'add-policy-item': () => policyItemDialog(),
+  'edit-policy-item': ({ id }) => policyItemDialog(id),
+  'toggle-policy-item': ({ id, active }) => act(() => api(`/api/admin/venue-policy-items/${id}`, { method: 'PATCH', body: { active: active === '1' } }), 'تم التحديث.'),
+  'delete-policy-item': ({ id }) => {
+    const item = (state.data.venuePolicyItems || []).find((x) => x.id === id);
+    confirmDialog(`حذف البند «${item?.label_ar || ''}»؟ تختفي إجابات أصحاب القاعات عنه من صفحات القاعات.`, () => api(`/api/admin/venue-policy-items/${id}`, { method: 'DELETE' }), 'حذف');
+  },
 };
 
 document.addEventListener('click', (event) => {

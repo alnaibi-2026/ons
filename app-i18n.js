@@ -2,6 +2,13 @@
 
 (() => {
   const translations = new Map(Object.entries({
+    'المدة بالأيام قبل الموعد': 'Days before the event',
+    'ملاحظات إضافية عن سياسات القاعة': 'Other venue policy notes',
+    'مسموح': 'Allowed',
+    'غير مسموح': 'Not allowed',
+    'اختر': 'Choose',
+    'نعم': 'Yes',
+    'لا': 'No',
     'موقوف مؤقتًا': 'On hold',
     'المبلغ المعاد': 'Amount returned',
     'قرار الإدارة': 'Administration decision',

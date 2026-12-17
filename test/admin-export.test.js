@@ -130,7 +130,7 @@ test('admin users page shows owner applications and their complete details and v
         owner_type: 'individual', owner_full_name: 'مالك القاعة', phone: '+96891234567',
         property_email: 'venue@example.test', bank_name: 'بنك مسقط', bank_account_number: '123456',
         bank_alias: 'قاعة المالك', bank_iban: 'OM12TEST', account_holder_english: 'VENUE OWNER',
-        venue_name_ar: 'قاعة النخيل', venue_name_en: 'Palm Hall',
+        policy_answers: { 'vp-children': { allowed: true }, 'vp-pets': { allowed: false }, 'vp-cancellation': { allowed: true, days: 7 }, 'vp-change': { allowed: false } }, venue_name_ar: 'قاعة النخيل', venue_name_en: 'Palm Hall',
         latitude: 23.681234, longitude: 58.182345,
         venue_description_ar: 'وصف القاعة', venue_description_en: 'Venue description',
         license_number: 'LIC-1', contact_phone_1: '+96891234567', contact_phone_2: '',

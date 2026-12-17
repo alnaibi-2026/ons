@@ -70,3 +70,24 @@ const roleLabels = {
   'owner': 'صاحب قاعة',
   'provider': 'مقدم خدمة',
 };
+
+/// The owner's answers to the admin's venue policy items (children, pets, ...), as label/answer pairs.
+/// The cancellation item is left out: the venue page already explains the refund policy.
+List<MapEntry<String, String>> venuePolicyRows(List<dynamic> items, Map<String, dynamic> venue) {
+  final answers = venue['policy_answers'] is Map ? venue['policy_answers'] as Map : const {};
+  final rows = <MapEntry<String, String>>[];
+  for (final raw in items) {
+    if (raw is! Map || raw['active'] == false || text(raw['system_key']) == 'cancellation') continue;
+    final answer = answers[raw['id']];
+    if (answer is! Map) continue;
+    final days = numberOf(answer['days']).toInt();
+    final value = answer['allowed'] != true
+        ? 'غير مسموح'
+        : raw['kind'] == 'yes_no_days' && days > 0
+            ? 'مسموح حتى $days أيام قبل الموعد'
+            : 'مسموح';
+    rows.add(MapEntry(text(raw['label_ar']), value));
+  }
+  return rows;
+}
+

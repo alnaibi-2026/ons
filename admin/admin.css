@@ -226,7 +226,7 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .form-error { color: var(--bad); margin: 0 0 8px; }
 .kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 12px; margin: 0 0 12px; }
 .kv dt { color: var(--muted); }
-.kv dd { margin: 0; }
+.kv dd { margin: 0; white-space: pre-line; }
 .receipt { max-width: 100%; max-height: 320px; border: 1px solid var(--line); border-radius: 6px; }
 .owner-application-photos { display: flex; flex-wrap: wrap; gap: 8px; }
 .owner-application-photos img { width: 140px; height: 100px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; }

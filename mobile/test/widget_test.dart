@@ -195,4 +195,22 @@ void main() {
     expect(categoryLabel('photography'), 'تصوير المناسبات');
     expect(providerCategories.keys, ['photography']);
   });
+
+  test('venue policy rows show answered items except cancellation', () {
+    final rows = venuePolicyRows([
+      {'id': 'vp-children', 'label_ar': 'السماح بدخول الأطفال', 'kind': 'yes_no', 'system_key': '', 'active': true},
+      {'id': 'vp-cancellation', 'label_ar': 'السماح بإلغاء الحجز', 'kind': 'yes_no_days', 'system_key': 'cancellation', 'active': true},
+      {'id': 'vp-change', 'label_ar': 'السماح بتغيير موعد الحجز', 'kind': 'yes_no_days', 'system_key': '', 'active': true},
+      {'id': 'vp-pets', 'label_ar': 'اصطحاب الحيوانات الأليفة', 'kind': 'yes_no', 'system_key': '', 'active': true},
+    ], {
+      'policy_answers': {
+        'vp-children': {'allowed': false, 'days': null},
+        'vp-change': {'allowed': true, 'days': 3},
+      },
+    });
+    expect(rows.map((row) => '${row.key}: ${row.value}').toList(), [
+      'السماح بدخول الأطفال: غير مسموح',
+      'السماح بتغيير موعد الحجز: مسموح حتى 3 أيام قبل الموعد',
+    ]);
+  });
 }

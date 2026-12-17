@@ -992,3 +992,7 @@ button:disabled { opacity: .46; cursor: not-allowed; }
   #print-receipt th { width: 40%; font-weight: normal; color: #555; }
   #print-receipt .receipt-total th, #print-receipt .receipt-total td { color: #000; font-weight: bold; }
 }
+
+/* Venue policy items (admin-managed yes/no questions answered by the owner). */
+.policy-answer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.policy-answer-grid [hidden] { display: none; }
