@@ -11,10 +11,10 @@
     "test": "node --test"
   },
   "dependencies": {
-    "hostinger-mail-api-sdk": "^1.22.2",
-    "nodemailer": "^10.6.6",
+    "hostinger-mail-api-sdk": "^1.22.3",
+    "nodemailer": "^10.6.8",
     "otpauth": "^9.6.0",
     "qrcode": "^1.5.4",
-    "write-excel-file": "4.1.1"
+    "write-excel-file": "^4.1.20"
   }
 }
