@@ -218,7 +218,7 @@ test('admin venue edit dialog links uploaded licenses and the saved map location
   assert.equal(vm.runInContext("venueMapUrl(null, 58)", context), '');
   assert.equal(vm.runInContext("venueMapUrl(91, 58)", context), '');
   assert.match(vm.runInContext("venueMapUrl(0, 0)", context), /mlat=0&mlon=0/);
-  assert.match(vm.runInContext("venueAttachments({ media: [] })", context), /لا توجد مرفقات/);
+  assert.match(vm.runInContext("venueAttachments({ media: [] })", context), /لا يوجد ترخيص مرفوع/);
 });
 
 test('admin reviews the submitted venue revision with old and new details and media', async () => {

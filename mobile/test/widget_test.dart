@@ -110,6 +110,15 @@ void main() {
     expect(find.text('الدخول كضيف'), findsOneWidget);
     expect(find.text('البريد الإلكتروني'), findsOneWidget);
     expect(find.text('دخول'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('ليس لديك حساب؟ أنشئ حسابًا'));
+    await tester.tap(find.text('ليس لديك حساب؟ أنشئ حسابًا'));
+    await tester.pumpAndSettle();
+    expect(find.text('الاسم الكامل *'), findsOneWidget);
+    expect(find.text('البريد الإلكتروني *'), findsOneWidget);
+    expect(find.text('رقم الهاتف العُماني (اختياري)'), findsOneWidget);
+    expect(find.text('كلمة المرور *'), findsOneWidget);
+    expect(find.text('إرسال رمز التحقق'), findsOneWidget);
   });
 
   testWidgets('a customer sees venues, and an owner can switch to their requests', (tester) async {
@@ -144,13 +153,28 @@ void main() {
     await tester.scrollUntilVisible(find.text('الإشعارات داخل التطبيق'), 300, scrollable: find.byType(Scrollable).first);
     expect(find.text('الإشعارات داخل التطبيق'), findsOneWidget);
 
+    await tester.scrollUntilVisible(find.text('لغة التطبيق'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('لغة التطبيق'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    expect(state.language, 'en');
+    expect(find.text('My bookings'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('حجوزاتي'), findsNothing);
+    expect(Directionality.of(tester.element(find.text('Settings'))), TextDirection.ltr);
+    await tester.runAsync(() async => state.setLanguage('ar'));
+    await tester.pumpAndSettle();
+    expect(find.text('حجوزاتي'), findsOneWidget);
+
     await tester.runAsync(() => state.switchRole('owner'));
     await tester.pumpAndSettle();
-    expect(find.text('لوحة التحكم'), findsOneWidget);
+    expect(find.text('لوحة التحكم'), findsNWidgets(2));
+    expect(find.text('التقويم والمواعيد'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
-    expect(find.text('التقويم والمواعيد'), findsOneWidget);
-    await tester.tap(find.text('طلبات الحجوزات'));
+    expect(find.text('التقويم والمواعيد'), findsNWidgets(2));
+    await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('طلبات الحجوزات')));
     await tester.pumpAndSettle();
     expect(find.text('منى'), findsOneWidget);
     expect(find.text('قبول'), findsOneWidget);

@@ -267,8 +267,12 @@ const ENGLISH = {
   'رفض التعديلات': 'Reject changes', 'اعتماد التعديلات': 'Approve changes',
   'تم اعتماد التعديلات.': 'Changes approved.',
   'تعديلات قاعات للمراجعة': 'Venue changes to review', 'لا توجد تعديلات قاعات بانتظار المراجعة.': 'No venue changes awaiting review.',
-  'الترخيص والمرفقات الحالية': 'Current license and attachments',
-  'لا توجد مرفقات مرفوعة لهذه القاعة.': 'No attachments have been uploaded for this venue.',
+  'الترخيص البلدي (يظهر للمالك والمدير فقط)': 'Municipal license (visible to the owner and admin only)',
+  'لا يوجد ترخيص مرفوع لهذه القاعة.': 'No license has been uploaded for this venue.',
+  'نقل إلى صور القاعة': 'Move to venue photos',
+  'ستظهر هذه الصورة للعملاء ضمن صور القاعة. هل تريد نقلها؟': 'Customers will see this picture among the venue photos. Move it?',
+  'نُقلت الصورة إلى صور القاعة.': 'The picture was moved to the venue photos.',
+  'ملف الترخيص البلدي (PDF أو صورة)': 'Municipal license file (PDF or image)',
   'فتح الموقع على الخريطة': 'Open location on map',
   'موقع القاعة المحفوظ': 'Saved venue location',
   'لم يُحدد موقع لهذه القاعة.': 'No location has been set for this venue.',
@@ -1557,19 +1561,21 @@ function venueImagePreview(v) {
     `<div class="venue-edit-image" data-image-path="${h(image.path)}"><a href="${h(image.path)}" target="_blank" rel="noopener noreferrer"><img src="${h(image.path)}" alt="${h(image.name)}" /></a><span>${h(image.name)}</span><button type="button" class="btn small danger" data-delete-venue-image="${h(image.id)}">حذف الصورة</button></div>`).join('')}</div></section>`;
 }
 
-/** Licence and other attachments: pictures show as thumbnails, PDFs as links; each one can be deleted. */
+/** The municipal licence, seen only by the owner and the admin: pictures show as thumbnails, PDFs as links.
+ * A picture uploaded here by mistake can be moved to the venue's public photos. */
 function venueAttachments(v) {
   if (!v) return '';
   const attachments = (v.media || []).filter((item) => item.kind === 'attachment');
   const isImage = (item) => String(item.mime_type || '').startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(item.path || '');
-  return `<section class="venue-edit-images"><h3>الترخيص والمرفقات الحالية</h3>${attachments.length
+  return `<section class="venue-edit-images"><h3>الترخيص البلدي (يظهر للمالك والمدير فقط)</h3>${attachments.length
     ? `<div class="venue-edit-gallery">${attachments.map((item) => `<div class="venue-edit-image" data-attachment-id="${h(item.id)}">
         <a href="${h(item.path)}" target="_blank" rel="noopener noreferrer">${isImage(item)
           ? `<img src="${h(item.path)}" alt="${h(item.name)}" loading="lazy" />`
           : '<span class="attachment-file">PDF</span>'}</a>
         <span>${h(item.name)}</span>
+        ${isImage(item) ? `<button type="button" class="btn small" data-move-venue-attachment="${h(item.id)}">نقل إلى صور القاعة</button>` : ''}
         <button type="button" class="btn small danger" data-delete-venue-attachment="${h(item.id)}">حذف المرفق</button></div>`).join('')}</div>`
-    : '<p>لا توجد مرفقات مرفوعة لهذه القاعة.</p>'}</section>`;
+    : '<p>لا يوجد ترخيص مرفوع لهذه القاعة.</p>'}</section>`;
 }
 
 function venueEditDialog(id) {
@@ -1677,7 +1683,7 @@ function venueDialog(id) {
       ${venueAttachments(v)}
       <label class="field"><span>صورة الغلاف</span><input type="file" name="cover" accept="image/jpeg,image/png,image/webp" /></label>
       <label class="field"><span>صور إضافية (حتى 20)</span><input type="file" name="gallery" accept="image/jpeg,image/png,image/webp" multiple /></label>
-      <label class="field"><span>مرفقات PDF (حتى 10)</span><input type="file" name="attachments" accept="application/pdf" multiple /></label>`,
+      <label class="field"><span>ملف الترخيص البلدي (PDF أو صورة)</span><input type="file" name="licence" accept="application/pdf,image/jpeg,image/png,image/webp" /></label>`,
     onOpen: (form) => {
       bindLocation(form, v);
       bindPolicyFields(form);
@@ -1691,6 +1697,24 @@ function venueDialog(id) {
             v.media = (v.media || []).filter((item) => item.id !== id);
             button.closest('[data-attachment-id]')?.remove();
             toast(translateText('تم حذف المرفق.'));
+          } catch (error) {
+            const errorElement = form.querySelector('.form-error');
+            errorElement.textContent = localizedError(error.message);
+            errorElement.hidden = false;
+            button.disabled = false;
+          }
+        });
+      });
+      form.querySelectorAll('[data-move-venue-attachment]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!window.confirm(translateText('ستظهر هذه الصورة للعملاء ضمن صور القاعة. هل تريد نقلها؟'))) return;
+          const id = button.dataset.moveVenueAttachment;
+          button.disabled = true;
+          try {
+            await api(`/api/venues/${encodeURIComponent(v.id)}/attachments/${encodeURIComponent(id)}/to-gallery`, { method: 'POST' });
+            v.media = (v.media || []).map((item) => (item.id === id ? { ...item, kind: 'image' } : item));
+            button.closest('[data-attachment-id]')?.remove();
+            toast(translateText('نُقلت الصورة إلى صور القاعة.'));
           } catch (error) {
             const errorElement = form.querySelector('.form-error');
             errorElement.textContent = localizedError(error.message);
@@ -1763,8 +1787,9 @@ function venueDialog(id) {
       for (const file of form.getAll('gallery').filter((f) => f.size).slice(0, 20)) {
         await api(`/api/venues/${venueId}/media`, { method: 'POST', body: { kind: 'image', name: file.name, data_url: await readFile(file) } });
       }
-      for (const file of form.getAll('attachments').filter((f) => f.size).slice(0, 10)) {
-        await api(`/api/venues/${venueId}/media`, { method: 'POST', body: { kind: 'attachment', name: file.name, data_url: await readFile(file) } });
+      const licence = form.get('licence');
+      if (licence?.size) {
+        await api(`/api/venues/${venueId}/media`, { method: 'POST', body: { kind: 'attachment', name: licence.name, data_url: await readFile(licence) } });
       }
       toast('تم حفظ القاعة.');
     },

@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account_screen.dart';
@@ -102,7 +104,6 @@ class _HomeShellState extends State<HomeShell> {
     final state = widget.state;
     final pages = _pages();
     final current = pages.firstWhere((page) => page.id == _page, orElse: () => pages.first);
-    final customer = state.role != 'owner' && state.role != 'provider' && state.role != 'admin';
     final unread = state.isGuest ? 0 : state.unreadNotifications;
     return Scaffold(
       key: _scaffold,
@@ -127,7 +128,7 @@ class _HomeShellState extends State<HomeShell> {
         _go(id);
       }),
       body: KeyedSubtree(key: ValueKey(current.id), child: current.build()),
-      bottomNavigationBar: customer ? _BottomBar(pages: pages, current: current.id, onSelect: _go) : null,
+      bottomNavigationBar: state.role == 'admin' ? null : _BottomBar(pages: pages, current: current.id, onSelect: _go),
     );
   }
 }
@@ -193,7 +194,7 @@ class _SideMenu extends StatelessWidget {
                 iconEnabledColor: gold,
                 style: const TextStyle(color: Colors.white, fontFamily: 'Roboto'),
                 decoration: InputDecoration(
-                  labelText: 'التبديل بين المساحات',
+                  labelText: tr('التبديل بين المساحات'),
                   labelStyle: const TextStyle(color: Colors.white70),
                   filled: true,
                   fillColor: Colors.white.withValues(alpha: 0.08),
@@ -253,7 +254,7 @@ class _SideMenu extends StatelessWidget {
   }
 }
 
-/// The website's customer bottom bar: every customer page, scrolling sideways when it does not fit.
+/// The bottom bar: every page of the workspace, scrolling sideways when it does not fit.
 class _BottomBar extends StatefulWidget {
   const _BottomBar({required this.pages, required this.current, required this.onSelect});
 

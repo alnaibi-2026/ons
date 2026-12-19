@@ -1,8 +1,11 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 
 import 'app_state.dart';
 import 'booking_actions.dart';
 import 'customer_pages.dart';
+import 'venue_detail.dart';
 import 'format.dart';
 import 'widgets.dart';
 
@@ -40,6 +43,11 @@ class _DiscoverTabState extends State<DiscoverTab> {
   String _minPrice = '';
   String _maxPrice = '';
   String _sort = '';
+  String _guests = '';
+  String _feature = '';
+  String _minRating = '';
+  DateTimeRange? _dates;
+  Set<String> _unavailable = {};
 
   AppState get state => widget.state;
 
@@ -51,13 +59,20 @@ class _DiscoverTabState extends State<DiscoverTab> {
   }
 
   int get _activeFilters =>
-      [_governorate, _city, _type, _minPrice, _maxPrice, _sort].where((value) => value.isNotEmpty).length;
+      [_governorate, _city, _type, _minPrice, _maxPrice, _sort, _guests, _feature, _minRating].where((value) => value.isNotEmpty).length +
+      (_dates == null ? 0 : 1);
 
   Future<void> _openFilters() async {
     final governorates = _governorates;
-    final types = listOf(state.data['venueTypes']).where((type) => type['active'] != false && type['active'] != 0).map((type) => text(type['name'])).toList();
-    var governorate = _governorate, city = _city, type = _type, sort = _sort;
+    final types = {
+      ...listOf(state.data['venueTypes']).where((type) => type['active'] != false && type['active'] != 0).map((type) => text(type['name'])),
+      ...state.activeVenues.map((venue) => text(venue['type'])),
+    }.where((name) => name.isNotEmpty).toList();
+    final features = {for (final venue in state.activeVenues) ...(venue['features'] as List? ?? const []).map((item) => '$item')}.toList()..sort();
+    var governorate = _governorate, city = _city, type = _type, sort = _sort, feature = _feature, rating = _minRating;
+    var dates = _dates;
     final minPrice = TextEditingController(text: _minPrice), maxPrice = TextEditingController(text: _maxPrice);
+    final guests = TextEditingController(text: _guests);
     final apply = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -71,7 +86,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: governorate,
-                decoration: const InputDecoration(labelText: 'المحافظة'),
+                decoration: InputDecoration(labelText: tr('المحافظة')),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('كل المحافظات')),
                   for (final name in governorates.keys) DropdownMenuItem(value: name, child: Text(name)),
@@ -85,7 +100,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               DropdownButtonFormField<String>(
                 key: ValueKey(governorate),
                 initialValue: city,
-                decoration: const InputDecoration(labelText: 'الولاية'),
+                decoration: InputDecoration(labelText: tr('الولاية')),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('كل الولايات')),
                   for (final name in governorate.isEmpty ? governorates.values.expand((items) => items) : governorates[governorate] ?? const <String>[])
@@ -96,7 +111,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: types.contains(type) ? type : '',
-                decoration: const InputDecoration(labelText: 'نوع القاعة'),
+                decoration: InputDecoration(labelText: tr('نوع القاعة')),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('كل القاعات')),
                   for (final name in types) DropdownMenuItem(value: name, child: Text(name)),
@@ -109,7 +124,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
                   child: TextField(
                     controller: minPrice,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'السعر من', hintText: 'أي سعر'),
+                    decoration: InputDecoration(labelText: tr('السعر من'), hintText: tr('أي سعر')),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -117,14 +132,61 @@ class _DiscoverTabState extends State<DiscoverTab> {
                   child: TextField(
                     controller: maxPrice,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'السعر إلى', hintText: 'أي سعر'),
+                    decoration: InputDecoration(labelText: tr('السعر إلى'), hintText: tr('أي سعر')),
                   ),
                 ),
               ]),
               const SizedBox(height: 10),
+              TextField(
+                controller: guests,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: tr('عدد الضيوف'), hintText: tr('أي عدد')),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: features.contains(feature) ? feature : '',
+                isExpanded: true,
+                decoration: InputDecoration(labelText: tr('المرافق')),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('كل المرافق')),
+                  for (final name in features) DropdownMenuItem(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (value) => setSheet(() => feature = value ?? ''),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: rating,
+                decoration: InputDecoration(labelText: tr('التقييم')),
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('كل التقييمات')),
+                  DropdownMenuItem(value: '4', child: Text('4 نجوم فأكثر')),
+                  DropdownMenuItem(value: '3', child: Text('3 نجوم فأكثر')),
+                ],
+                onChanged: (value) => setSheet(() => rating = value ?? ''),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final now = DateTime.now();
+                  final picked = await showDateRangePicker(
+                    context: context,
+                    firstDate: now.add(const Duration(days: 1)),
+                    lastDate: now.add(const Duration(days: 730)),
+                    initialDateRange: dates,
+                    helpText: tr('تاريخ الحجز'),
+                  );
+                  if (picked != null) setSheet(() => dates = picked);
+                },
+                icon: const Icon(Icons.date_range),
+                label: Text(dates == null ? 'تاريخ الحجز: أي تاريخ' : 'من ${isoDate(dates!.start)} إلى ${isoDate(dates!.end)}'),
+              ),
+              if (dates != null)
+                TextButton(onPressed: () => setSheet(() => dates = null), child: const Text('إلغاء التاريخ')),
+              const Text('تظهر القاعات المتاحة في يوم واحد على الأقل ضمن الفترة التي تحددها.', style: TextStyle(color: muted, fontSize: 12)),
+              const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: sort,
-                decoration: const InputDecoration(labelText: 'ترتيب السعر'),
+                decoration: InputDecoration(labelText: tr('ترتيب السعر')),
                 items: const [
                   DropdownMenuItem(value: '', child: Text('الترتيب الافتراضي')),
                   DropdownMenuItem(value: 'asc', child: Text('الأقل سعرًا أولًا')),
@@ -136,9 +198,11 @@ class _DiscoverTabState extends State<DiscoverTab> {
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('ابحث الآن')),
               TextButton(
                 onPressed: () {
-                  governorate = city = type = sort = '';
+                  governorate = city = type = sort = feature = rating = '';
+                  dates = null;
                   minPrice.clear();
                   maxPrice.clear();
+                  guests.clear();
                   Navigator.pop(context, true);
                 },
                 child: const Text('مسح الخيارات'),
@@ -148,18 +212,36 @@ class _DiscoverTabState extends State<DiscoverTab> {
         ),
       ),
     );
-    if (apply == true && mounted) {
-      setState(() {
-        _governorate = governorate;
-        _city = city;
-        _type = type;
-        _sort = sort;
-        _minPrice = minPrice.text.trim();
-        _maxPrice = maxPrice.text.trim();
-      });
-    }
+    final guestCount = guests.text.trim();
+    final priceFrom = minPrice.text.trim(), priceTo = maxPrice.text.trim();
     minPrice.dispose();
     maxPrice.dispose();
+    guests.dispose();
+    if (apply != true || !mounted) return;
+    var unavailable = <String>{};
+    if (dates != null) {
+      try {
+        final result = await state.api.get('/api/availability?from=${isoDate(dates!.start)}&to=${isoDate(dates!.end)}');
+        unavailable = (result['unavailableVenueIds'] as List? ?? const []).map((id) => '$id').toSet();
+      } catch (failure) {
+        state.onMessage?.call('$failure', error: true);
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _governorate = governorate;
+      _city = city;
+      _type = type;
+      _sort = sort;
+      _feature = feature;
+      _minRating = rating;
+      _guests = guestCount;
+      _minPrice = priceFrom;
+      _maxPrice = priceTo;
+      _dates = dates;
+      _unavailable = unavailable;
+    });
   }
 
   Widget _section(String title, String detail, List<Map<String, dynamic>> venues, Set<String> favorites) =>
@@ -188,6 +270,12 @@ class _DiscoverTabState extends State<DiscoverTab> {
       if (_type.isNotEmpty && venue['type'] != _type) return false;
       if (minPrice != null && numberOf(venue['price']) < minPrice) return false;
       if (maxPrice != null && numberOf(venue['price']) > maxPrice) return false;
+      final guests = int.tryParse(_guests);
+      if (guests != null && numberOf(venue['capacity']) < guests) return false;
+      if (_feature.isNotEmpty && !(venue['features'] as List? ?? const []).contains(_feature)) return false;
+      final rating = double.tryParse(_minRating);
+      if (rating != null && (numberOf(venue['reviews']) <= 0 || numberOf(venue['rating']) < rating)) return false;
+      if (_unavailable.contains(text(venue['id']))) return false;
       if (query.isEmpty) return true;
       return '${venue['name']} ${venue['city']} ${venue['governorate']} ${venue['type']}'.toLowerCase().contains(query);
     }).toList();
@@ -251,7 +339,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               const Text('ابحث عن القاعة المناسبة حسب الموقع والنوع والسعر.', style: TextStyle(color: Colors.white70)),
               const SizedBox(height: 14),
               TextField(
-                decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'ابحث باسم القاعة أو المدينة'),
+                decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: tr('ابحث باسم القاعة أو المدينة')),
                 onChanged: (value) => setState(() => _query = value),
               ),
               const SizedBox(height: 10),
@@ -348,110 +436,6 @@ class VenueCard extends StatelessWidget {
   }
 }
 
-class VenueDetailPage extends StatelessWidget {
-  const VenueDetailPage({super.key, required this.state, required this.venueId});
-
-  final AppState state;
-  final String venueId;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: state,
-      builder: (context, _) {
-        final venue = state.venues.where((item) => item['id'] == venueId).firstOrNull;
-        if (venue == null) return Scaffold(appBar: AppBar(), body: const EmptyState('القاعة غير متاحة الآن'));
-        final images = <String>{
-          text(venue['image']),
-          for (final media in listOf(venue['media'])) if (media['kind'] == 'image') text(media['path']),
-        }.where((path) => path.isNotEmpty).toList();
-        final packages = listOf(venue['packages']);
-        final features = (venue['features'] is List ? venue['features'] as List : const []).map((item) => '$item').toList();
-        return Scaffold(
-          appBar: AppBar(title: Text(text(venue['name']))),
-          body: ListView(
-            padding: const EdgeInsets.only(bottom: 100),
-            children: [
-              SizedBox(
-                height: 230,
-                child: images.isEmpty
-                    ? NetImage(state.api, null, height: 230)
-                    : PageView(children: [for (final image in images) NetImage(state.api, image, height: 230)]),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(text(venue['name']), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 4),
-                    Text([venue['governorate'], venue['city'], venue['type']].map(text).where((part) => part.isNotEmpty).join(' · '),
-                        style: const TextStyle(color: muted)),
-                    const SizedBox(height: 14),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(children: [
-                          InfoRow('السعة', 'حتى ${venue['capacity']} ضيف'),
-                          InfoRow('وقت الحجز', '${venue['booking_start']} – ${venue['booking_end']}'),
-                          InfoRow('السعر يبدأ من', money(venue['price'], venue['currency'])),
-                          if (numberOf(venue['deposit']) > 0) InfoRow('التأمين المسترد', money(venue['deposit'], venue['currency'])),
-                          InfoRow('الإلغاء', venue['cancellation_allowed'] == false
-                              ? 'غير متاح'
-                              : venue['cancellation_policy'] == 'deadline'
-                                  ? 'استرداد قبل الموعد بـ${venue['cancellation_days']} أيام'
-                                  : 'الإيجار غير مسترد'),
-                          for (final row in venuePolicyRows(
-                              (state.data['venuePolicyItems'] ?? state.config['venuePolicyItems']) as List? ?? const [], venue))
-                            InfoRow(row.key, row.value),
-                        ]),
-                      ),
-                    ),
-                    if (packages.isNotEmpty) const SectionTitle('الباقات'),
-                    for (final item in packages)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Card(
-                          child: ListTile(
-                            title: Text(text(item['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                            subtitle: Text((item['includes'] as List? ?? const []).join('، ')),
-                            trailing: Text(money(item['price'], venue['currency']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                      ),
-                    if (features.isNotEmpty) ...[
-                      const SectionTitle('المزايا'),
-                      Wrap(spacing: 8, runSpacing: 8, children: [for (final feature in features) Chip(label: Text(feature))]),
-                    ],
-                    if (text(venue['policies']).isNotEmpty) ...[
-                      const SectionTitle('السياسات'),
-                      Text(text(venue['policies'])),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-          bottomNavigationBar: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: FilledButton(
-                onPressed: venue['owner_id'] == state.user?['id']
-                    ? null
-                    : () async {
-                        if (!await requireAccount(context, state) || !context.mounted) return;
-                        await Navigator.push(context, MaterialPageRoute(builder: (_) => BookVenuePage(state: state, venue: venue)));
-                      },
-                child: const Text('اطلب الحجز'),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class BookVenuePage extends StatefulWidget {
   const BookVenuePage({super.key, required this.state, required this.venue});
 
@@ -503,7 +487,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
       initialDate: _date ?? now.add(const Duration(days: 1)),
       firstDate: now.add(const Duration(days: 1)),
       lastDate: now.add(const Duration(days: 730)),
-      helpText: 'اختر تاريخ المناسبة',
+      helpText: tr('اختر تاريخ المناسبة'),
     );
     if (picked == null) return;
     setState(() {
@@ -574,7 +558,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
           const SizedBox(height: 16),
           DropdownButtonFormField<int>(
             initialValue: _package,
-            decoration: const InputDecoration(labelText: 'الباقة'),
+            decoration: InputDecoration(labelText: tr('الباقة')),
             items: [
               for (final (index, item) in _packages.indexed)
                 DropdownMenuItem(value: index, child: Text('${item['name']} · ${money(item['price'], currency)}')),
@@ -596,12 +580,12 @@ class _BookVenuePageState extends State<BookVenuePage> {
           TextField(
             controller: _guests,
             keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: 'عدد الضيوف (حتى ${venue['capacity']})'),
+            decoration: InputDecoration(labelText: tr('عدد الضيوف (حتى ${venue['capacity']})')),
           ),
           const SizedBox(height: 12),
           InfoRow('الدخول والخروج', '${venue['booking_start']} – ${venue['booking_end']}'),
           const SizedBox(height: 12),
-          TextField(controller: _note, maxLength: 1000, maxLines: 3, decoration: const InputDecoration(labelText: 'ملاحظات (اختياري)')),
+          TextField(controller: _note, maxLength: 1000, maxLines: 3, decoration: InputDecoration(labelText: tr('ملاحظات (اختياري)'))),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -800,7 +784,7 @@ class _BookServicePageState extends State<BookServicePage> {
           DropdownButtonFormField<String>(
             initialValue: _venueBooking,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'ربطها بحجز قاعة (اختياري)'),
+            decoration: InputDecoration(labelText: tr('ربطها بحجز قاعة (اختياري)')),
             items: [
               const DropdownMenuItem(value: '', child: Text('حجز مستقل')),
               for (final booking in _linkable)

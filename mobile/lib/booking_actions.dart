@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
@@ -61,7 +63,7 @@ Future<void> payBooking(BuildContext context, AppState state, Map<String, dynami
       action: 'ادفع تجريبيًا');
   if (!ok) return;
   await state.act(
-    () => state.api.post(_path(collection, booking['id'], 'pay'), service ? {} : {'payment_method': 'digital_wallet'}),
+    () => state.api.post(_path(collection, booking['id'], 'pay'), service ? {} : {'payment_method': state.paymentMethod == 'bank_transfer' ? 'bank_card' : state.paymentMethod}),
     success: 'تم الدفع وتأكد الحجز.',
   );
 }
@@ -111,7 +113,7 @@ Future<void> reviewVenueBooking(BuildContext context, AppState state, Map<String
                 Text(entry.value),
                 StarPicker(value: criteria[entry.key] ?? 0, onChanged: (value) => setDialog(() => criteria[entry.key] = value)),
               ],
-              TextField(controller: message, maxLength: 500, maxLines: 3, decoration: const InputDecoration(labelText: 'تعليقك (اختياري)')),
+              TextField(controller: message, maxLength: 500, maxLines: 3, decoration: InputDecoration(labelText: tr('تعليقك (اختياري)'))),
             ],
           ),
         ),
@@ -143,7 +145,7 @@ Future<void> reviewServiceBooking(BuildContext context, AppState state, Map<Stri
         title: const Text('تقييم الخدمة'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           StarPicker(value: rating, onChanged: (value) => setDialog(() => rating = value)),
-          TextField(controller: message, maxLength: 500, maxLines: 3, decoration: const InputDecoration(labelText: 'تعليقك (اختياري)')),
+          TextField(controller: message, maxLength: 500, maxLines: 3, decoration: InputDecoration(labelText: tr('تعليقك (اختياري)'))),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),

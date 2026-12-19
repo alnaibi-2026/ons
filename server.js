@@ -1402,8 +1402,9 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
     }
     return {
       ...venue,
+      // Attachments hold the municipal licence: only the venue's owner and the admin see them.
       media: (user.role === 'owner' && edit && edit.owner_id === user.id ? edit.draft.media : (mediaByVenue.get(row.id) || []))
-        .filter((item) => !user.is_guest || item.kind === 'image'),
+        .filter((item) => item.kind === 'image' || user.role === 'admin' || (user.role === 'owner' && row.owner_id === user.id)),
       ...(user.role === 'owner' && edit && edit.owner_id === user.id
         ? { edit_status: edit.status, edit_revision: edit.revision } : {}),
       ...(['owner', 'admin'].includes(user.role) && db.prepare('SELECT 1 FROM venue_edit_uploads WHERE venue_id=?').get(row.id)
@@ -3982,7 +3983,7 @@ export async function createRiwaqApp({
     }
 
     if (method === 'POST' && pathname === '/api/contact') {
-      requireRole(user, ['customer']);
+      requireRole(user, ['customer', 'owner', 'provider']);
       const body = await readJson(req);
       const message = validateText(body.message, 'رسالة التواصل', { min: 10, max: 1000 });
       const id = slugId('MSG');
@@ -4423,6 +4424,22 @@ export async function createRiwaqApp({
       httpErrorIf(!attachment, 404, 'لم يُعثر على المرفق.', 'not_found');
       db.prepare('DELETE FROM venue_media WHERE id=?').run(attachment.id);
       saveAudit(db, user.id, `حذف المرفق «${attachment.name}» من قاعة «${venue.name}»`);
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/attachments\/([A-Za-z0-9_-]+)\/to-gallery$/);
+    if (method === 'POST' && match) {
+      requireRole(user, ['admin']);
+      const venue = findVenue(db, match[1]);
+      httpErrorIf(!venue, 404, 'لم يُعثر على القاعة.', 'not_found');
+      httpErrorIf(Boolean(loadVenueEdit(db, venue.id)), 409, 'توجد تعديلات من المالك لم تُراجع بعد؛ راجعها أولًا ثم انقل المرفق.', 'venue_edit_pending');
+      const attachment = db.prepare("SELECT id,name,path,mime_type FROM venue_media WHERE id=? AND venue_id=? AND kind='attachment'").get(match[2], venue.id);
+      httpErrorIf(!attachment, 404, 'لم يُعثر على المرفق.', 'not_found');
+      httpErrorIf(!String(attachment.mime_type).startsWith('image/'), 400, 'يمكن نقل الصور فقط إلى صور القاعة.', 'not_an_image');
+      const images = db.prepare("SELECT COUNT(*) AS n FROM venue_media WHERE venue_id=? AND kind='image'").get(venue.id).n;
+      httpErrorIf(images >= 30, 400, 'الحد الأقصى هو 30 صورة إضافية للقاعة.', 'media_limit');
+      db.prepare("UPDATE venue_media SET kind='image' WHERE id=?").run(attachment.id);
+      saveAudit(db, user.id, `نقل «${attachment.name}» إلى صور قاعة «${venue.name}»`);
       return jsonResponse(res, 200, { ok: true });
     }
 
@@ -5051,14 +5068,18 @@ export async function createRiwaqApp({
         const filename = url.pathname.slice('/media/'.length);
         httpErrorIf(!/^[a-f0-9]{40}\.(?:jpg|png|webp|pdf)$/.test(filename), 404, 'الملف غير موجود.', 'not_found');
         const draftUpload = db.prepare('SELECT * FROM venue_draft_uploads WHERE path=? AND published=0').get(url.pathname);
-        if (draftUpload) {
+        const licence = draftUpload ? null
+          : db.prepare("SELECT venue_id FROM venue_media WHERE path=? AND kind='attachment' LIMIT 1").get(url.pathname);
+        const privateFile = Boolean(draftUpload || licence);
+        if (privateFile) {
           let authorized = false;
           for (const scope of ['admin', 'public']) {
             if (!parseCookies(req.headers.cookie)[COOKIE_NAMES[scope].session]) continue;
             try {
               const { user: viewer } = authenticate(db, { headers: { ...req.headers, [PANEL_HEADER]: scope === 'admin' ? 'admin' : '' } });
-              const current = findVenue(db, draftUpload.venue_id);
-              if (viewer.role === 'admin' || (viewer.role === 'owner' && current?.owner_id === viewer.id && viewer.id === draftUpload.owner_id)) {
+              const current = findVenue(db, (draftUpload || licence).venue_id);
+              const owner = viewer.role === 'owner' && current?.owner_id === viewer.id;
+              if (viewer.role === 'admin' || (owner && (!draftUpload || viewer.id === draftUpload.owner_id))) {
                 authorized = true;
                 break;
               }
@@ -5071,7 +5092,7 @@ export async function createRiwaqApp({
         const content = await readFile(path.join(uploadsDirectory, filename)).catch(() => null);
         if (!content) throw new HttpError(404, 'الملف غير موجود.', 'not_found');
         const type = filename.endsWith('.png') ? 'image/png' : filename.endsWith('.webp') ? 'image/webp' : filename.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg';
-        res.writeHead(200, { 'Content-Type': type, 'Content-Length': content.length, 'Cache-Control': draftUpload ? 'private, no-store' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+        res.writeHead(200, { 'Content-Type': type, 'Content-Length': content.length, 'Cache-Control': privateFile ? 'private, no-store' : 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
         res.end(content);
         return;
       }

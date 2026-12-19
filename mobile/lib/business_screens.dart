@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
 
-import 'api.dart';
+import 'i18n.dart';
+
 import 'app_state.dart';
 import 'customer_screens.dart';
 import 'format.dart';
+import 'venue_edit.dart';
 import 'widgets.dart';
 
 const _heldHelp = 'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.';
@@ -23,6 +24,37 @@ Future<void> _pickAndToggleDate(BuildContext context, AppState state, String pat
   if (picked == null) return;
   await state.act(() => state.api.put(path, {'date': isoDate(picked), 'blocked': blocked}),
       success: blocked ? 'أُغلق التاريخ أمام الحجوزات.' : 'أصبح التاريخ متاحًا.');
+}
+
+/// Closes or reopens every day from one date to another, as the website's "حجب أو إتاحة فترة".
+Future<void> _pickAndToggleRange(BuildContext context, AppState state, String path) async {
+  final now = DateTime.now();
+  final range = await showDateRangePicker(
+    context: context,
+    firstDate: now.add(const Duration(days: 1)),
+    lastDate: now.add(const Duration(days: 730)),
+    helpText: tr('اختر الفترة'),
+  );
+  if (range == null || !context.mounted) return;
+  final blocked = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('حجب أو إتاحة فترة'),
+      content: Text('من ${dateLabel(isoDate(range.start))}\nإلى ${dateLabel(isoDate(range.end))}\n\n'
+          'يشمل اليومين الأول والأخير. لا تُحجب أي أيام إذا تضمنت الفترة حجزًا قائمًا، والإتاحة تزيل الحجب اليدوي فقط.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        OutlinedButton(onPressed: () => Navigator.pop(context, false), child: const Text('إتاحة الفترة')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حجب الفترة')),
+      ],
+    ),
+  );
+  if (blocked == null) return;
+  await state.act(
+    () => state.api.put(path.replaceFirst('unavailable-dates', 'unavailable-date-range'),
+        {'start': isoDate(range.start), 'end': isoDate(range.end), 'blocked': blocked}),
+    success: blocked ? 'حُجبت الفترة المحددة.' : 'أُزيل الحجب اليدوي عن الفترة المحددة.',
+  );
 }
 
 class BlockedDates extends StatelessWidget {
@@ -52,11 +84,18 @@ class BlockedDates extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 6),
-        OutlinedButton.icon(
-          onPressed: () => _pickAndToggleDate(context, state, path, blocked: true),
-          icon: const Icon(Icons.event_busy),
-          label: const Text('إغلاق يوم'),
-        ),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton.icon(
+            onPressed: () => _pickAndToggleDate(context, state, path, blocked: true),
+            icon: const Icon(Icons.event_busy),
+            label: const Text('إغلاق يوم'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _pickAndToggleRange(context, state, path),
+            icon: const Icon(Icons.date_range),
+            label: const Text('حجب أو إتاحة فترة'),
+          ),
+        ]),
       ],
     );
   }
@@ -226,10 +265,40 @@ class OwnerVenuesTab extends StatelessWidget {
                             path: _path('venues', venue['id'], 'unavailable-dates'),
                           ),
                           const SizedBox(height: 8),
-                          TextButton.icon(
-                            onPressed: () => launchUrl(Uri.parse(apiBaseUrl), mode: LaunchMode.externalApplication),
-                            icon: const Icon(Icons.open_in_new, size: 18),
-                            label: const Text('تعديل بيانات القاعة وصورها من الموقع'),
+                          if (text(venue['edit_status']).isNotEmpty)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(color: goldSoft, borderRadius: BorderRadius.circular(12)),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                Text(venue['edit_status'] == 'editing'
+                                    ? 'أكمل التعديلات واحفظها لإرسالها للمراجعة.'
+                                    : 'تبقى البيانات المنشورة دون تغيير حتى موافقة المدير.'),
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: TextButton(
+                                    onPressed: () async {
+                                      final ok = await confirmDialog(context, 'إلغاء التعديلات',
+                                          'ستُحذف التعديلات غير المعتمدة وتبقى بيانات القاعة المنشورة كما هي.',
+                                          action: 'إلغاء التعديلات', danger: true);
+                                      if (!ok) return;
+                                      await state.act(
+                                        () => state.api.post(_path('venues', venue['id'], 'edit/discard'), {'revision': venue['edit_revision']}),
+                                        success: 'أُلغيت التعديلات غير المعتمدة.',
+                                      );
+                                    },
+                                    child: const Text('إلغاء التعديلات', style: TextStyle(color: bad)),
+                                  ),
+                                ),
+                              ]),
+                            ),
+                          FilledButton.icon(
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => VenueEditPage(state: state, venue: Map<String, dynamic>.from(venue))),
+                            ),
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            label: const Text('تعديل بيانات القاعة وصورها'),
                           ),
                         ],
                       ),
@@ -503,7 +572,7 @@ class _ServiceEditPageState extends State<ServiceEditPage> {
             _field('name', 'اسم الخدمة أو الباقة'),
             DropdownButtonFormField<String>(
               initialValue: _category,
-              decoration: const InputDecoration(labelText: 'النوع'),
+              decoration: InputDecoration(labelText: tr('النوع')),
               items: [for (final category in widget.categories) DropdownMenuItem(value: category, child: Text(categoryLabel(category)))],
               onChanged: (value) => setState(() => _category = value ?? _category),
             ),
@@ -518,7 +587,7 @@ class _ServiceEditPageState extends State<ServiceEditPage> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _policy,
-              decoration: const InputDecoration(labelText: 'سياسة الإلغاء'),
+              decoration: InputDecoration(labelText: tr('سياسة الإلغاء')),
               items: const [
                 DropdownMenuItem(value: 'non_refundable', child: Text('غير قابل للاسترداد')),
                 DropdownMenuItem(value: 'deadline', child: Text('استرداد قبل الموعد بعدد أيام')),

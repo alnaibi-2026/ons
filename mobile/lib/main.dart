@@ -1,24 +1,28 @@
 import 'dart:math' as math;
 
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
 import 'auth_screen.dart';
+import 'format.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('ar');
+  await initializeDateFormatting('en');
   final state = AppState(OnsApi());
   runApp(OnsApp(state: state));
   await state.start();
 }
 
 class OnsApp extends StatefulWidget {
-  const OnsApp({super.key, required this.state, this.introDuration = const Duration(milliseconds: 1800)});
+  const OnsApp({super.key, required this.state, this.introDuration = const Duration(seconds: 5)});
 
   final AppState state;
 
@@ -50,12 +54,15 @@ class _OnsAppState extends State<OnsApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return ListenableBuilder(
+      listenable: widget.state,
+      builder: (context, _) => MaterialApp(
+      key: ValueKey(appLanguage),
       title: 'أنس',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _messenger,
       theme: onsTheme(),
-      locale: const Locale('ar', 'OM'),
+      locale: isEnglish ? const Locale('en') : const Locale('ar', 'OM'),
       supportedLocales: const [Locale('ar', 'OM'), Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: ListenableBuilder(
@@ -67,6 +74,7 @@ class _OnsAppState extends State<OnsApp> {
           if (state.data.isEmpty) return _LoadFailed(state: state);
           return HomeShell(key: ValueKey(state.role), state: state);
         },
+      ),
       ),
     );
   }
@@ -81,13 +89,20 @@ class _Splash extends StatefulWidget {
   State<_Splash> createState() => _SplashState();
 }
 
-class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..forward();
+class _SplashState extends State<_Splash> with TickerProviderStateMixin {
+  // The logo and greeting come in once; then the sparks and the pulse repeat
+  // until the app is ready, so the five-second welcome never stands still.
+  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed) _loop.repeat();
+    })
+    ..forward();
+  late final AnimationController _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 1750));
 
   @override
   void dispose() {
     _controller.dispose();
+    _loop.dispose();
     super.dispose();
   }
 
@@ -98,7 +113,7 @@ class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
       TweenSequenceItem(tween: ConstantTween(1), weight: 45),
       TweenSequenceItem(tween: Tween(begin: 1, end: 1.04), weight: 20),
       TweenSequenceItem(tween: Tween(begin: 1.04, end: 1), weight: 35),
-    ]).animate(_controller);
+    ]);
     final textIn = CurvedAnimation(parent: _controller, curve: const Interval(.35, .8, curve: Curves.easeOut));
     final height = MediaQuery.sizeOf(context).height;
     return Scaffold(
@@ -108,20 +123,23 @@ class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
         ),
         alignment: Alignment.center,
         child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+          animation: Listenable.merge([_controller, _loop]),
+          builder: (context, _) {
+            final looping = _controller.isCompleted;
+            final beat = looping ? _loop.value : _controller.value;
+            return Column(mainAxisSize: MainAxisSize.min, children: [
             Stack(alignment: Alignment.topCenter, clipBehavior: Clip.none, children: [
               Opacity(
                 opacity: logoIn.value.clamp(0, 1),
                 child: Transform.translate(
                   offset: Offset(0, 14 * (1 - logoIn.value)),
                   child: Transform.scale(
-                    scale: (.9 + .1 * logoIn.value) * pulse.value,
+                    scale: (.9 + .1 * logoIn.value) * pulse.transform(beat),
                     child: Image.asset('assets/images/logo.png', height: (height * .32).clamp(170, 280)),
                   ),
                 ),
               ),
-              Positioned(top: 12, child: CustomPaint(painter: _SparksPainter(_controller.value))),
+              Positioned(top: 12, child: CustomPaint(painter: _SparksPainter(beat))),
             ]),
             const SizedBox(height: 22),
             Opacity(
@@ -136,7 +154,8 @@ class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
                 ]),
               ),
             ),
-          ]),
+          ]);
+          },
         ),
       ),
     );

@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
@@ -95,7 +97,7 @@ class _OwnerDashboardTabState extends State<OwnerDashboardTab> {
       firstDate: DateTime(now.year - 3),
       lastDate: DateTime(now.year + 3),
       initialDateRange: _range,
-      helpText: 'تاريخ المناسبة',
+      helpText: tr('تاريخ المناسبة'),
     );
     if (picked == null) return;
     _range = picked;
@@ -134,7 +136,7 @@ class _OwnerDashboardTabState extends State<OwnerDashboardTab> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               DropdownButtonFormField<String>(
                 initialValue: _venueId,
-                decoration: const InputDecoration(labelText: 'القاعة'),
+                decoration: InputDecoration(labelText: tr('القاعة')),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('كل القاعات')),
                   for (final venue in venues) DropdownMenuItem(value: text(venue['id']), child: Text(text(venue['name']))),
@@ -290,9 +292,9 @@ class _OwnerCalendarTabState extends State<OwnerCalendarTab> {
             padding: const EdgeInsets.all(10),
             child: Column(children: [
               Row(children: [
-                IconButton(tooltip: 'الشهر السابق', onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_right)),
+                IconButton(tooltip: tr('الشهر السابق'), onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_right)),
                 Expanded(child: Text(monthLabel, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-                IconButton(tooltip: 'الشهر التالي', onPressed: () => _shift(1), icon: const Icon(Icons.chevron_left)),
+                IconButton(tooltip: tr('الشهر التالي'), onPressed: () => _shift(1), icon: const Icon(Icons.chevron_left)),
               ]),
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               if (_error.isNotEmpty)

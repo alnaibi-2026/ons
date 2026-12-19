@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp, HttpError } from '../server.js';
@@ -984,8 +984,7 @@ test('customers can apply for owner access and switch roles only after administr
   assert.equal(completedVenue.longitude, application.longitude);
   assert.ok(completedVenue.media.some((item) => item.path === license.body.media.path && item.kind === 'attachment'));
   const licenseResponse = await fetch(`${fixture.baseUrl}${license.body.media.path}`);
-  assert.equal(licenseResponse.status, 200);
-  assert.equal(licenseResponse.headers.get('content-type'), 'application/pdf');
+  assert.equal(licenseResponse.status, 404);
   const otherOwner = fixture.client();
   assert.equal((await otherOwner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } })).status, 200);
   const galleryRoute = `/api/venues/${ownerDraft.id}/media/${completedImage.body.media.id}`;
@@ -3580,11 +3579,9 @@ test('booking availability, approval, and payment are enforced transactionally b
   assert.equal(thirtyImages.status, 201);
   await approveVenueDraft(fixture, owner, venueId, admin);
   const brochureFile = await fetch(`${fixture.baseUrl}${brochure.body.media.path}`);
-  assert.equal(brochureFile.status, 200);
-  assert.match(brochureFile.headers.get('content-type'), /application\/pdf/);
-  assert.match(await brochureFile.text(), /^%PDF-1\.4/);
+  assert.equal(brochureFile.status, 404);
   const updatedVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
-  assert.ok(updatedVenue.media.some((item) => item.name === 'brochure.pdf' && item.kind === 'attachment'));
+  assert.equal(updatedVenue.media.some((item) => item.kind === 'attachment'), false);
   assert.ok(updatedVenue.media.some((item) => item.name === 'hall-photo.png' && item.kind === 'image'));
 
   const inaccessibleHall = await customer.request(`/api/venues/${venueId}/favorite`, { method: 'POST' });
@@ -3656,7 +3653,7 @@ test('published venue edits are isolated until the reviewed revision is approved
   assert.equal(published.media.some((item) => item.id === oldImage.body.media.id), false);
   assert.ok(published.media.some((item) => item.id === upload.body.media.id));
   assert.equal((await fetch(`${fixture.baseUrl}${upload.body.media.path}`)).status, 200);
-  assert.equal((await fetch(`${fixture.baseUrl}${license.body.media.path}`)).status, 200);
+  assert.equal((await fetch(`${fixture.baseUrl}${license.body.media.path}`)).status, 404, "licence stays private to the owner and the admin");
   assert.equal(fixture.db.prepare('SELECT 1 FROM venue_unavailable_dates WHERE venue_id=? AND date=?').get(venue.id, date) !== undefined, true);
 });
 
@@ -3818,4 +3815,75 @@ test('administrators delete a venue attachment, but not while an owner edit is p
   assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
   assert.ok(!fixture.db.prepare("SELECT 1 FROM venue_media WHERE id='att-1'").get());
   assert.ok(fixture.db.prepare("SELECT 1 FROM venue_media WHERE id='img-1'").get());
+});
+
+test('venue owners and service providers can contact support, guests cannot', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const provider = fixture.client(), guest = fixture.client();
+  const registered = await provider.request('/api/auth/register', {
+    method: 'POST', body: { name: 'مقدم خدمة', email: 'contact-provider@example.test', password: 'contact-test-passphrase-2026', role: 'provider' },
+  });
+  assert.equal(registered.status, 201);
+  const sent = await provider.request('/api/contact', { method: 'POST', body: { message: 'أحتاج مساعدة في إضافة خدماتي.' } });
+  assert.equal(sent.status, 201);
+  const stored = fixture.db.prepare('SELECT customer_id FROM contact_messages WHERE id=?').get(sent.body.id);
+  assert.equal(stored.customer_id, registered.body.user.id);
+  const refused = await guest.request('/api/contact', {
+    method: 'POST', headers: { 'X-Ons-Guest': '1' }, body: { message: 'رسالة من زائر بدون حساب.' },
+  });
+  assert.notEqual(refused.status, 201);
+});
+
+test('a venue licence is seen and opened only by its owner and the admin, and a photo can be moved to the venue photos', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'riwaq-licence-'));
+  const uploads = path.join(directory, 'uploads');
+  const fixture = await createFixture({ uploadsDirectory: uploads });
+  t.after(async () => {
+    await fixture.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const admin = fixture.client(), owner = fixture.client(), customer = fixture.client(), guest = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const password = 'licence-test-passphrase-2026';
+  const ownerId = (await fixture.client().request('/api/auth/register', {
+    method: 'POST', body: { name: 'مالك القاعة', email: 'licence-owner@example.test', password, role: 'customer' },
+  })).body.user.id;
+  await customer.request('/api/auth/register', {
+    method: 'POST', body: { name: 'عميل', email: 'licence-customer@example.test', password, role: 'customer' },
+  });
+  const venue = fixture.db.prepare("SELECT id FROM venues WHERE status='active' LIMIT 1").get();
+  fixture.db.prepare("INSERT INTO user_roles(user_id,role,granted_at) VALUES(?,'owner',?)").run(ownerId, new Date().toISOString());
+  fixture.db.prepare('UPDATE venues SET owner_id=? WHERE id=?').run(ownerId, venue.id);
+  const login = await owner.request('/api/auth/login', { method: 'POST', body: { email: 'licence-owner@example.test', password, role: 'owner' } });
+  assert.equal(login.status, 200, JSON.stringify(login.body));
+
+  const licence = `${'a'.repeat(40)}.pdf`, photo = `${'b'.repeat(40)}.jpg`;
+  await mkdir(uploads, { recursive: true });
+  await writeFile(path.join(uploads, licence), '%PDF-1.4 licence');
+  await writeFile(path.join(uploads, photo), Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+  const insert = fixture.db.prepare(`INSERT INTO venue_media(id,venue_id,kind,name,path,mime_type,size,created_at)
+    VALUES(?,?,'attachment',?,?,?,10,?)`);
+  insert.run('lic-1', venue.id, 'licence.pdf', `/media/${licence}`, 'application/pdf', new Date().toISOString());
+  insert.run('lic-2', venue.id, 'hall.jpg', `/media/${photo}`, 'image/jpeg', new Date().toISOString());
+
+  const attachmentsFor = async (client) => { const r = await client.request('/api/bootstrap'); assert.ok(r.body.venues, JSON.stringify(r.body).slice(0, 200)); return r.body.venues
+    .find((item) => item.id === venue.id).media.filter((item) => item.kind === 'attachment').length; };
+  assert.equal(await attachmentsFor(customer), 0);
+  const guestData = await (await fetch(`${fixture.baseUrl}/api/bootstrap`, { headers: { 'X-Ons-Guest': '1' } })).json();
+  assert.equal(guestData.venues.find((item) => item.id === venue.id).media.filter((item) => item.kind === 'attachment').length, 0);
+  assert.equal(await attachmentsFor(owner), 2);
+  assert.equal(await attachmentsFor(admin), 2);
+
+  assert.equal((await customer.download(`/media/${licence}`)).status, 404);
+  assert.equal((await guest.download(`/media/${licence}`)).status, 404);
+  assert.equal((await owner.download(`/media/${licence}`)).status, 200);
+  assert.equal((await admin.download(`/media/${licence}`)).status, 200);
+
+  assert.equal((await customer.request(`/api/venues/${venue.id}/attachments/lic-2/to-gallery`, { method: 'POST' })).status, 403);
+  assert.equal((await admin.request(`/api/venues/${venue.id}/attachments/lic-1/to-gallery`, { method: 'POST' })).body.code, 'not_an_image');
+  assert.equal((await admin.request(`/api/venues/${venue.id}/attachments/lic-2/to-gallery`, { method: 'POST' })).status, 200);
+  assert.equal(fixture.db.prepare("SELECT kind FROM venue_media WHERE id='lic-2'").get().kind, 'image');
+  assert.equal((await customer.download(`/media/${photo}`)).status, 200);
+  assert.equal(await attachmentsFor(owner), 1);
 });

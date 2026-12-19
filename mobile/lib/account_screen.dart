@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
@@ -88,7 +90,7 @@ class AccountActions {
   }
 
   Future<void> contact(BuildContext context) async {
-    final values = await formDialog(context, 'التواصل معنا', const [FieldSpec('message', 'رسالتك', lines: 4, minLength: 5)], action: 'إرسال');
+    final values = await formDialog(context, 'التواصل معنا', const [FieldSpec('message', 'رسالتك', lines: 4, minLength: 10)], action: 'إرسال');
     if (values == null) return;
     await state.act(() => state.api.post('/api/contact', {'message': values['message']}), success: 'أُرسلت رسالتك إلى الإدارة.');
   }
@@ -134,7 +136,7 @@ class AccountTab extends StatelessWidget {
             leading: const CircleAvatar(backgroundColor: goldSoft, child: Icon(Icons.person, color: brand)),
             title: Text(text(user['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
             subtitle: Text(text(user['email']), textDirection: TextDirection.ltr, textAlign: TextAlign.right),
-            trailing: IconButton(tooltip: 'تعديل الاسم', icon: const Icon(Icons.edit_outlined), onPressed: () => actions.editName(context)),
+            trailing: IconButton(tooltip: tr('تعديل الاسم'), icon: const Icon(Icons.edit_outlined), onPressed: () => actions.editName(context)),
           ),
         ),
         const SectionTitle('الحساب'),
@@ -147,8 +149,7 @@ class AccountTab extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state))),
             ),
-            if (roles.contains('customer'))
-              ListTile(leading: const Icon(Icons.support_agent), title: const Text('التواصل معنا'), onTap: () => actions.contact(context)),
+            ListTile(leading: const Icon(Icons.support_agent), title: const Text('التواصل معنا'), onTap: () => actions.contact(context)),
             ListTile(
               leading: const Icon(Icons.policy_outlined),
               title: const Text('السياسات والشروط'),

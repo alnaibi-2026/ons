@@ -38,6 +38,7 @@ dependencies:
   shared_preferences: ^2.5.3
   url_launcher: ^6.3.1
   material_ui: any
+  file_picker: ^13.6.3
 
 dev_dependencies:
   flutter_test:

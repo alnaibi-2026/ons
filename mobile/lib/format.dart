@@ -1,5 +1,11 @@
 import 'package:intl/intl.dart' as intl;
 
+/// The app language: 'ar' (default) or 'en'. Set by AppState from the saved choice;
+/// the app is rebuilt from the top when it changes, so every widget reads the new value.
+String appLanguage = 'ar';
+
+bool get isEnglish => appLanguage == 'en';
+
 String text(dynamic value) => value == null ? '' : '$value';
 
 double numberOf(dynamic value) {
@@ -13,7 +19,7 @@ List<Map<String, dynamic>> listOf(dynamic value) =>
 String money(dynamic amount, [dynamic currency]) {
   final value = numberOf(amount);
   final code = text(currency).isEmpty ? 'OMR' : text(currency);
-  final symbol = code == 'OMR' ? 'ر.ع.' : code;
+  final symbol = code == 'OMR' ? (isEnglish ? 'OMR' : 'ر.ع.') : code;
   return '${intl.NumberFormat('#,##0.###', 'en').format(value)} $symbol';
 }
 
@@ -26,13 +32,13 @@ String dateLabel(dynamic value) {
   if (raw.length < 10) return raw.isEmpty ? '—' : raw;
   final date = DateTime.tryParse(raw.substring(0, 10));
   if (date == null) return raw;
-  return latinDigits(intl.DateFormat('EEEE d MMMM y', 'ar').format(date));
+  return latinDigits(intl.DateFormat('EEEE d MMMM y', isEnglish ? 'en' : 'ar').format(date));
 }
 
 String dateTimeLabel(dynamic value) {
   final date = DateTime.tryParse(text(value));
   if (date == null) return text(value);
-  return latinDigits(intl.DateFormat('d MMM y · h:mm a', 'ar').format(date.toLocal()));
+  return latinDigits(intl.DateFormat('d MMM y · h:mm a', isEnglish ? 'en' : 'ar').format(date.toLocal()));
 }
 
 String isoDate(DateTime date) =>

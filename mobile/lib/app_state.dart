@@ -83,6 +83,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// The customer's preferred payment method and country, kept on this device like the website does.
+  String paymentMethod = 'bank_card';
+  String marketCode = 'OM';
+
+  void setPaymentMethod(String value) {
+    paymentMethod = value;
+    notifyListeners();
+    SharedPreferences.getInstance().then((preferences) => preferences.setString('ons_payment_method', value));
+  }
+
+  /// The app language, 'ar' or 'en', kept on this device.
+  String get language => appLanguage;
+
+  void setLanguage(String value) {
+    appLanguage = value == 'en' ? 'en' : 'ar';
+    notifyListeners();
+    SharedPreferences.getInstance().then((preferences) => preferences.setString('ons_language', appLanguage));
+  }
+
+  void setMarket(String value) {
+    marketCode = value;
+    notifyListeners();
+    SharedPreferences.getInstance().then((preferences) => preferences.setString('ons_market', value));
+  }
+
   /// Shows in-app notification alerts; the customer can turn it off in settings.
   bool notificationAlerts = true;
 
@@ -98,6 +123,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final preferences = await SharedPreferences.getInstance();
       notificationAlerts = preferences.getBool('ons_notification_alerts') ?? true;
+      paymentMethod = preferences.getString('ons_payment_method') ?? 'bank_card';
+      marketCode = preferences.getString('ons_market') ?? 'OM';
+      appLanguage = preferences.getString('ons_language') == 'en' ? 'en' : 'ar';
     } catch (_) {}
     try {
       config = await api.get('/api/public-config');

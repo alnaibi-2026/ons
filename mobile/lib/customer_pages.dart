@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'account_screen.dart';
@@ -8,6 +10,7 @@ import 'booking_actions.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'legal_screen.dart';
+import 'venue_detail.dart';
 import 'widgets.dart';
 
 /// Opens another page of the shell, as the website's data-page links do.
@@ -252,7 +255,7 @@ class ComparisonPage extends StatelessWidget {
       ('التقييم', (venue) => '★ ${numberOf(venue['rating']).toStringAsFixed(1)} · ${venue['reviews'] ?? 0} تقييمًا'),
       ('النوع', (venue) => text(venue['type'])),
       ('المزايا', (venue) => (venue['features'] as List? ?? const []).join('، ')),
-      ('الصور والمرفقات', (venue) => '${count(venue, 'image') + (text(venue['image']).isEmpty ? 0 : 1)} صور · ${count(venue, 'attachment')} مرفقات'),
+      ('الصور', (venue) => '${count(venue, 'image') + (text(venue['image']).isEmpty ? 0 : 1)} صور'),
     ];
     const width = 170.0;
     return Scaffold(
@@ -497,31 +500,110 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
 
   Future<void> _openWebsite() => launchUrl(Uri.parse(apiBaseUrl), mode: LaunchMode.externalApplication);
 
-  Future<void> _paymentMethods() => showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
+  Map<String, (String, String, IconData)> get _paymentOptions => state.liveCard
+      ? const {
+          'bank_card': ('بطاقة بنكية', 'عبر صفحة ثواني الآمنة', Icons.credit_card),
+          'bank_transfer': ('تحويل بنكي', 'تحويل إلى حساب القاعة مع الإيصال', Icons.account_balance_outlined),
+        }
+      : const {
+          'bank_card': ('بطاقة بنكية', 'فيزا أو ماستر كارد · تجريبية', Icons.credit_card),
+          'digital_wallet': ('محفظة رقمية', 'Apple Pay أو محفظة تجريبية', Icons.account_balance_wallet_outlined),
+          'apple_pay': ('Apple Pay', 'دفع تجريبي عبر آبل', Icons.phone_iphone),
+          'samsung_pay': ('Samsung Pay', 'دفع تجريبي عبر سامسونج', Icons.smartphone),
+          'bank_transfer': ('تحويل بنكي', 'إيداع تجريبي', Icons.account_balance_outlined),
+        };
+
+  Future<void> _paymentMethods() async {
+    var selected = _paymentOptions.containsKey(state.paymentMethod) ? state.paymentMethod : 'bank_card';
+    final saved = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Text('طرق الدفع', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              ListTile(
-                leading: const Icon(Icons.credit_card, color: brand),
-                title: const Text('بطاقة بنكية'),
-                subtitle: Text(state.liveCard ? 'عبر صفحة ثواني الآمنة' : 'فيزا أو ماستر كارد · تجريبية'),
-              ),
-              const ListTile(
-                leading: Icon(Icons.account_balance_outlined, color: brand),
-                title: Text('تحويل بنكي'),
-                subtitle: Text('تحويل إلى حساب القاعة مع الإيصال'),
-              ),
+              const Text('الطريقة المفضلة · يتم تطبيقها عند الدفع التالي', style: TextStyle(color: muted)),
               const SizedBox(height: 8),
+              RadioGroup<String>(
+                groupValue: selected,
+                onChanged: (value) => setSheet(() => selected = value ?? selected),
+                child: Column(children: [
+                  for (final entry in _paymentOptions.entries)
+                    RadioListTile<String>(
+                      value: entry.key,
+                      secondary: Icon(entry.value.$3, color: brand),
+                      title: Text(entry.value.$1, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(entry.value.$2),
+                    ),
+                ]),
+              ),
+              const SizedBox(height: 4),
               const Text('لا تُحفظ أرقام بطاقات أو بيانات دفع حساسة على هذا الجهاز.', style: TextStyle(color: muted, fontSize: 12)),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: () => Navigator.pop(context, selected), child: const Text('حفظ الطريقة')),
             ]),
           ),
         ),
-      );
+      ),
+    );
+    if (saved == null) return;
+    state.setPaymentMethod(saved);
+    state.onMessage?.call('حُفظت طريقة الدفع المفضلة.');
+  }
+
+  Future<void> _chooseLanguage() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('اللغة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          ),
+          for (final (code, name) in const [('ar', 'العربية'), ('en', 'English')])
+            ListTile(
+              leading: const Icon(Icons.translate, color: brand),
+              title: Text(name),
+              trailing: state.language == code ? const Icon(Icons.check_circle, color: brand) : null,
+              onTap: () => Navigator.pop(context, code),
+            ),
+          const SizedBox(height: 12),
+        ]),
+      ),
+    );
+    if (picked != null && picked != state.language) state.setLanguage(picked);
+  }
+
+  Future<void> _chooseMarket(List<Map<String, dynamic>> markets) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('الدولة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          ),
+          for (final market in markets)
+            ListTile(
+              leading: const Icon(Icons.public, color: brand),
+              title: Text(text(market['name'])),
+              subtitle: Text(text(market['currency_code'])),
+              trailing: market['code'] == state.marketCode ? const Icon(Icons.check_circle, color: brand) : null,
+              onTap: () => Navigator.pop(context, text(market['code'])),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Text('تظهر هنا الدول التي فعّلتها الإدارة. ستتوفر دول أخرى عند تفعيلها.', style: TextStyle(color: muted, fontSize: 12)),
+          ),
+        ]),
+      ),
+    );
+    if (picked != null) state.setMarket(picked);
+  }
 
   Widget _ownerPanel() {
     final application = _owner?['application'] as Map?;
@@ -606,7 +688,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
             _SettingsRow('تغيير كلمة المرور', 'حدّث كلمة المرور لحماية حسابك.', icon: Icons.key_outlined, onTap: () => account.changePassword(context)),
           ],
           _SettingsRow('طلباتي', 'الحجوزات وحالة كل طلب', icon: Icons.event_note_outlined, onTap: () => widget.go('my-bookings')),
-          _SettingsRow('طرق الدفع', state.liveCard ? 'البطاقة أو التحويل البنكي' : 'اختيار البطاقة أو المحفظة أو التحويل التجريبي',
+          _SettingsRow('طرق الدفع', 'المفضلة: ${(_paymentOptions[state.paymentMethod] ?? _paymentOptions['bank_card']!).$1}',
               icon: Icons.credit_card, onTap: _paymentMethods),
           if (!guest) _SettingsRow('التواصل معنا', 'أرسل رسالة إلى فريق الدعم', icon: Icons.support_agent, onTap: () => account.contact(context)),
           _SettingsRow('سياسة الخصوصية', 'كيف نتعامل مع بيانات الحساب', icon: Icons.privacy_tip_outlined,
@@ -630,10 +712,15 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
           ),
           _SettingsRow('عرض الإشعارات', '${state.unreadNotifications} غير مقروءة', icon: Icons.notifications_outlined,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state)))),
-          const _SettingsRow('اللغة', 'لغة التطبيق', icon: Icons.translate,
-              trailing: Text('العربية', style: TextStyle(color: brand, fontWeight: FontWeight.w700))),
-          _SettingsRow('الدولة', 'السوق المفعّل حاليًا', icon: Icons.public,
-              trailing: Text(markets.isEmpty ? 'عُمان' : text(markets.first['name']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700))),
+          _SettingsRow('اللغة', 'لغة التطبيق', icon: Icons.translate, onTap: _chooseLanguage,
+              trailing: Text(state.language == 'en' ? 'English' : 'العربية', style: const TextStyle(color: brand, fontWeight: FontWeight.w700))),
+          _SettingsRow('الدولة', 'السوق المفعّل حاليًا', icon: Icons.public, onTap: () => _chooseMarket(markets),
+              trailing: Text(
+                text((markets.where((market) => market['code'] == state.marketCode).firstOrNull ?? markets.firstOrNull)?['name']).isEmpty
+                    ? 'عُمان'
+                    : text((markets.where((market) => market['code'] == state.marketCode).firstOrNull ?? markets.first)['name']),
+                style: const TextStyle(color: brand, fontWeight: FontWeight.w700),
+              )),
           _SettingsRow(guest ? 'الخروج من وضع الضيف' : 'تسجيل الخروج', 'الخروج من حساب أنس على هذا الجهاز',
               icon: Icons.logout, danger: true, onTap: guest ? state.leaveGuest : state.logout),
         ]),

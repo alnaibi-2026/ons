@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+
+import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
@@ -22,6 +24,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _code = TextEditingController();
+  final _phone = TextEditingController();
   _Mode _mode = _Mode.login;
   bool _codeSent = false;
   bool _busy = false;
@@ -34,7 +37,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
-    for (final controller in [_name, _email, _password, _code]) {
+    for (final controller in [_name, _email, _password, _code, _phone]) {
       controller.dispose();
     }
     super.dispose();
@@ -95,6 +98,7 @@ class _AuthScreenState extends State<AuthScreen> {
               'identifier': email,
               'code': _code.text.trim(),
               'name': _name.text.trim(),
+              if (_phone.text.trim().isNotEmpty) 'phone': '+968${_phone.text.trim()}',
               'role': 'customer',
               'password': _password.text,
             });
@@ -119,7 +123,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final needsPassword = _mode == _Mode.login || _codeSent;
+    final needsPassword = _mode != _Mode.reset || _codeSent;
     final title = switch (_mode) {
       _Mode.login => 'تسجيل الدخول',
       _Mode.register => 'إنشاء حساب',
@@ -155,11 +159,13 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 28),
                     Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 16),
-                    if (_mode == _Mode.register && !_codeSent) ...[
+                    if (_mode == _Mode.register) ...[
                       TextFormField(
                         controller: _name,
-                        decoration: const InputDecoration(labelText: 'الاسم'),
-                        validator: (value) => (value ?? '').trim().length < 2 ? 'اكتب اسمك' : null,
+                        enabled: !_codeSent,
+                        autofillHints: const [AutofillHints.name],
+                        decoration: InputDecoration(labelText: tr('الاسم الكامل *')),
+                        validator: (value) => (value ?? '').trim().length < 2 ? 'اكتب اسمك الكامل' : null,
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -169,9 +175,30 @@ class _AuthScreenState extends State<AuthScreen> {
                       keyboardType: TextInputType.emailAddress,
                       textDirection: TextDirection.ltr,
                       autofillHints: const [AutofillHints.email],
-                      decoration: const InputDecoration(labelText: 'البريد الإلكتروني'),
+                      decoration: InputDecoration(labelText: _mode == _Mode.register ? 'البريد الإلكتروني *' : 'البريد الإلكتروني'),
                       validator: (value) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((value ?? '').trim()) ? null : 'أدخل بريدًا صحيحًا',
                     ),
+                    if (_mode == _Mode.register) ...[
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _phone,
+                        enabled: !_codeSent,
+                        keyboardType: TextInputType.phone,
+                        maxLength: 8,
+                        textDirection: TextDirection.ltr,
+                        autofillHints: const [AutofillHints.telephoneNumberNational],
+                        decoration: InputDecoration(
+                          labelText: tr('رقم الهاتف العُماني (اختياري)'),
+                          hintText: '00000000',
+                          counterText: '',
+                          prefixText: '+968 ',
+                        ),
+                        validator: (value) {
+                          final input = (value ?? '').trim();
+                          return input.isEmpty || RegExp(r'^\d{8}$').hasMatch(input) ? null : 'أدخل 8 أرقام عمانية فقط';
+                        },
+                      ),
+                    ],
                     if (_codeSent) ...[
                       const SizedBox(height: 12),
                       Text('أرسلنا رمزًا من 6 أرقام إلى ${_email.text.trim()}.', style: const TextStyle(color: muted)),
@@ -182,7 +209,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         keyboardType: TextInputType.number,
                         maxLength: 6,
                         autofillHints: const [AutofillHints.oneTimeCode],
-                        decoration: const InputDecoration(labelText: 'رمز التحقق'),
+                        decoration: InputDecoration(labelText: tr('رمز التحقق')),
                         validator: (value) => RegExp(r'^\d{6}$').hasMatch((value ?? '').trim()) ? null : 'الرمز 6 أرقام',
                       ),
                     ],
@@ -190,10 +217,11 @@ class _AuthScreenState extends State<AuthScreen> {
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _password,
+                        enabled: !(_mode == _Mode.register && _codeSent),
                         obscureText: _hidden,
                         autofillHints: [_mode == _Mode.login ? AutofillHints.password : AutofillHints.newPassword],
                         decoration: InputDecoration(
-                          labelText: _mode == _Mode.reset ? 'كلمة المرور الجديدة' : 'كلمة المرور',
+                          labelText: _mode == _Mode.reset ? 'كلمة المرور الجديدة' : _mode == _Mode.register ? 'كلمة المرور *' : 'كلمة المرور',
                           suffixIcon: IconButton(
                             icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                             onPressed: () => setState(() => _hidden = !_hidden),
