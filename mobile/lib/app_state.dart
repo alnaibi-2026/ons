@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'format.dart';
@@ -24,6 +25,25 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void Function(String message, {bool error})? onMessage;
 
   String get role => text(user?['role']);
+  bool get isGuest => user?['is_guest'] == true;
+
+  /// Browse venues and services without an account, like the website's guest mode.
+  Future<void> enterGuest() async {
+    await api.clear();
+    api.guest = true;
+    try {
+      await reload();
+    } catch (_) {
+      api.guest = false;
+      rethrow;
+    }
+  }
+
+  /// Leaves guest browsing for the sign-in screen.
+  void leaveGuest() {
+    api.guest = false;
+    _signedOut();
+  }
   List<String> get roles {
     final value = user?['roles'];
     if (value is List && value.isNotEmpty) return value.map((item) => '$item').toList();
@@ -38,10 +58,47 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<Map<String, dynamic>> get services => listOf(data['providerServices']);
   List<Map<String, dynamic>> get notifications => listOf(data['notifications']);
   List<String> get favorites => (data['favorites'] as List? ?? []).map((item) => '$item').toList();
+  List<Map<String, dynamic>> get ads => listOf(data['ads']);
+  List<Map<String, dynamic>> get activeVenues => venues.where((venue) => venue['status'] == 'active').toList();
+  int get unreadNotifications => notifications.where((item) => item['read'] != true).length;
+
+  /// Venues picked for side-by-side comparison, up to three, as on the website.
+  final List<String> compareIds = [];
+
+  void toggleCompare(String id) {
+    if (compareIds.remove(id)) {
+      notifyListeners();
+      return;
+    }
+    if (compareIds.length >= 3) {
+      onMessage?.call('يمكن مقارنة ثلاث قاعات كحد أقصى.', error: true);
+      return;
+    }
+    compareIds.add(id);
+    notifyListeners();
+  }
+
+  void clearCompare() {
+    compareIds.clear();
+    notifyListeners();
+  }
+
+  /// Shows in-app notification alerts; the customer can turn it off in settings.
+  bool notificationAlerts = true;
+
+  void setNotificationAlerts(bool value) {
+    notificationAlerts = value;
+    notifyListeners();
+    SharedPreferences.getInstance().then((preferences) => preferences.setBool('ons_notification_alerts', value));
+  }
 
   Future<void> start() async {
     WidgetsBinding.instance.addObserver(this);
     await api.restore();
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      notificationAlerts = preferences.getBool('ons_notification_alerts') ?? true;
+    } catch (_) {}
     try {
       config = await api.get('/api/public-config');
     } catch (_) {}
@@ -66,7 +123,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     try {
       final result = await api.get('/api/bootstrap');
+      final known = {for (final item in notifications) text(item['id'])};
+      final hadData = data.isNotEmpty;
       data = result;
+      final fresh = notifications.where((item) => item['read'] != true && !known.contains(text(item['id']))).toList();
+      if (hadData && notificationAlerts && fresh.isNotEmpty) onMessage?.call('إشعار جديد: ${text(fresh.first['title'])}');
       applyCategoryTypes(result['providerCategoryTypes']);
       user = Map<String, dynamic>.from(result['user'] as Map);
       _version = text(result['version']);
@@ -101,10 +162,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   void _signedOut() {
     _poll?.cancel();
+    api.guest = false;
     user = null;
     data = {};
     _version = '';
     pendingPayments.clear();
+    compareIds.clear();
     notifyListeners();
   }
 
@@ -114,7 +177,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> checkForChanges() async {
-    if (user == null || loading) return;
+    if (user == null || loading || isGuest) return;
     try {
       final result = await api.get('/api/changes');
       final version = text(result['version']);

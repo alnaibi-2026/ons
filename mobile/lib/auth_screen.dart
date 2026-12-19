@@ -48,6 +48,21 @@ class _AuthScreenState extends State<AuthScreen> {
         _code.clear();
       });
 
+  /// Browse venues and services without an account; booking asks to sign in.
+  Future<void> _enterGuest() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      await widget.state.enterGuest();
+    } on ApiError catch (failure) {
+      if (mounted) setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
     setState(() {
@@ -127,10 +142,16 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(Icons.celebration_rounded, size: 56, color: gold),
-                    const SizedBox(height: 8),
-                    const Text('أنس', textAlign: TextAlign.center, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: brand)),
-                    const Text('احجز قاعتك وخدمات مناسبتك في عُمان', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                    // Same brand mark and greeting as the website's sign-in page.
+                    Center(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(22),
+                        child: Image.asset('assets/images/brand-mark.jpg', width: 96, height: 96, fit: BoxFit.cover),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('مرحبًا بك في أنس', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: brand)),
+                    const Text('لكل مناسبة، مكان يليق بها', textAlign: TextAlign.center, style: TextStyle(color: muted)),
                     const SizedBox(height: 28),
                     Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 16),
@@ -201,6 +222,12 @@ class _AuthScreenState extends State<AuthScreen> {
                     if (_mode == _Mode.login) ...[
                       TextButton(onPressed: () => _switch(_Mode.register), child: const Text('ليس لديك حساب؟ أنشئ حسابًا')),
                       TextButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور؟')),
+                      const SizedBox(height: 4),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _enterGuest,
+                        icon: const Icon(Icons.travel_explore_rounded),
+                        label: const Text('الدخول كضيف'),
+                      ),
                     ] else
                       TextButton(onPressed: () => _switch(_Mode.login), child: const Text('لديك حساب؟ سجّل الدخول')),
                     const SizedBox(height: 8),

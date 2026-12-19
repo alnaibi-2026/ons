@@ -1,12 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'account_screen.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'auth_screen.dart';
-import 'business_screens.dart';
-import 'customer_screens.dart';
+import 'shell.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -18,9 +18,12 @@ Future<void> main() async {
 }
 
 class OnsApp extends StatefulWidget {
-  const OnsApp({super.key, required this.state});
+  const OnsApp({super.key, required this.state, this.introDuration = const Duration(milliseconds: 1800)});
 
   final AppState state;
+
+  /// How long the opening animation shows at least (the website shows its intro for about as long).
+  final Duration introDuration;
 
   @override
   State<OnsApp> createState() => _OnsAppState();
@@ -28,10 +31,16 @@ class OnsApp extends StatefulWidget {
 
 class _OnsAppState extends State<OnsApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  late bool _introDone = widget.introDuration == Duration.zero;
 
   @override
   void initState() {
     super.initState();
+    if (!_introDone) {
+      Future<void>.delayed(widget.introDuration, () {
+        if (mounted) setState(() => _introDone = true);
+      });
+    }
     widget.state.onMessage = (message, {bool error = false}) {
       _messenger.currentState
         ?..hideCurrentSnackBar()
@@ -53,7 +62,7 @@ class _OnsAppState extends State<OnsApp> {
         listenable: widget.state,
         builder: (context, _) {
           final state = widget.state;
-          if (!state.ready) return const _Splash();
+          if (!state.ready || !_introDone) return const _Splash();
           if (state.user == null) return AuthScreen(state: state);
           if (state.data.isEmpty) return _LoadFailed(state: state);
           return HomeShell(key: ValueKey(state.role), state: state);
@@ -63,14 +72,109 @@ class _OnsAppState extends State<OnsApp> {
   }
 }
 
-class _Splash extends StatelessWidget {
+/// Opening animation, like the website's: the logo rises in, gold sparks burst above it,
+/// then the greeting fades in.
+class _Splash extends StatefulWidget {
   const _Splash();
 
   @override
-  Widget build(BuildContext context) => const Scaffold(
-        backgroundColor: brand,
-        body: Center(child: Text('أنس', style: TextStyle(color: gold, fontSize: 48, fontWeight: FontWeight.w900))),
-      );
+  State<_Splash> createState() => _SplashState();
+}
+
+class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..forward();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final logoIn = CurvedAnimation(parent: _controller, curve: const Interval(0, .4, curve: Curves.easeOutBack));
+    final pulse = TweenSequence<double>([
+      TweenSequenceItem(tween: ConstantTween(1), weight: 45),
+      TweenSequenceItem(tween: Tween(begin: 1, end: 1.04), weight: 20),
+      TweenSequenceItem(tween: Tween(begin: 1.04, end: 1), weight: 35),
+    ]).animate(_controller);
+    final textIn = CurvedAnimation(parent: _controller, curve: const Interval(.35, .8, curve: Curves.easeOut));
+    final height = MediaQuery.sizeOf(context).height;
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(colors: [Color(0xFF70243E), Color(0xFF350B1B)], radius: .9),
+        ),
+        alignment: Alignment.center,
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+            Stack(alignment: Alignment.topCenter, clipBehavior: Clip.none, children: [
+              Opacity(
+                opacity: logoIn.value.clamp(0, 1),
+                child: Transform.translate(
+                  offset: Offset(0, 14 * (1 - logoIn.value)),
+                  child: Transform.scale(
+                    scale: (.9 + .1 * logoIn.value) * pulse.value,
+                    child: Image.asset('assets/images/logo.png', height: (height * .32).clamp(170, 280)),
+                  ),
+                ),
+              ),
+              Positioned(top: 12, child: CustomPaint(painter: _SparksPainter(_controller.value))),
+            ]),
+            const SizedBox(height: 22),
+            Opacity(
+              opacity: textIn.value,
+              child: Transform.translate(
+                offset: Offset(0, 10 * (1 - textIn.value)),
+                child: const Column(children: [
+                  Text('حيث تبدأ حكاية الفرح',
+                      style: TextStyle(color: Color(0xFFF3D9B7), fontSize: 26, fontWeight: FontWeight.w800)),
+                  SizedBox(height: 6),
+                  Text('لكل مناسبة، مكان يليق بها', style: TextStyle(color: Color(0xFFE8CBA2), fontSize: 15)),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Twelve gold and pink sparks that fly out from above the logo and fade, as on the website.
+class _SparksPainter extends CustomPainter {
+  _SparksPainter(this.t);
+
+  final double t;
+  static const _targets = [
+    Offset(-4, -5), Offset(-3, -6.5), Offset(-1.6, -7.3), Offset(0, -7.8), Offset(1.6, -7.3), Offset(3, -6.5),
+    Offset(4, -5), Offset(-3.2, -3.5), Offset(-1.8, -4), Offset(-.6, -5.3), Offset(1.8, -4), Offset(3.2, -3.5),
+  ];
+  static const _colors = [Color(0xFFFFE3A3), Color(0xFFFFAFAD), Color(0xFFFFF8DF), Color(0xFFFFC98F)];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Sparks run from 20% to 80% of the animation.
+    final p = ((t - .2) / .6).clamp(0.0, 1.0);
+    if (p == 0 || p == 1) return;
+    const unit = 16.0;
+    final travel = Curves.easeOut.transform(math.min(1, p / .55));
+    final fade = p < .2 ? p / .2 : p > .55 ? 1 - (p - .55) / .45 : 1.0;
+    for (var i = 0; i < _targets.length; i++) {
+      final target = _targets[i] * unit * travel;
+      final color = _colors[i % _colors.length].withValues(alpha: fade);
+      final glow = Paint()
+        ..color = color.withValues(alpha: fade * .45)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+      canvas.drawCircle(target, 5, glow);
+      canvas.drawCircle(target, 2.4 * (1 - .5 * math.max(0, p - .55)), Paint()..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SparksPainter old) => old.t != t;
 }
 
 class _LoadFailed extends StatelessWidget {
@@ -94,92 +198,4 @@ class _LoadFailed extends StatelessWidget {
           ),
         ),
       );
-}
-
-class _Section {
-  const _Section(this.label, this.icon, this.build, {this.badge = 0});
-
-  final String label;
-  final IconData icon;
-  final Widget Function() build;
-  final int badge;
-}
-
-class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.state});
-
-  final AppState state;
-
-  @override
-  State<HomeShell> createState() => _HomeShellState();
-}
-
-class _HomeShellState extends State<HomeShell> {
-  int _index = 0;
-
-  List<_Section> _sections() {
-    final state = widget.state;
-    final unread = state.notifications.where((item) => item['read'] != true).length;
-    final notifications = _Section('الإشعارات', Icons.notifications_outlined, () => NotificationsTab(state: state), badge: unread);
-    final account = _Section('حسابي', Icons.person_outline, () => AccountTab(state: state));
-    switch (state.role) {
-      case 'owner':
-        final open = state.bookings.where((booking) => booking['status'] == 'pending' || booking['deposit_status'] == 'awaiting_owner').length;
-        return [
-          _Section('الطلبات', Icons.event_note_outlined, () => OwnerBookingsTab(state: state), badge: open),
-          _Section('قاعاتي', Icons.apartment_outlined, () => OwnerVenuesTab(state: state)),
-          _Section('المستحقات', Icons.account_balance_wallet_outlined, () => OwnerBalancesTab(state: state)),
-          notifications,
-          account,
-        ];
-      case 'provider':
-        final open = state.serviceBookings.where((booking) => booking['status'] == 'pending').length;
-        return [
-          _Section('الطلبات', Icons.event_note_outlined, () => ProviderBookingsTab(state: state), badge: open),
-          _Section('خدماتي', Icons.room_service_outlined, () => ProviderServicesTab(state: state)),
-          _Section('المستحقات', Icons.account_balance_wallet_outlined, () => ProviderBalancesTab(state: state)),
-          notifications,
-          account,
-        ];
-      default:
-        return [
-          _Section('القاعات', Icons.apartment_outlined, () => DiscoverTab(state: state)),
-          _Section('الخدمات', Icons.room_service_outlined, () => ServicesTab(state: state)),
-          _Section('حجوزاتي', Icons.event_available_outlined, () => MyBookingsTab(state: state)),
-          notifications,
-          account,
-        ];
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sections = _sections();
-    final index = _index.clamp(0, sections.length - 1);
-    final current = sections[index];
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(current.label, style: const TextStyle(fontWeight: FontWeight.w800)),
-        actions: [
-          if (widget.state.loading)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-            ),
-        ],
-      ),
-      body: current.build(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: (value) => setState(() => _index = value),
-        destinations: [
-          for (final section in sections)
-            NavigationDestination(
-              icon: Badge(isLabelVisible: section.badge > 0, label: Text('${section.badge}'), child: Icon(section.icon)),
-              label: section.label,
-            ),
-        ],
-      ),
-    );
-  }
 }

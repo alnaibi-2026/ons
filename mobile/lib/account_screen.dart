@@ -51,18 +51,32 @@ class _NotificationsTabState extends State<NotificationsTab> {
   }
 }
 
-class AccountTab extends StatelessWidget {
-  const AccountTab({super.key, required this.state});
+/// The notifications list on its own page, opened from the bell or from settings.
+class NotificationsPage extends StatelessWidget {
+  const NotificationsPage({super.key, required this.state});
 
   final AppState state;
 
-  Future<void> _editName(BuildContext context) async {
-    final values = await formDialog(context, 'تعديل الاسم', [FieldSpec('name', 'الاسم', initial: text(state.user?['name']), minLength: 2)]);
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الإشعارات')),
+        body: ListenableBuilder(listenable: state, builder: (context, _) => NotificationsTab(state: state)),
+      );
+}
+
+/// Account actions shared by the customer settings and the business account page.
+class AccountActions {
+  const AccountActions(this.state);
+
+  final AppState state;
+
+  Future<void> editName(BuildContext context) async {
+    final values = await formDialog(context, 'تعديل المعلومات', [FieldSpec('name', 'الاسم', initial: text(state.user?['name']), minLength: 2)]);
     if (values == null) return;
     await state.act(() => state.api.patch('/api/account/profile', {'name': values['name']}), success: 'حُفظ الاسم.');
   }
 
-  Future<void> _changePassword(BuildContext context) async {
+  Future<void> changePassword(BuildContext context) async {
     final minimum = (state.config['passwordMinLength'] as num?)?.toInt() ?? 8;
     final values = await formDialog(context, 'تغيير كلمة المرور', [
       const FieldSpec('current', 'كلمة المرور الحالية'),
@@ -73,13 +87,13 @@ class AccountTab extends StatelessWidget {
         success: 'تم تغيير كلمة المرور.');
   }
 
-  Future<void> _contact(BuildContext context) async {
-    final values = await formDialog(context, 'راسل الإدارة', const [FieldSpec('message', 'رسالتك', lines: 4, minLength: 5)], action: 'إرسال');
+  Future<void> contact(BuildContext context) async {
+    final values = await formDialog(context, 'التواصل معنا', const [FieldSpec('message', 'رسالتك', lines: 4, minLength: 5)], action: 'إرسال');
     if (values == null) return;
     await state.act(() => state.api.post('/api/contact', {'message': values['message']}), success: 'أُرسلت رسالتك إلى الإدارة.');
   }
 
-  Future<void> _deleteAccount(BuildContext context) async {
+  Future<void> deleteAccount(BuildContext context) async {
     final ok = await confirmDialog(
       context,
       'حذف الحساب',
@@ -98,11 +112,19 @@ class AccountTab extends StatelessWidget {
       state.onMessage?.call(failure.message, error: true);
     }
   }
+}
+
+/// Account page for venue owners and service providers.
+class AccountTab extends StatelessWidget {
+  const AccountTab({super.key, required this.state});
+
+  final AppState state;
 
   @override
   Widget build(BuildContext context) {
     final user = state.user ?? {};
     final roles = state.roles;
+    final actions = AccountActions(state);
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -112,35 +134,33 @@ class AccountTab extends StatelessWidget {
             leading: const CircleAvatar(backgroundColor: goldSoft, child: Icon(Icons.person, color: brand)),
             title: Text(text(user['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
             subtitle: Text(text(user['email']), textDirection: TextDirection.ltr, textAlign: TextAlign.right),
-            trailing: IconButton(tooltip: 'تعديل الاسم', icon: const Icon(Icons.edit_outlined), onPressed: () => _editName(context)),
+            trailing: IconButton(tooltip: 'تعديل الاسم', icon: const Icon(Icons.edit_outlined), onPressed: () => actions.editName(context)),
           ),
         ),
-        if (roles.length > 1) ...[
-          const SectionTitle('المساحة'),
-          SegmentedButton<String>(
-            segments: [for (final role in roles) ButtonSegment(value: role, label: Text(roleLabels[role] ?? role))],
-            selected: {state.role},
-            onSelectionChanged: (selection) => state.act(() => state.switchRole(selection.first)),
-          ),
-        ],
         const SectionTitle('الحساب'),
         Card(
           child: Column(children: [
-            ListTile(leading: const Icon(Icons.lock_outline), title: const Text('تغيير كلمة المرور'), onTap: () => _changePassword(context)),
+            ListTile(leading: const Icon(Icons.key_outlined), title: const Text('تغيير كلمة المرور'), onTap: () => actions.changePassword(context)),
+            ListTile(
+              leading: const Icon(Icons.notifications_outlined),
+              title: const Text('الإشعارات'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state))),
+            ),
             if (roles.contains('customer'))
-              ListTile(leading: const Icon(Icons.support_agent), title: const Text('راسل الإدارة'), onTap: () => _contact(context)),
+              ListTile(leading: const Icon(Icons.support_agent), title: const Text('التواصل معنا'), onTap: () => actions.contact(context)),
             ListTile(
               leading: const Icon(Icons.policy_outlined),
-              title: const Text('سياسة الخصوصية والشروط'),
-              trailing: const Icon(Icons.chevron_left),
+              title: const Text('السياسات والشروط'),
+              trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LegalListPage(api: state.api))),
             ),
-            ListTile(leading: const Icon(Icons.logout), title: const Text('تسجيل الخروج'), onTap: state.logout),
+            ListTile(leading: const Icon(Icons.logout, color: bad), title: const Text('تسجيل الخروج', style: TextStyle(color: bad)), onTap: state.logout),
           ]),
         ),
         if (roles.contains('customer')) ...[
           const SizedBox(height: 16),
-          TextButton(onPressed: () => _deleteAccount(context), child: const Text('حذف الحساب', style: TextStyle(color: bad))),
+          TextButton(onPressed: () => actions.deleteAccount(context), child: const Text('حذف الحساب', style: TextStyle(color: bad))),
         ],
         const SizedBox(height: 12),
         const Text('أنس · الإصدار 1.0.0', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),

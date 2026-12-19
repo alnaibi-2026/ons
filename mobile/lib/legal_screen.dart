@@ -155,3 +155,24 @@ class LegalDocumentPage extends StatelessWidget {
     );
   }
 }
+
+/// Opens one document, such as the privacy policy, straight from settings.
+Future<void> openLegalDocument(BuildContext context, OnsApi api, String key) async {
+  try {
+    final result = await api.get('/api/legal-documents');
+    final documents = Map<String, dynamic>.from(result['documents'] as Map? ?? {});
+    if (!context.mounted) return;
+    final document = documents[key];
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LegalDocumentPage(
+          title: legalTitles[key] ?? key,
+          version: legalVersion(document is Map ? document : null, false),
+        ),
+      ),
+    );
+  } on ApiError catch (failure) {
+    if (context.mounted) showMessage(context, failure.message, error: true);
+  }
+}

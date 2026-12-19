@@ -103,10 +103,11 @@ void main() {
 
   testWidgets('shows the sign-in screen when there is no session', (tester) async {
     final state = AppState(OnsApi(baseUrl: 'https://example.test', client: MockClient((_) async => json({'passwordMinLength': 8}))));
-    await tester.pumpWidget(OnsApp(state: state));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
     await tester.runAsync(state.start);
     await tester.pumpAndSettle();
-    expect(find.text('أنس'), findsOneWidget);
+    expect(find.text('مرحبًا بك في أنس'), findsOneWidget);
+    expect(find.text('الدخول كضيف'), findsOneWidget);
     expect(find.text('البريد الإلكتروني'), findsOneWidget);
     expect(find.text('دخول'), findsOneWidget);
   });
@@ -124,7 +125,7 @@ void main() {
         return json({});
       }),
     ));
-    await tester.pumpWidget(OnsApp(state: state));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
     await tester.runAsync(() async {
       await state.start();
       await state.signedIn({'user': bootstrap('customer')['user']});
@@ -132,10 +133,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
     expect(find.text('حجوزاتي'), findsOneWidget);
+    expect(find.text('الإعدادات'), findsOneWidget);
+    await tester.ensureVisible(find.text('الإعدادات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('الإعدادات'));
+    await tester.pumpAndSettle();
+    expect(find.text('إدارة قاعاتك'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('طرق الدفع'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('طرق الدفع'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('الإشعارات داخل التطبيق'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('الإشعارات داخل التطبيق'), findsOneWidget);
 
     await tester.runAsync(() => state.switchRole('owner'));
     await tester.pumpAndSettle();
-    expect(find.text('قاعاتي'), findsOneWidget);
+    expect(find.text('لوحة التحكم'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    expect(find.text('التقويم والمواعيد'), findsOneWidget);
+    await tester.tap(find.text('طلبات الحجوزات'));
+    await tester.pumpAndSettle();
     expect(find.text('منى'), findsOneWidget);
     expect(find.text('قبول'), findsOneWidget);
     state.dispose();
@@ -212,5 +228,40 @@ void main() {
       'السماح بدخول الأطفال: غير مسموح',
       'السماح بتغيير موعد الحجز: مسموح حتى 3 أيام قبل الموعد',
     ]);
+  });
+
+  testWidgets('a guest browses venues without an account and is asked to sign in to book', (tester) async {
+    final guestHeaders = <String?>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/bootstrap') {
+          guestHeaders.add(request.headers['X-Ons-Guest']);
+          return json({
+            ...bootstrap('customer'),
+            'user': {'id': null, 'name': 'ضيف', 'email': '', 'role': 'customer', 'is_guest': true},
+          });
+        }
+        return json({'passwordMinLength': 8});
+      }),
+    ));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
+    await tester.runAsync(state.start);
+    await tester.pumpAndSettle();
+    await tester.runAsync(state.enterGuest);
+    await tester.pumpAndSettle();
+    expect(guestHeaders, ['1']);
+    expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
+    expect(find.byTooltip('الإشعارات'), findsNothing);
+
+    await tester.ensureVisible(find.byTooltip('إضافة إلى المفضلة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('إضافة إلى المفضلة'));
+    await tester.pumpAndSettle();
+    expect(find.text('الحجز يتطلب حسابًا'), findsOneWidget);
+    await tester.tap(find.text('تسجيل الدخول أو إنشاء حساب'));
+    await tester.pumpAndSettle();
+    expect(state.isGuest, isFalse);
+    expect(find.text('الدخول كضيف'), findsOneWidget);
   });
 }

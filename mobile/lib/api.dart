@@ -34,6 +34,9 @@ class OnsApi {
 
   bool get hasSession => _cookies.containsKey('riwaq_session');
 
+  /// Guest browsing: the server answers public reads without an account and refuses changes.
+  bool guest = false;
+
   Future<void> restore() async {
     final preferences = await SharedPreferences.getInstance();
     final saved = preferences.getString(_storageKey);
@@ -78,6 +81,7 @@ class OnsApi {
     final request = http.Request(method, Uri.parse('$baseUrl$path'));
     request.headers['Accept'] = 'application/json';
     request.headers['X-Ons-Client'] = 'mobile';
+    if (guest) request.headers['X-Ons-Guest'] = '1';
     if (_cookies.isNotEmpty) {
       request.headers['Cookie'] = _cookies.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
     }

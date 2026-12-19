@@ -2,8 +2,26 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
 import 'booking_actions.dart';
+import 'customer_pages.dart';
 import 'format.dart';
 import 'widgets.dart';
+
+/// Guests can look around; booking and favourites need an account, as on the website.
+/// Returns true when the user may go on.
+Future<bool> requireAccount(BuildContext context, AppState state) async {
+  if (!state.isGuest) return true;
+  final signIn = await confirmDialog(
+    context,
+    'الحجز يتطلب حسابًا',
+    'سجّل الدخول أو أنشئ حسابًا مجانيًا لحجز القاعات والخدمات وحفظ المفضلة.',
+    action: 'تسجيل الدخول أو إنشاء حساب',
+  );
+  if (signIn && context.mounted) {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    state.leaveGuest();
+  }
+  return false;
+}
 
 class DiscoverTab extends StatefulWidget {
   const DiscoverTab({super.key, required this.state});
@@ -16,55 +34,252 @@ class DiscoverTab extends StatefulWidget {
 
 class _DiscoverTabState extends State<DiscoverTab> {
   String _query = '';
+  String _governorate = '';
   String _city = '';
-  bool _favoritesOnly = false;
+  String _type = '';
+  String _minPrice = '';
+  String _maxPrice = '';
+  String _sort = '';
+
+  AppState get state => widget.state;
+
+  Map<String, List<String>> get _governorates {
+    final oman = listOf(state.data['markets']).where((market) => market['code'] == 'OM').firstOrNull;
+    final raw = oman?['governorates'];
+    if (raw is! Map) return {};
+    return {for (final entry in raw.entries) '${entry.key}': (entry.value as List? ?? const []).map((item) => '$item').toList()};
+  }
+
+  int get _activeFilters =>
+      [_governorate, _city, _type, _minPrice, _maxPrice, _sort].where((value) => value.isNotEmpty).length;
+
+  Future<void> _openFilters() async {
+    final governorates = _governorates;
+    final types = listOf(state.data['venueTypes']).where((type) => type['active'] != false && type['active'] != 0).map((type) => text(type['name'])).toList();
+    var governorate = _governorate, city = _city, type = _type, sort = _sort;
+    final minPrice = TextEditingController(text: _minPrice), maxPrice = TextEditingController(text: _maxPrice);
+    final apply = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('خيارات البحث', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: governorate,
+                decoration: const InputDecoration(labelText: 'المحافظة'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('كل المحافظات')),
+                  for (final name in governorates.keys) DropdownMenuItem(value: name, child: Text(name)),
+                ],
+                onChanged: (value) => setSheet(() {
+                  governorate = value ?? '';
+                  city = '';
+                }),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                key: ValueKey(governorate),
+                initialValue: city,
+                decoration: const InputDecoration(labelText: 'الولاية'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('كل الولايات')),
+                  for (final name in governorate.isEmpty ? governorates.values.expand((items) => items) : governorates[governorate] ?? const <String>[])
+                    DropdownMenuItem(value: name, child: Text(name)),
+                ],
+                onChanged: (value) => setSheet(() => city = value ?? ''),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: types.contains(type) ? type : '',
+                decoration: const InputDecoration(labelText: 'نوع القاعة'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('كل القاعات')),
+                  for (final name in types) DropdownMenuItem(value: name, child: Text(name)),
+                ],
+                onChanged: (value) => setSheet(() => type = value ?? ''),
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: minPrice,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'السعر من', hintText: 'أي سعر'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: maxPrice,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'السعر إلى', hintText: 'أي سعر'),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: sort,
+                decoration: const InputDecoration(labelText: 'ترتيب السعر'),
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('الترتيب الافتراضي')),
+                  DropdownMenuItem(value: 'asc', child: Text('الأقل سعرًا أولًا')),
+                  DropdownMenuItem(value: 'desc', child: Text('الأعلى سعرًا أولًا')),
+                ],
+                onChanged: (value) => setSheet(() => sort = value ?? ''),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('ابحث الآن')),
+              TextButton(
+                onPressed: () {
+                  governorate = city = type = sort = '';
+                  minPrice.clear();
+                  maxPrice.clear();
+                  Navigator.pop(context, true);
+                },
+                child: const Text('مسح الخيارات'),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (apply == true && mounted) {
+      setState(() {
+        _governorate = governorate;
+        _city = city;
+        _type = type;
+        _sort = sort;
+        _minPrice = minPrice.text.trim();
+        _maxPrice = maxPrice.text.trim();
+      });
+    }
+    minPrice.dispose();
+    maxPrice.dispose();
+  }
+
+  Widget _section(String title, String detail, List<Map<String, dynamic>> venues, Set<String> favorites) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const SizedBox(height: 8),
+        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: ink)),
+        Text(detail, style: const TextStyle(color: muted, fontSize: 12)),
+        const SizedBox(height: 10),
+        for (final venue in venues)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: VenueCard(state: state, venue: venue, favorite: favorites.contains(venue['id'])),
+          ),
+      ]);
 
   @override
   Widget build(BuildContext context) {
-    final state = widget.state;
     final favorites = state.favorites.toSet();
-    final all = state.venues.where((venue) => venue['status'] == 'active').toList();
-    final cities = {for (final venue in all) text(venue['city'])}.where((city) => city.isNotEmpty).toList()..sort();
+    final all = state.activeVenues;
     final query = _query.trim().toLowerCase();
+    final minPrice = double.tryParse(_minPrice);
+    final maxPrice = double.tryParse(_maxPrice);
     final venues = all.where((venue) {
-      if (_favoritesOnly && !favorites.contains(venue['id'])) return false;
+      if (_governorate.isNotEmpty && venue['governorate'] != _governorate) return false;
       if (_city.isNotEmpty && venue['city'] != _city) return false;
+      if (_type.isNotEmpty && venue['type'] != _type) return false;
+      if (minPrice != null && numberOf(venue['price']) < minPrice) return false;
+      if (maxPrice != null && numberOf(venue['price']) > maxPrice) return false;
       if (query.isEmpty) return true;
       return '${venue['name']} ${venue['city']} ${venue['governorate']} ${venue['type']}'.toLowerCase().contains(query);
     }).toList();
+    final visible = {for (final venue in venues) venue['id']};
+    final ads = state.ads
+        .where((ad) => visible.contains(ad['venue_id']) && (ad['placement'] == 'search_top' || ad['placement'] == 'search_inline'))
+        .toList();
+    final advertised = {for (final ad in ads) ad['venue_id']};
+    final organic = venues.where((venue) => !advertised.contains(venue['id'])).toList();
+    final sections = <Widget>[];
+    if (_sort.isNotEmpty) {
+      organic.sort((a, b) => _sort == 'asc'
+          ? numberOf(a['price']).compareTo(numberOf(b['price']))
+          : numberOf(b['price']).compareTo(numberOf(a['price'])));
+      if (organic.isNotEmpty) {
+        sections.add(_section('نتائج القاعات', _sort == 'asc' ? 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.' : 'النتائج مرتبة من الأعلى سعرًا إلى الأقل.',
+            organic, favorites));
+      }
+    } else {
+      final used = <dynamic>{};
+      List<Map<String, dynamic>> take(bool Function(Map<String, dynamic>) matches) {
+        final picked = organic.where((venue) => !used.contains(venue['id']) && matches(venue)).toList();
+        used.addAll(picked.map((venue) => venue['id']));
+        return picked;
+      }
+
+      final today = isoDate(DateTime.now());
+      final luxury = RegExp('قصر|فاخر|فخم|luxury|palace', caseSensitive: false);
+      final groups = [
+        ('قاعات مميزة', 'اختيارات مميزة من إدارة أنس.', take((venue) => venue['is_featured'] == true || venue['is_featured'] == 1)),
+        ('قاعات فاخرة', 'قصور وقاعات بتصنيف فاخر.',
+            take((venue) => luxury.hasMatch([venue['name'], venue['type'], ...(venue['features'] as List? ?? const [])].join(' ')))),
+        ('قاعات بها عروض', 'عروض سارية من أصحاب القاعات.', take((venue) {
+          final expires = text(venue['offer_expires_at']);
+          return text(venue['offer_title']).isNotEmpty && (expires.isEmpty || expires.compareTo(today) >= 0);
+        })),
+        ('أحدث القاعات', 'أحدث القاعات المضافة إلى أنس.',
+            organic.where((venue) => !used.contains(venue['id'])).toList()..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at'])))),
+      ];
+      for (final (title, detail, items) in groups) {
+        if (items.isNotEmpty) sections.add(_section(title, detail, items, favorites));
+      }
+    }
     return RefreshIndicator(
       onRefresh: state.reload,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextField(
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'ابحث باسم القاعة أو المدينة'),
-            onChanged: (value) => setState(() => _query = value),
-          ),
-          const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              FilterChip(
-                label: const Text('المفضلة'),
-                selected: _favoritesOnly,
-                onSelected: (value) => setState(() => _favoritesOnly = value),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF70243E), brandDeep], begin: Alignment.topRight, end: Alignment.bottomLeft),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('منصة الحجز في عُمان', style: TextStyle(color: Color(0xFFE1C186), fontSize: 12, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              const Text('لمناسبتك الحلوة… لقينا لك المكان.',
+                  style: TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, height: 1.4)),
+              const SizedBox(height: 4),
+              const Text('ابحث عن القاعة المناسبة حسب الموقع والنوع والسعر.', style: TextStyle(color: Colors.white70)),
+              const SizedBox(height: 14),
+              TextField(
+                decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'ابحث باسم القاعة أو المدينة'),
+                onChanged: (value) => setState(() => _query = value),
               ),
-              const SizedBox(width: 8),
-              ChoiceChip(label: const Text('كل المدن'), selected: _city.isEmpty, onSelected: (_) => setState(() => _city = '')),
-              for (final city in cities) ...[
-                const SizedBox(width: 8),
-                ChoiceChip(label: Text(city), selected: _city == city, onSelected: (_) => setState(() => _city = city)),
-              ],
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: brandDeep),
+                onPressed: _openFilters,
+                icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: const Icon(Icons.tune)),
+                label: const Text('خيارات البحث'),
+              ),
             ]),
           ),
-          const SizedBox(height: 12),
-          if (venues.isEmpty) const EmptyState('لا توجد قاعات مطابقة', detail: 'غيّر البحث أو المدينة.', icon: Icons.search_off),
-          for (final venue in venues)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: VenueCard(state: state, venue: venue, favorite: favorites.contains(venue['id'])),
+          if (state.compareIds.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: goldSoft,
+              child: ListTile(
+                leading: const Icon(Icons.compare_arrows_rounded, color: brand),
+                title: const Text('مقارنة القاعات', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text('${state.compareIds.length} من 3 مختارة · اختر قاعتين على الأقل'),
+                trailing: TextButton(onPressed: state.clearCompare, child: const Text('مسح')),
+              ),
             ),
+          ],
+          AdCards(state: state, ads: ads, title: 'إعلانات القاعات المعتمدة'),
+          const SizedBox(height: 8),
+          if (venues.isEmpty)
+            const EmptyState('لم نعثر على قاعات بهذه المواصفات', detail: 'عدّل خيارات السعر أو الموقع.', icon: Icons.search_off),
+          ...sections,
         ],
       ),
     );
@@ -80,6 +295,7 @@ class VenueCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compared = state.compareIds.contains(text(venue['id']));
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -108,11 +324,19 @@ class VenueCard extends StatelessWidget {
                       Text(numberOf(venue['rating']).toStringAsFixed(1)),
                     ]),
                   IconButton(
+                    tooltip: compared ? 'إزالة من المقارنة' : 'إضافة إلى المقارنة',
+                    icon: Icon(Icons.compare_arrows_rounded, color: compared ? gold : muted),
+                    onPressed: () => state.toggleCompare(text(venue['id'])),
+                  ),
+                  IconButton(
                     tooltip: favorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة',
                     icon: Icon(favorite ? Icons.favorite : Icons.favorite_border, color: brand),
-                    onPressed: () => state.act(
-                      () => state.api.post('/api/venues/${Uri.encodeComponent(text(venue['id']))}/favorite', {'favorite': !favorite}),
-                    ),
+                    onPressed: () async {
+                      if (!await requireAccount(context, state)) return;
+                      await state.act(
+                        () => state.api.post('/api/venues/${Uri.encodeComponent(text(venue['id']))}/favorite', {'favorite': !favorite}),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -214,7 +438,10 @@ class VenueDetailPage extends StatelessWidget {
               child: FilledButton(
                 onPressed: venue['owner_id'] == state.user?['id']
                     ? null
-                    : () => Navigator.push(context, MaterialPageRoute(builder: (_) => BookVenuePage(state: state, venue: venue))),
+                    : () async {
+                        if (!await requireAccount(context, state) || !context.mounted) return;
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) => BookVenuePage(state: state, venue: venue)));
+                      },
                 child: const Text('اطلب الحجز'),
               ),
             ),
@@ -441,7 +668,10 @@ class _ServicesTabState extends State<ServicesTab> {
                   trailing: Text(money(service['price']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
                   onTap: service['booking_enabled'] == false
                       ? () => showMessage(context, 'حجز الخدمات متوقف مؤقتًا.', error: true)
-                      : () => Navigator.push(context, MaterialPageRoute(builder: (_) => BookServicePage(state: state, service: service))),
+                      : () async {
+                          if (!await requireAccount(context, state) || !context.mounted) return;
+                          await Navigator.push(context, MaterialPageRoute(builder: (_) => BookServicePage(state: state, service: service)));
+                        },
                 ),
               ),
             ),
@@ -601,43 +831,6 @@ class _BookServicePageState extends State<BookServicePage> {
           child: FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'جارٍ الإرسال…' : 'إرسال الطلب')),
         ),
       ),
-    );
-  }
-}
-
-class MyBookingsTab extends StatelessWidget {
-  const MyBookingsTab({super.key, required this.state});
-
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final venues = state.bookings;
-    final services = state.serviceBookings;
-    return DefaultTabController(
-      length: 2,
-      child: Column(children: [
-        const TabBar(tabs: [Tab(text: 'القاعات'), Tab(text: 'الخدمات')]),
-        Expanded(
-          child: TabBarView(children: [
-            RefreshIndicator(
-              onRefresh: state.reload,
-              child: ListView(padding: const EdgeInsets.all(16), children: [
-                if (venues.isEmpty) const EmptyState('لا توجد حجوزات قاعات', detail: 'اختر قاعة من الاستكشاف وأرسل طلبك.'),
-                for (final booking in venues) VenueBookingCard(state: state, booking: booking, actions: customerVenueActions(context, state, booking)),
-              ]),
-            ),
-            RefreshIndicator(
-              onRefresh: state.reload,
-              child: ListView(padding: const EdgeInsets.all(16), children: [
-                if (services.isEmpty) const EmptyState('لا توجد حجوزات خدمات'),
-                for (final booking in services)
-                  ServiceBookingCard(booking: booking, actions: customerServiceActions(context, state, booking), showCustomer: false),
-              ]),
-            ),
-          ]),
-        ),
-      ]),
     );
   }
 }
