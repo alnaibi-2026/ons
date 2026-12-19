@@ -2,6 +2,7 @@
 
 (() => {
   const translations = new Map(Object.entries({
+    'ادخل ببريدك وكلمة المرور، ويمكنك التبديل بين أدوار حسابك من الإعدادات.': 'Sign in with your email and password. You can switch between your account roles in Settings.',
     'المدة بالأيام قبل الموعد': 'Days before the event',
     'ملاحظات إضافية عن سياسات القاعة': 'Other venue policy notes',
     'مسموح': 'Allowed',

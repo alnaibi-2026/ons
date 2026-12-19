@@ -3796,3 +3796,26 @@ test('administrators manage venue policy items and owners must answer them', asy
   assert.deepEqual(updated.body.venue.policy_answers['vp-children'], { allowed: true, days: null });
   assert.deepEqual(updated.body.venue.policy_answers['vp-change'], { allowed: true, days: 3 });
 });
+
+test('administrators delete a venue attachment, but not while an owner edit is pending', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client();
+  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+  const venue = fixture.db.prepare("SELECT id FROM venues WHERE status='active' LIMIT 1").get();
+  const insert = fixture.db.prepare(`INSERT INTO venue_media(id,venue_id,kind,name,path,mime_type,size,created_at)
+    VALUES(?,?,?,?,?,?,?,?)`);
+  insert.run('att-1', venue.id, 'attachment', 'IMG_3794.jpg', '/media/att-1.jpg', 'image/jpeg', 10, new Date().toISOString());
+  insert.run('img-1', venue.id, 'image', 'hall.jpg', '/media/img-1.jpg', 'image/jpeg', 10, new Date().toISOString());
+
+  assert.equal((await admin.request(`/api/venues/${venue.id}/attachments/img-1`, { method: 'DELETE' })).status, 404);
+  fixture.db.prepare(`INSERT INTO venue_edit_drafts(venue_id,owner_id,status,revision,base_json,draft_json,updated_at)
+    VALUES(?,?,?,?,?,?,?)`).run(venue.id, 'x', 'pending', 'r1', '{}', '{}', new Date().toISOString());
+  assert.equal((await admin.request(`/api/venues/${venue.id}/attachments/att-1`, { method: 'DELETE' })).body.code, 'venue_edit_pending');
+  fixture.db.prepare('DELETE FROM venue_edit_drafts WHERE venue_id=?').run(venue.id);
+
+  const deleted = await admin.request(`/api/venues/${venue.id}/attachments/att-1`, { method: 'DELETE' });
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  assert.ok(!fixture.db.prepare("SELECT 1 FROM venue_media WHERE id='att-1'").get());
+  assert.ok(fixture.db.prepare("SELECT 1 FROM venue_media WHERE id='img-1'").get());
+});

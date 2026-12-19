@@ -155,6 +155,7 @@ const ENGLISH = {
   'حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها، ولا تدخل في المستحقات:': 'Bookings paid earlier in simulation, with no money collected. Not included in dues:',
   'دفعات تحتاج إرجاعًا': 'Payments to return', 'السبب': 'Reason', 'وصلت بعد إغلاق الحجز': 'Arrived after the booking closed', 'لا تطابق مبلغ الحجز': 'Does not match the booking amount',
   'أُعيد المبلغ': 'Returned', 'الاسترداد قيد المعالجة': 'Refund in progress', 'إرجاع المبلغ': 'Return the money', 'إرجاع دفعة': 'Return a payment',
+  'حذف المرفق': 'Delete attachment', 'هل تريد حذف هذا المرفق؟ يُحفظ الحذف فورًا.': 'Delete this attachment? It is removed immediately.', 'تم حذف المرفق.': 'Attachment deleted.',
   'بانتظار إرجاع المبلغ': 'Waiting for refund', 'استرداد': 'Refund', 'استرداد حجز الخدمة': 'Refund service booking', 'إرجاع المبلغ المستحق': 'Return the amount due',
   'إرجاع المبلغ إلى البطاقة': 'Return to the card', 'تأكيد الاسترداد': 'Confirm refund', 'سبب الاسترداد (5 أحرف على الأقل)': 'Refund reason (at least 5 characters)',
   'سيُعاد المبلغ فعليًا إلى بطاقة العميل عبر ثواني. لا يمكن التراجع بعد التأكيد.': 'The money will really be returned to the customer’s card through Thawani. This cannot be undone.',
@@ -1556,11 +1557,18 @@ function venueImagePreview(v) {
     `<div class="venue-edit-image" data-image-path="${h(image.path)}"><a href="${h(image.path)}" target="_blank" rel="noopener noreferrer"><img src="${h(image.path)}" alt="${h(image.name)}" /></a><span>${h(image.name)}</span><button type="button" class="btn small danger" data-delete-venue-image="${h(image.id)}">حذف الصورة</button></div>`).join('')}</div></section>`;
 }
 
+/** Licence and other attachments: pictures show as thumbnails, PDFs as links; each one can be deleted. */
 function venueAttachments(v) {
   if (!v) return '';
   const attachments = (v.media || []).filter((item) => item.kind === 'attachment');
-  return `<section><h3>الترخيص والمرفقات الحالية</h3>${attachments.length
-    ? `<ul>${attachments.map((item) => `<li><a href="${h(item.path)}" target="_blank" rel="noopener noreferrer">${h(item.name)}</a></li>`).join('')}</ul>`
+  const isImage = (item) => String(item.mime_type || '').startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(item.path || '');
+  return `<section class="venue-edit-images"><h3>الترخيص والمرفقات الحالية</h3>${attachments.length
+    ? `<div class="venue-edit-gallery">${attachments.map((item) => `<div class="venue-edit-image" data-attachment-id="${h(item.id)}">
+        <a href="${h(item.path)}" target="_blank" rel="noopener noreferrer">${isImage(item)
+          ? `<img src="${h(item.path)}" alt="${h(item.name)}" loading="lazy" />`
+          : '<span class="attachment-file">PDF</span>'}</a>
+        <span>${h(item.name)}</span>
+        <button type="button" class="btn small danger" data-delete-venue-attachment="${h(item.id)}">حذف المرفق</button></div>`).join('')}</div>`
     : '<p>لا توجد مرفقات مرفوعة لهذه القاعة.</p>'}</section>`;
 }
 
@@ -1673,6 +1681,24 @@ function venueDialog(id) {
     onOpen: (form) => {
       bindLocation(form, v);
       bindPolicyFields(form);
+      form.querySelectorAll('[data-delete-venue-attachment]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (!window.confirm(translateText('هل تريد حذف هذا المرفق؟ يُحفظ الحذف فورًا.'))) return;
+          const id = button.dataset.deleteVenueAttachment;
+          button.disabled = true;
+          try {
+            await api(`/api/venues/${encodeURIComponent(v.id)}/attachments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            v.media = (v.media || []).filter((item) => item.id !== id);
+            button.closest('[data-attachment-id]')?.remove();
+            toast(translateText('تم حذف المرفق.'));
+          } catch (error) {
+            const errorElement = form.querySelector('.form-error');
+            errorElement.textContent = localizedError(error.message);
+            errorElement.hidden = false;
+            button.disabled = false;
+          }
+        });
+      });
       form.querySelectorAll('[data-delete-venue-image]').forEach((button) => {
         button.addEventListener('click', async () => {
           if (!window.confirm(translateText('هل تريد حذف هذه الصورة؟ يُحفظ الحذف فورًا.'))) return;

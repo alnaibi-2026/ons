@@ -16,7 +16,6 @@ const state = {
   authMode: 'login',
   authMethod: 'email',
   authEmail: '',
-  authAccountRole: 'customer',
   registrationRole: 'customer',
   ownerApplication: null,
   ownerApplicationImageCount: 0,
@@ -875,7 +874,6 @@ function renderAuth() {
       <label class="language-switch-wrap auth-language"><span class="visually-hidden">اللغة</span><select class="language-switch" id="app-language-auth" aria-label="اللغة"><option value="ar">العربية</option><option value="en">English</option></select></label>
       <div class="auth-brand"><img class="brand-mark" src="/ons-logo.jpg" alt="" /><div><strong>مرحبًا بك في ${h(state.platformName)}</strong><small>لكل مناسبة، مكان يليق بها</small></div></div>
       <p class="auth-description">${state.authMode === 'login' ? 'سجّل الدخول لمتابعة حجوزاتك وإدارة قاعاتك.' : 'أنشئ حسابًا جديدًا وابدأ رحلتك مع أنس.'}</p>
-      ${state.authMode === 'login' ? `<label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" id="login-account-role" required><option value="customer" ${state.authAccountRole === 'customer' ? 'selected' : ''}>مستخدم عادي</option><option value="provider" ${state.authAccountRole === 'provider' ? 'selected' : ''}>مقدم خدمة</option><option value="owner" ${state.authAccountRole === 'owner' ? 'selected' : ''}>صاحب قاعة</option></select></label>` : ''}
       <div class="auth-method-tabs" role="tablist" aria-label="طريقة التسجيل"><button type="button" class="active" data-auth-method="email">البريد الإلكتروني</button></div>
       <form id="auth-form" class="auth-form">
         ${state.authMode === 'register' ? `<label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label>` : ''}
@@ -894,18 +892,11 @@ function renderAuth() {
       </form>
       ${state.authMode === 'login' ? '<button class="auth-toggle" type="button" data-action="forgot-password">نسيت كلمة المرور؟</button>' : ''}
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
-      ${state.authMode === 'login' && state.authAccountRole === 'customer' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
-      <p class="auth-note">اختر نوع الحساب، ثم أدخل بياناتك للدخول.</p>
+      ${state.authMode === 'login' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
+      <p class="auth-note">ادخل ببريدك وكلمة المرور، ويمكنك التبديل بين أدوار حسابك من الإعدادات.</p>
       <p class="auth-policy-links">بالمتابعة، اطلع على <button type="button" data-action="privacy-policy">سياسة الخصوصية</button> و<button type="button" data-action="terms">الشروط والأحكام للمستخدم</button>.</p>
     </div><div class="auth-art"><span class="eyebrow">لكل مناسبة، مكان يليق بها</span><h1>حيث تبدأ حكاية الفرح</h1><p>اكتشف قاعات عُمان، احجز بثقة، وكن جزءًا من أجمل الذكريات.</p><span class="auth-art-mark">أنس</span></div></section>`;
   document.getElementById('app-language-auth').value = appLanguage();
-  const loginRoleSelect = document.getElementById('login-account-role');
-  if (loginRoleSelect) {
-    loginRoleSelect.addEventListener?.('change', () => {
-      state.authAccountRole = loginRoleSelect.value;
-      renderAuth();
-    });
-  }
   const roleOptions = typeof document.querySelectorAll === 'function'
     ? document.querySelectorAll('.registration-role-option input[name="role"]')
     : [];

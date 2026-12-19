@@ -4411,6 +4411,21 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { ok: true, path: imagePath });
     }
 
+    // The admin removes a licence or other attachment (duplicates, wrong files) from a venue.
+    match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/attachments\/([A-Za-z0-9_-]+)$/);
+    if (method === 'DELETE' && match) {
+      requireRole(user, ['admin']);
+      const venue = findVenue(db, match[1]);
+      httpErrorIf(!venue, 404, 'لم يُعثر على القاعة.', 'not_found');
+      // A pending owner edit carries its own copy of the files; deleting now would be undone or block its approval.
+      httpErrorIf(Boolean(loadVenueEdit(db, venue.id)), 409, 'توجد تعديلات من المالك لم تُراجع بعد؛ راجعها أولًا ثم احذف المرفق.', 'venue_edit_pending');
+      const attachment = db.prepare("SELECT id,name FROM venue_media WHERE id=? AND venue_id=? AND kind='attachment'").get(match[2], venue.id);
+      httpErrorIf(!attachment, 404, 'لم يُعثر على المرفق.', 'not_found');
+      db.prepare('DELETE FROM venue_media WHERE id=?').run(attachment.id);
+      saveAudit(db, user.id, `حذف المرفق «${attachment.name}» من قاعة «${venue.name}»`);
+      return jsonResponse(res, 200, { ok: true });
+    }
+
     match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/image$/);
     if (method === 'POST' && match) {
       requireRole(user, ['admin', 'owner']);

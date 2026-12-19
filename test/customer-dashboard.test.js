@@ -220,7 +220,8 @@ test('login page keeps email-only login without Google or Apple', async () => {
   const html = elements['page-content'].innerHTML;
   assert.match(html, /data-auth-method="email"/);
   assert.doesNotMatch(html, /data-auth-method="phone"/);
-  assert.match(html, /مستخدم عادي/);
+  // Sign-in needs no account type: users enter with their main role and switch roles in Settings.
+  assert.doesNotMatch(html, /login-account-role|نوع الحساب/);
   assert.match(html, /الدخول كضيف/);
   assert.doesNotMatch(html, /Google|Apple|oauth-google|oauth-apple|auth-social/);
 });

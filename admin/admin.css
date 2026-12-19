@@ -272,3 +272,4 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
   .sidebar-foot { flex-wrap: wrap; }
 }
 .venue-edit-diff pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.venue-edit-image .attachment-file { display: grid; place-items: center; width: 130px; height: 100px; border-radius: 6px; background: var(--gold-soft); color: var(--brand, #59172e); font-weight: 700; }

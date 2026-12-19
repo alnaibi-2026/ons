@@ -210,8 +210,10 @@ test('admin venue edit dialog links uploaded licenses and the saved map location
     openDialog = (options) => { globalThis.editorBody = options.body; };
     venueDialog('venue-1');
   `, context);
-  assert.match(context.editorBody, /<a href="\/media\/license\.pdf"[^>]*>license\.pdf<\/a>/);
-  assert.match(context.editorBody, /<a href="\/media\/license\.png"[^>]*>license\.png<\/a>/);
+  // A PDF links to the file; a picture shows a thumbnail; each one has a delete button.
+  assert.match(context.editorBody, /<a href="\/media\/license\.pdf"[^>]*><span class="attachment-file">PDF<\/span><\/a>/);
+  assert.match(context.editorBody, /<a href="\/media\/license\.png"[^>]*><img src="\/media\/license\.png"/);
+  assert.equal((context.editorBody.match(/data-delete-venue-attachment=/g) || []).length, 2);
   assert.match(context.editorBody, /<a href="https:\/\/www\.openstreetmap\.org\/\?mlat=23\.1&amp;mlon=58\.2#map=16\/23\.1\/58\.2"/);
   assert.equal(vm.runInContext("venueMapUrl(null, 58)", context), '');
   assert.equal(vm.runInContext("venueMapUrl(91, 58)", context), '');
