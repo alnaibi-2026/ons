@@ -104,3 +104,48 @@ main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{color:#59172e;font-
 .updated{color:#83777a;font-size:.9rem}a{color:#59172e}nav{text-align:end}</style></head>
 <body><main><nav>${switcher}</nav><h1>${escapeHtml(heading)}</h1>${notice}${updated}${body}<p><a href="/">${escapeHtml(platformName)}</a></p></main></body></html>`;
 }
+
+/**
+ * The public "delete your account" page the app stores ask for: how to delete from the app or the
+ * site, how to ask by email without access, and what is erased or kept (matching /api/account/delete).
+ */
+export function renderAccountDeletionPage({ platformName, supportEmail = '', lang = 'ar' }) {
+  const english = lang === 'en';
+  const email = supportEmail
+    ? `<a href="mailto:${escapeHtml(supportEmail)}" dir="ltr">${escapeHtml(supportEmail)}</a>`
+    : (english ? 'the support address shown in the app' : 'بريد الدعم الظاهر في التطبيق');
+  const list = (items) => `<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`;
+  const steps = (items) => `<ol>${items.map((item) => `<li>${item}</li>`).join('')}</ol>`;
+  const content = english ? `
+<h1>Delete your ${escapeHtml(platformName)} account</h1>
+<p>You can delete your account at any time, yourself, from the app or the website.</p>
+<h2>From the app</h2>${steps(['Sign in to the app.', 'Open the <b>Account</b> tab.', 'Tap <b>Delete account</b> and confirm.'])}
+<h2>From the website</h2>${steps([`Sign in at <a href="/">${escapeHtml(platformName)}</a>.`, 'Open <b>Settings</b>.', 'Choose <b>Delete my account</b> and confirm.'])}
+<h2>If you cannot sign in</h2>
+<p>Email ${email} from the email address registered on your account, with the subject “Delete my account”. We confirm your identity and delete the account within 30 days.</p>
+<h2>What is deleted</h2>${list(['Your name, email address and password.', 'Your favourites and notifications.', 'Every signed-in session on every device.', 'Venues and services you listed are hidden from the platform.'])}
+<h2>What is kept</h2>
+<p>Booking, payment and refund records (amounts, dates and references) are kept, without your name or email, for the period required by the accounting, tax and consumer-protection laws of the Sultanate of Oman, and to settle any open dispute.</p>
+<h2>Before you delete</h2>
+<p>A venue owner or service provider with upcoming customer bookings must complete or cancel them first, or contact support.</p>`
+    : `
+<h1>حذف حسابك في ${escapeHtml(platformName)}</h1>
+<p>يمكنك حذف حسابك بنفسك في أي وقت من التطبيق أو الموقع.</p>
+<h2>من التطبيق</h2>${steps(['سجّل الدخول إلى التطبيق.', 'افتح تبويب <b>الحساب</b>.', 'اضغط <b>حذف الحساب</b> ثم أكّد.'])}
+<h2>من الموقع</h2>${steps([`سجّل الدخول في <a href="/">${escapeHtml(platformName)}</a>.`, 'افتح <b>الإعدادات</b>.', 'اختر <b>حذف حسابي</b> ثم أكّد.'])}
+<h2>إذا لم تستطع الدخول</h2>
+<p>راسلنا على ${email} من البريد المسجل في حسابك، بعنوان «حذف حسابي». نتحقق من هويتك ونحذف الحساب خلال 30 يومًا.</p>
+<h2>ما الذي يُحذف</h2>${list(['اسمك وبريدك الإلكتروني وكلمة المرور.', 'المفضلة والإشعارات.', 'جميع جلسات الدخول على كل الأجهزة.', 'تُخفى القاعات والخدمات التي أضفتها من المنصة.'])}
+<h2>ما الذي يُحتفظ به</h2>
+<p>سجلات الحجوزات والمدفوعات والاسترداد (المبالغ والتواريخ والأرقام المرجعية) دون اسمك أو بريدك، للمدة التي تفرضها قوانين المحاسبة والضرائب وحماية المستهلك في سلطنة عُمان، ولتسوية أي نزاع قائم.</p>
+<h2>قبل الحذف</h2>
+<p>إذا كنت صاحب قاعة أو مقدم خدمة ولديك حجوزات قادمة من عملاء، فأكملها أو ألغها أولًا، أو تواصل مع الدعم.</p>`;
+  const switcher = english ? '<a href="/delete-account" lang="ar">العربية</a>' : '<a href="/delete-account?lang=en" lang="en">English</a>';
+  return `<!DOCTYPE html>
+<html lang="${english ? 'en' : 'ar'}" dir="${english ? 'ltr' : 'rtl'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(english ? `Delete account · ${platformName}` : `حذف الحساب · ${platformName}`)}</title>
+<style>body{margin:0;background:#faf6f4;color:#38252d;font-family:system-ui,Tahoma,sans-serif;line-height:1.9}
+main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{color:#59172e;font-size:1.7rem}h2{font-size:1.15rem;margin-top:28px}
+a{color:#59172e}nav{text-align:end}</style></head>
+<body><main><nav>${switcher}</nav>${content}<p><a href="/legal/privacy-policy${english ? '?lang=en' : ''}">${english ? 'Privacy Policy' : 'سياسة الخصوصية'}</a></p></main></body></html>`;
+}

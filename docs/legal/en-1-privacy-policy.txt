@@ -48,7 +48,7 @@ Under the law you have the right to:
 To exercise your rights, write to [Privacy email]; we will reply within the period set by law. You may file a complaint with the Ministry of Transport, Communications and Information Technology, the authority responsible for personal data protection.
 
 # Deleting your account
-You can delete your account from "My account" in the app or on the website, or by contacting us. Deletion is not possible while you have an upcoming paid booking or a financial settlement in progress, until it is completed.
+You can delete your account from "My account" in the app or on the website, or by contacting us. The steps, and what is deleted or kept, are explained at https://alaq.site/delete-account?lang=en. Deletion is not possible while you have an upcoming paid booking or a financial settlement in progress, until it is completed.
 
 # Cookies
 We use only essential cookies for signing in and protecting your session. We do not use advertising cookies or third-party tracking tools.

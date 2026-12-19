@@ -13,7 +13,7 @@ import { backupDatabase } from './database-backup.js';
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
 import {
-  findPublicVenue, legalKeyFromPath, renderLegalPage, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath,
+  findPublicVenue, legalKeyFromPath, renderAccountDeletionPage, renderLegalPage, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath,
 } from './public-pages.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
@@ -2045,6 +2045,14 @@ export async function createRiwaqApp({
     };
     if (pathname === '/robots.txt') return send(200, 'text/plain', renderRobots(origin));
     if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin));
+    if (pathname === '/delete-account') {
+      const settings = loadPlatformSettings(db);
+      return send(200, 'text/html', renderAccountDeletionPage({
+        platformName: settings.platform_name,
+        supportEmail: settings.support_email.endsWith('.local') ? '' : settings.support_email,
+        lang: search.get('lang') === 'en' ? 'en' : 'ar',
+      }));
+    }
     const legalKey = legalKeyFromPath(pathname);
     if (legalKey) {
       const settings = loadPlatformSettings(db);

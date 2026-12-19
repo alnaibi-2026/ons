@@ -38,21 +38,8 @@ flutter test test/live_server_test.dart --dart-define=ONS_TEST_SERVER=http://loc
 
 ## إصدار Google Play
 
-1. أنشئ مفتاح التوقيع مرة واحدة واحفظه في مكان آمن خارج المشروع (فقدانه يمنع تحديث التطبيق):
-
-   ```powershell
-   keytool -genkey -v -keystore C:\keys\ons-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
-   ```
-
-2. أنشئ `android/key.properties` (مستبعد من git):
-
-   ```properties
-   storeFile=C:/keys/ons-upload.jks
-   storePassword=...
-   keyAlias=upload
-   keyPassword=...
-   ```
-
+1. مفتاح التوقيع (upload key) أُنشئ في `C:\Users\GR\ons-signing\` مع ملف `key.properties` وتعليمات. انسخ هذا المجلد إلى مكان آمن؛ فقدانه يؤخر التحديثات حتى تستبدله Google.
+2. انسخ `key.properties` من ذلك المجلد إلى `android/key.properties` (مستبعد من git) على أي جهاز يبني التطبيق.
 3. ارفع رقم الإصدار في `pubspec.yaml` مع كل تحديث (`1.0.0+1` ثم `1.0.1+2`...)، ثم:
 
    ```powershell
@@ -65,7 +52,15 @@ flutter test test/live_server_test.dart --dart-define=ONS_TEST_SERVER=http://loc
 
 ## iOS
 
-يحتاج macOS وXcode وحساب Apple Developer. من نفس الكود: `flutter build ipa --release`، ثم الرفع عبر Transporter أو Xcode.
+البناء يحتاج macOS، فيتم على أجهزة Mac لدى GitHub عبر `.github/workflows/ios.yml`:
+من GitHub افتح Actions ثم «iOS build» ثم Run workflow، واكتب رقم بناء أكبر من السابق.
+
+- بدون أسرار التوقيع: يتأكد فقط أن التطبيق يُبنى.
+- مع الأسرار المكتوبة أعلى الملف (شهادة Apple Distribution، وملف Provisioning لـ `site.alaq.ons`، ومفتاح App Store Connect API): يوقّع ويرفع إلى TestFlight.
+
+## الأيقونة
+
+الصورة في `assets/icon/`. بعد تغييرها: `dart run flutter_launcher_icons`.
 
 ## السياسات والشروط
 

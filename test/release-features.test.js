@@ -743,3 +743,16 @@ test('open pages learn cheaply whether anything changed for them', async (t) => 
   assert.equal(await version(stranger.request), unrelated);
   assert.equal((await f.client()('/api/changes')).status, 401);
 });
+
+test('the account deletion page explains self-service deletion in Arabic and English', async (t) => {
+  const f = await setup(t);
+  const ar = await fetch(`${f.baseUrl}/delete-account`);
+  assert.equal(ar.status, 200);
+  const arabic = await ar.text();
+  assert.match(arabic, /<html lang="ar" dir="rtl">/);
+  assert.match(arabic, /حذف الحساب/);
+  assert.match(arabic, /ما الذي يُحتفظ به/);
+  const english = await (await fetch(`${f.baseUrl}/delete-account?lang=en`)).text();
+  assert.match(english, /<html lang="en" dir="ltr">/);
+  assert.match(english, /What is deleted/);
+});
