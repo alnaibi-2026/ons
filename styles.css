@@ -996,3 +996,9 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 /* Venue policy items (admin-managed yes/no questions answered by the owner). */
 .policy-answer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
 .policy-answer-grid [hidden] { display: none; }
+
+/* Provider "My services": text takes the room, the button keeps its own width. */
+.provider-service-row { grid-template-columns: minmax(0, 1fr) auto; }
+.provider-portfolio-row { grid-template-columns: 72px minmax(0, 1fr) auto; }
+.provider-portfolio-row img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+.provider-service-row .activity-text, .provider-portfolio-row .activity-text { min-width: 0; overflow-wrap: anywhere; }

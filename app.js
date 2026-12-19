@@ -950,9 +950,9 @@ function renderProviderHome() {
     <button class="button button-primary" type="button" data-action="edit-provider-categories">تحديد الخدمات</button></div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الخدمات والأسعار</h2><p>أضف خيارًا مستقلًا لكل مدة تصوير أو باقة ضيافة أو سيارة وباقة زينة، وحدد سعره ووقته.</p></div>
     <button class="button button-primary" type="button" data-action="edit-provider-service">إضافة خدمة</button></div>
-    <div class="activity-list">${(state.data.providerServices || []).map((service) => `<div class="activity-item"><span class="activity-text"><strong>${h(service.name)}</strong><small>${h(PROVIDER_CATEGORIES.find(([id]) => id === service.category)?.[1] || '')} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)} · ${service.active ? 'نشطة' : 'متوقفة'}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}</span><button class="button button-soft button-small" data-action="edit-provider-service" data-id="${h(service.id)}">تعديل</button></div>`).join('') || '<p class="help-text">لم تضف خدمة بعد.</p>'}</div></article>
+    <div class="activity-list">${(state.data.providerServices || []).map((service) => `<div class="activity-item provider-service-row"><span class="activity-text"><strong>${h(service.name)}</strong><small>${h(PROVIDER_CATEGORIES.find(([id]) => id === service.category)?.[1] || '')} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)} · ${service.active ? 'نشطة' : 'متوقفة'}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}</span><button class="button button-soft button-small" data-action="edit-provider-service" data-id="${h(service.id)}">تعديل</button></div>`).join('') || '<p class="help-text">لم تضف خدمة بعد.</p>'}</div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>صور أعمالي</h2><p>ارفع صور أعمالك؛ لن تظهر للعملاء حتى يوافق عليها المدير.</p></div><button class="button button-primary" type="button" data-action="upload-provider-portfolio">رفع صورة</button></div>
-    <div class="activity-list">${(state.data.providerPortfolio || []).map((item) => `<div class="activity-item"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:72px;height:72px;object-fit:cover;border-radius:8px" /><span class="activity-text"><strong>${h(item.name)}</strong><small>${item.status === 'approved' ? 'معتمدة' : item.status === 'rejected' ? `مرفوضة: ${h(item.rejection_reason)}` : 'بانتظار اعتماد الإدارة'}</small></span><button class="button button-danger button-small" type="button" data-action="delete-provider-portfolio" data-id="${h(item.id)}">حذف</button></div>`).join('') || '<p class="help-text">لم ترفع صور أعمال بعد.</p>'}</div></article>
+    <div class="activity-list">${(state.data.providerPortfolio || []).map((item) => `<div class="activity-item provider-portfolio-row"><img src="${h(item.path)}" alt="${h(item.name)}" /><span class="activity-text"><strong>${h(item.name)}</strong><small>${item.status === 'approved' ? 'معتمدة' : item.status === 'rejected' ? `مرفوضة: ${h(item.rejection_reason)}` : 'بانتظار اعتماد الإدارة'}</small></span><button class="button button-danger button-small" type="button" data-action="delete-provider-portfolio" data-id="${h(item.id)}">حذف</button></div>`).join('') || '<p class="help-text">لم ترفع صور أعمال بعد.</p>'}</div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الأيام المغلقة</h2><p>${(state.data.providerUnavailableDates || []).map((date) => h(date)).join('، ') || 'لا توجد أيام مغلقة.'}</p></div><div class="provider-availability-actions"><button class="button button-soft" data-action="provider-date">إدارة يوم</button><button class="button button-soft" data-action="provider-date-range">حجب أو إتاحة فترة</button></div></div></article>`;
 }
 
@@ -1824,7 +1824,7 @@ function renderCustomerSettings() {
       <button class="settings-row" data-action="terms"><span><strong>الشروط والأحكام للمستخدم</strong><small>استخدام أنس والحجوزات</small></span><b>←</b></button>
       <button class="settings-row danger-row" data-action="delete-account"><span><strong>حذف حسابي</strong><small>تعطيل الدخول وإخفاء بيانات الملف</small></span><b>←</b></button>
     </article><article class="panel settings-panel"><h2>التطبيق</h2>
-      <button class="settings-row" data-action="quick-login"><span><strong>${state.user.is_guest ? 'تسجيل الدخول' : 'الدخول السريع للتجربة'}</strong><small>${state.user.is_guest ? 'الانتقال إلى صفحة الدخول' : 'التصفح كضيف على هذا الجهاز'}</small></span><b>←</b></button>
+      ${state.user.is_guest ? '<button class="settings-row" data-action="quick-login"><span><strong>تسجيل الدخول</strong><small>الانتقال إلى صفحة الدخول</small></span><b>←</b></button>' : ''}
       <div class="settings-row settings-row-static"><span><strong>الإشعارات داخل التطبيق</strong><small>إظهار التنبيهات عند استخدام أنس</small></span><label class="switch-control"><input type="checkbox" id="customer-notifications" ${preferences.notifications ? 'checked' : ''}><span></span></label></div>
       <button class="settings-row" data-action="notifications"><span><strong>عرض الإشعارات</strong><small>${number(state.data.notifications.filter((item) => !item.read).length)} غير مقروءة</small></span><b>←</b></button>
       <label class="settings-row settings-row-select"><span><strong>اللغة</strong><small>اختر لغة التطبيق</small></span><select id="customer-language"><option value="ar" ${preferences.language === 'ar' ? 'selected' : ''}>العربية</option><option value="en" ${preferences.language === 'en' ? 'selected' : ''}>English</option></select></label>
@@ -3596,15 +3596,6 @@ function openContactForm() {
   });
 }
 
-function openQuickLogin() {
-  openDialog({
-    title: 'الدخول السريع للتجربة',
-    eyebrow: 'حساب محلي تجريبي',
-    body: '<p class="help-text" style="font-size:11px;line-height:2">سيتم تسجيل خروجك من حسابك الحالي للتصفح كضيف. يتطلب الحجز التسجيل أو تسجيل الدخول.</p><button class="button button-primary" type="button" data-action="demo-login" data-role="customer">التصفح كضيف</button>',
-    buttons: [{ label: 'إلغاء', action: 'close' }],
-  });
-}
-
 function deleteCustomerAccount() {
   confirmAction(
     'حذف حسابي',
@@ -4088,11 +4079,7 @@ async function handleVenueAction(button) {
       break;
     }
     case 'quick-login':
-      if (state.user?.is_guest) {
-        leaveGuestMode();
-        break;
-      }
-      openQuickLogin();
+      if (state.user?.is_guest) leaveGuestMode();
       break;
     case 'delete-account':
       if (state.user?.is_guest) return guestAccountNotice('حذف حسابي', 'لا يوجد حساب مرتبط بوضع الضيف لحذفه.');
