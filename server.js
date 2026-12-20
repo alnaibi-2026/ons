@@ -16,6 +16,7 @@ import {
   findPublicVenue, legalKeyFromPath, renderAccountDeletionPage, renderLegalPage, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath,
 } from './public-pages.js';
 import { renderSeoPage, seoPageFromPath, seoSitemapPaths } from './seo-pages.js';
+import { createSiteContent, ensureSiteContentSchema } from './site-content.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
@@ -1709,6 +1710,7 @@ function renderStaticFile(res, pathname, host = '') {
     '/app-i18n.js': ['app-i18n.js', 'text/javascript; charset=utf-8'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
     '/app-venues.js': ['app-venues.js', 'text/javascript; charset=utf-8'],
+    '/app-content.js': ['app-content.js', 'text/javascript; charset=utf-8'],
     '/app-account.js': ['app-account.js', 'text/javascript; charset=utf-8'],
     '/app-map-picker.js': ['app-map-picker.js', 'text/javascript; charset=utf-8'],
     '/app-legal.js': ['app-legal.js', 'text/javascript; charset=utf-8'],
@@ -1803,6 +1805,7 @@ export async function createRiwaqApp({
     ensureAdminTwoFactorSchema(db);
     ensureOwnerPackagesSchema(db);
     ensureWhatsAppSchema(db);
+    ensureSiteContentSchema(db);
     ensureBookingLifecycleSchema(db);
     migrateProviderCategoryConstraints(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
@@ -1930,6 +1933,10 @@ export async function createRiwaqApp({
   const whatsapp = createWhatsAppReviews({
     db, getNow, masterKey: thawaniEncryptionKey, fetchImpl: whatsappFetch, sendEmail: emailSender,
     publicUrl: () => String(process.env.RIWAQ_PUBLIC_URL || '').replace(/\/$/, ''), localDateTime, audit: saveAudit, log,
+  });
+  const content = createSiteContent({
+    db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError,
+    saveCover: (dataUrl) => packages.saveImage(dataUrl, { label: 'صورة المقال', maxBytes: 5 * 1024 * 1024, missingCode: 'invalid_cover', invalidCode: 'invalid_cover' }),
   });
   const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
   const limitCodes = createCodeLimiter(getNow, HttpError);
@@ -2089,7 +2096,7 @@ export async function createRiwaqApp({
       return true;
     };
     if (pathname === '/robots.txt') return send(200, 'text/plain', renderRobots(origin));
-    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin, seoSitemapPaths(db)));
+    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin, [...seoSitemapPaths(db), ...content.sitemapPaths()]));
     if (pathname === '/delete-account') {
       const settings = loadPlatformSettings(db);
       return send(200, 'text/html', renderAccountDeletionPage({
@@ -2104,6 +2111,12 @@ export async function createRiwaqApp({
       return send(200, 'text/html', renderLegalPage(legalKey, loadLegalDocuments(db)[legalKey], {
         platformName: settings.platform_name, lang: search.get('lang') === 'en' ? 'en' : 'ar',
       }));
+    }
+    const contentPage = content.renderPage(pathname, { origin, platformName: loadPlatformSettings(db).platform_name });
+    if (contentPage) {
+      if (loadPlatformSettings(db).maintenance_mode) return send(503, 'text/html', await readFile(path.join(ROOT, 'index.html'), 'utf8'));
+      if (contentPage.status === 404) return false;
+      return send(200, 'text/html', contentPage.html);
     }
     const seoPage = seoPageFromPath(pathname);
     if (seoPage) {
@@ -2693,6 +2706,7 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, {
         ...loaded,
         ...packages.bootstrap(user),
+        ...content.bootstrap(user),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         version: loadDataVersion(db, user),
         user: { ...user, roles, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
@@ -4052,7 +4066,8 @@ export async function createRiwaqApp({
     }
 
     const extension = await packages.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit), host: req.headers.host })
-      || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) });
+      || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) })
+      || await content.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {

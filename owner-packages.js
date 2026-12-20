@@ -632,7 +632,7 @@ export function createOwnerPackages({
   }
 
   return {
-    handle, bootstrap, decorateVenues, activate, remindRenewals, saveAdImage, requireRegistration, registrationDue, receiptOwner, loadSettings,
+    handle, bootstrap, decorateVenues, activate, remindRenewals, saveAdImage, saveImage, requireRegistration, registrationDue, receiptOwner, loadSettings,
     confirmPayment: (orderId, reference) => activate(orderId, { method: 'bank_card', reference }),
   };
 }

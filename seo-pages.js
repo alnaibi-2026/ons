@@ -2,7 +2,7 @@
 // (/halls, /halls/muscat, /halls/weddings, /halls/muscat/weddings). Built on the server
 // from published venues only, so a crawler reads them without running the app.
 
-const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => (
+export const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
 
 export const SEO_GOVERNORATES = [
@@ -18,6 +18,45 @@ export const SEO_GOVERNORATES = [
   ['dhahirah', 'محافظة الظاهرة', 'الظاهرة'],
   ['wusta', 'محافظة الوسطى', 'الوسطى'],
 ].map(([slug, name, short]) => ({ slug, name, short }));
+
+export const PUBLIC_PAGE_CSS = `*{box-sizing:border-box}body{margin:0;background:#faf6f4;color:#38252d;font-family:system-ui,Tahoma,sans-serif;line-height:1.7}
+a{color:#59172e}header{background:#59172e;color:#fff}header .bar{max-width:1120px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+header a{color:#fff;text-decoration:none;font-weight:700}header .book{background:#e1c186;color:#38252d;padding:8px 16px;border-radius:10px}
+nav.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap}nav.top a:not(.book){font-weight:600;opacity:.9}
+@media (max-width:600px){nav.top{gap:10px;font-size:.85rem}nav.top a:not(.book){display:none}}
+main{max-width:1120px;margin:0 auto;padding:20px 20px 56px}nav.crumbs{font-size:.85rem;color:#83777a}nav.crumbs a{color:#83777a}
+h1{color:#59172e;font-size:1.8rem;margin:10px 0 6px}.lead{margin:0 0 6px;color:#5b4b51}.count{margin:0 0 20px;color:#83777a;font-size:.95rem}
+.grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.card a{display:block;height:100%;background:#fff;border:1px solid #eee3e1;border-radius:16px;overflow:hidden;text-decoration:none;color:inherit}
+.card a:hover{border-color:#c9a3ad}.card img,.no-image{display:block;width:100%;height:170px;object-fit:cover;background:#efe6e3}
+.no-image{display:grid;place-items:center;font-size:2.4rem;color:#b9a7ab}.body{padding:12px 14px 14px}
+h3{margin:0 0 2px;font-size:1.05rem}.place{margin:0;color:#83777a;font-size:.85rem}.meta{display:flex;flex-wrap:wrap;gap:6px 12px;margin:8px 0;font-size:.85rem}
+.instant{background:#e8f6ee;color:#17623a;border-radius:999px;padding:0 8px;font-weight:700}.price{margin:0 0 10px}.price strong{color:#59172e}
+.cta{display:inline-block;background:#59172e;color:#fff;border-radius:10px;padding:6px 14px;font-size:.9rem;font-weight:700}
+.empty{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:20px}
+section.links{margin-top:36px}section.links h2{font-size:1.1rem;margin:0 0 10px}.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips a{background:#fff;border:1px solid #eee3e1;border-radius:999px;padding:5px 12px;text-decoration:none;font-size:.9rem}
+footer{text-align:center;color:#83777a;font-size:.85rem;padding:24px}
+`;
+
+/** The shared frame of the server-built public pages: metadata, header, breadcrumbs and footer. */
+export function publicPageShell({ origin, platformName, title, description, url, crumbs = [], data = [], body, noindex = false, image = '', type = 'website', extraCss = '' }) {
+  return `<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(`${title} | ${platformName}`)}</title>
+<meta name="description" content="${escapeHtml(description)}">
+${noindex ? '<meta name="robots" content="noindex, follow">\n' : ''}<link rel="canonical" href="${escapeHtml(url)}">
+<meta property="og:type" content="${type}"><meta property="og:site_name" content="${escapeHtml(platformName)}">
+<meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}">
+<meta property="og:url" content="${escapeHtml(url)}"><meta property="og:image" content="${escapeHtml(`${origin}${image || '/ons-logo.jpg'}`)}">
+<link rel="icon" href="/ons-logo.jpg">
+${data.length ? `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>\n` : ''}<style>
+${PUBLIC_PAGE_CSS}${extraCss}</style></head>
+<body><header><div class="bar"><a href="/">${escapeHtml(platformName)}</a><nav class="top"><a href="/halls">القاعات</a><a href="/blog">المدونة</a><a href="/faq">الأسئلة الشائعة</a><a class="book" href="/">ابحث واحجز</a></nav></div></header>
+<main>${crumbs.length ? `<nav class="crumbs">${crumbs.map(([name, item], index) => (index === crumbs.length - 1 ? escapeHtml(name) : `<a href="${escapeHtml(item.replace(origin, '') || '/')}">${escapeHtml(name)}</a>`)).join(' › ')}</nav>` : ''}
+${body}
+</main><footer>${escapeHtml(platformName)} · <a href="/faq">الأسئلة الشائعة</a> · <a href="/blog">المدونة</a> · <a href="/legal/privacy-policy">سياسة الخصوصية</a> · <a href="/legal/terms">الشروط والأحكام</a></footer></body></html>`;
+}
 
 const words = (venue) => [venue.name, venue.type, ...venue.features].join(' ');
 
@@ -165,41 +204,14 @@ export function renderSeoPage(db, page, { origin, platformName }) {
   const list = venues.length
     ? `<ul class="grid">${venues.map((venue) => venueCard(venue, origin)).join('')}</ul>`
     : `<p class="empty">لا توجد أماكن منشورة هنا حاليًا. جرّب محافظة أو مناسبة أخرى، أو <a href="/">ابحث في كل القاعات</a>.</p>`;
-  const html = `<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(`${heading} | ${platformName}`)}</title>
-<meta name="description" content="${escapeHtml(description)}">
-${venues.length ? '' : '<meta name="robots" content="noindex, follow">\n'}<link rel="canonical" href="${escapeHtml(url)}">
-<meta property="og:type" content="website"><meta property="og:site_name" content="${escapeHtml(platformName)}">
-<meta property="og:title" content="${escapeHtml(heading)}"><meta property="og:description" content="${escapeHtml(description)}">
-<meta property="og:url" content="${escapeHtml(url)}"><meta property="og:image" content="${escapeHtml(`${origin}${venues.find((venue) => venue.image_path)?.image_path || '/ons-logo.jpg'}`)}">
-<link rel="icon" href="/ons-logo.jpg">
-<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#faf6f4;color:#38252d;font-family:system-ui,Tahoma,sans-serif;line-height:1.7}
-a{color:#59172e}header{background:#59172e;color:#fff}header .bar{max-width:1120px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}
-header a{color:#fff;text-decoration:none;font-weight:700}header .book{background:#e1c186;color:#38252d;padding:8px 16px;border-radius:10px}
-main{max-width:1120px;margin:0 auto;padding:20px 20px 56px}nav.crumbs{font-size:.85rem;color:#83777a}nav.crumbs a{color:#83777a}
-h1{color:#59172e;font-size:1.8rem;margin:10px 0 6px}.lead{margin:0 0 6px;color:#5b4b51}.count{margin:0 0 20px;color:#83777a;font-size:.95rem}
-.grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
-.card a{display:block;height:100%;background:#fff;border:1px solid #eee3e1;border-radius:16px;overflow:hidden;text-decoration:none;color:inherit}
-.card a:hover{border-color:#c9a3ad}.card img,.no-image{display:block;width:100%;height:170px;object-fit:cover;background:#efe6e3}
-.no-image{display:grid;place-items:center;font-size:2.4rem;color:#b9a7ab}.body{padding:12px 14px 14px}
-h3{margin:0 0 2px;font-size:1.05rem}.place{margin:0;color:#83777a;font-size:.85rem}.meta{display:flex;flex-wrap:wrap;gap:6px 12px;margin:8px 0;font-size:.85rem}
-.instant{background:#e8f6ee;color:#17623a;border-radius:999px;padding:0 8px;font-weight:700}.price{margin:0 0 10px}.price strong{color:#59172e}
-.cta{display:inline-block;background:#59172e;color:#fff;border-radius:10px;padding:6px 14px;font-size:.9rem;font-weight:700}
-.empty{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:20px}
-section.links{margin-top:36px}section.links h2{font-size:1.1rem;margin:0 0 10px}.chips{display:flex;flex-wrap:wrap;gap:8px}
-.chips a{background:#fff;border:1px solid #eee3e1;border-radius:999px;padding:5px 12px;text-decoration:none;font-size:.9rem}
-footer{text-align:center;color:#83777a;font-size:.85rem;padding:24px}
-</style></head>
-<body><header><div class="bar"><a href="/">${escapeHtml(platformName)}</a><a class="book" href="/">ابحث واحجز</a></div></header>
-<main><nav class="crumbs">${crumbs.map(([name, item], index) => (index === crumbs.length - 1 ? escapeHtml(name) : `<a href="${escapeHtml(item.replace(origin, '') || '/')}">${escapeHtml(name)}</a>`)).join(' › ')}</nav>
-<h1>${escapeHtml(heading)}</h1><p class="lead">${escapeHtml(intro)}</p>
+  const body = `<h1>${escapeHtml(heading)}</h1><p class="lead">${escapeHtml(intro)}</p>
 <p class="count">${venues.length ? `${places(venues.length, true)} · الأسعار تبدأ من الباقة الأساسية` : ''}</p>
 ${list}
 <section class="links"><h2>${governorate ? `مناسبات أخرى في ${escapeHtml(governorate.short)}` : 'حسب المناسبة'}</h2><div class="chips">${otherOccasions}${occasion ? `<a href="${seoPath(governorate, null)}">كل القاعات${governorate ? ` في ${escapeHtml(governorate.short)}` : ''}</a>` : ''}</div></section>
-<section class="links"><h2>${occasion ? `${escapeHtml(occasion.title)} في محافظات أخرى` : 'حسب المحافظة'}</h2><div class="chips">${otherGovernorates}</div></section>
-</main><footer>${escapeHtml(platformName)} · <a href="/legal/privacy-policy">سياسة الخصوصية</a> · <a href="/legal/terms">الشروط والأحكام</a></footer></body></html>`;
+<section class="links"><h2>${occasion ? `${escapeHtml(occasion.title)} في محافظات أخرى` : 'حسب المحافظة'}</h2><div class="chips">${otherGovernorates}</div></section>`;
+  const html = publicPageShell({
+    origin, platformName, title: heading, description, url, crumbs, data, body, noindex: !venues.length,
+    image: venues.find((venue) => venue.image_path)?.image_path,
+  });
   return { html, hasVenues: venues.length > 0 };
 }

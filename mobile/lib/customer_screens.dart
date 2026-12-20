@@ -4,6 +4,7 @@ import 'i18n.dart';
 
 import 'app_state.dart';
 import 'booking_actions.dart';
+import 'content_pages.dart';
 import 'customer_pages.dart';
 import 'venue_detail.dart';
 import 'format.dart';
@@ -409,6 +410,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
           if (venues.isEmpty)
             const EmptyState('لم نعثر على قاعات بهذه المواصفات', detail: 'عدّل خيارات السعر أو الموقع.', icon: Icons.search_off),
           ...sections,
+          HomeContentSections(state: state),
         ],
       ),
     );

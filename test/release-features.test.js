@@ -332,7 +332,7 @@ test('Thawani payments finish without the customer returning, and late ones aler
 test('search filters, map groups and receipts use the booking and venue data', async () => {
   const context = vm.createContext({ URLSearchParams, window: { onsI18n: { getLocale: () => 'en-US', getLanguage: () => 'ar' }, setTimeout, clearTimeout }, document: { addEventListener() {}, getElementById: () => ({ addEventListener() {} }) } });
   const read = (name) => readFile(new URL(`../${name}`, import.meta.url), 'utf8');
-  for (const name of ['app-venues.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
+  for (const name of ['app-venues.js', 'app-content.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
   const source = await read('app.js');
   vm.runInContext(source.slice(0, source.lastIndexOf('updateClientPages();')), context);
   const run = (code) => vm.runInContext(code, context);
@@ -792,4 +792,70 @@ test('governorate and occasion pages list only published venues, and empty pages
   assert.ok(!empty.includes(venue.id));
   sitemap = await (await fetch(`${f.baseUrl}/sitemap.xml`)).text();
   assert.ok(!sitemap.includes('/halls/dhofar'));
+});
+
+test('administrators manage questions, blog posts and home highlights shown on public pages', async (t) => {
+  const f = await setup(t);
+  const guest = (await f.register('reader@example.test', 'customer')).request;
+  // Starter questions and highlights exist on a new database.
+  const starter = (await f.admin('/api/bootstrap', undefined, 'GET')).body;
+  assert.ok(starter.faqs.length >= 3);
+  assert.equal(starter.homeHighlights.length, 4);
+  let faqPage = await fetch(`${f.baseUrl}/faq`);
+  assert.equal(faqPage.status, 200);
+  let faqHtml = await faqPage.text();
+  assert.match(faqHtml, /"@type":"FAQPage"/);
+  assert.doesNotMatch(faqHtml, /noindex/);
+
+  const added = await f.admin('/api/admin/faqs', { category: 'owners', question: 'هل أدفع رسومًا <b>للتسجيل</b>؟', answer: 'تظهر الرسوم في صفحة الباقات قبل أي دفع.' });
+  assert.equal(added.status, 201);
+  assert.equal((await f.admin('/api/admin/faqs', { category: 'nope', question: 'سؤال طويل بما يكفي', answer: 'جواب طويل بما يكفي' })).status, 400);
+  assert.equal((await f.admin(`/api/admin/faqs/${added.body.id}/move`, { direction: 'up' })).status, 200);
+  faqHtml = await (await fetch(`${f.baseUrl}/faq`)).text();
+  assert.ok(faqHtml.includes('هل أدفع رسومًا &lt;b&gt;للتسجيل&lt;/b&gt;؟'));
+  assert.equal((await f.admin(`/api/admin/faqs/${added.body.id}`, { category: 'owners', question: 'هل أدفع رسومًا للتسجيل؟', answer: 'نعم، تظهر في صفحة الباقات.', active: false }, 'PATCH')).status, 200);
+  assert.ok(!(await (await fetch(`${f.baseUrl}/faq`)).text()).includes('هل أدفع رسومًا للتسجيل؟'));
+  assert.ok(!(await guest('/api/bootstrap', undefined, 'GET')).body.faqs?.some((item) => item.id === added.body.id));
+
+  // Customers cannot write content.
+  assert.equal((await guest('/api/admin/blog', { title: 'عنوان مقال تجريبي', body: 'x'.repeat(40) })).status, 403);
+
+  // A draft stays hidden; publishing shows it on /blog and in the sitemap.
+  const body = '## اختر الموعد مبكرًا\n\nاحجز قبل موسم الأعراس بثلاثة أشهر.\n\n- قارن الباقات\n- راجع سياسة الإلغاء\n\n<script>alert(1)</script>';
+  const draft = await f.admin('/api/admin/blog', { title: 'كيف تختار قاعة الأفراح المناسبة؟', excerpt: 'خطوات بسيطة قبل الحجز.', body });
+  assert.equal(draft.status, 201);
+  assert.equal(draft.body.post.status, 'draft');
+  assert.equal(draft.body.post.slug, 'كيف-تختار-قاعة-الأفراح-المناسبة');
+  const path = `/blog/${encodeURIComponent(draft.body.post.slug)}`;
+  assert.equal((await fetch(`${f.baseUrl}${path}`)).status, 404);
+  assert.match(await (await fetch(`${f.baseUrl}/blog`)).text(), /noindex/);
+
+  const published = await f.admin(`/api/admin/blog/${draft.body.post.id}`, { title: 'كيف تختار قاعة الأفراح المناسبة؟', excerpt: 'خطوات بسيطة قبل الحجز.', body, status: 'published' }, 'PATCH');
+  assert.equal(published.body.post.status, 'published');
+  assert.ok(published.body.post.published_at);
+  const page = await fetch(`${f.baseUrl}${path}`);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /<h2>اختر الموعد مبكرًا<\/h2>/);
+  assert.match(html, /<li>قارن الباقات<\/li>/);
+  assert.doesNotMatch(html, /<script>alert/);
+  assert.match(html, /"@type":"BlogPosting"/);
+  const api = await guest(`/api/blog/${encodeURIComponent(draft.body.post.slug)}`, undefined, 'GET');
+  assert.equal(api.status, 200);
+  assert.equal(api.body.post.title, 'كيف تختار قاعة الأفراح المناسبة؟');
+  // A second post with the same title gets its own link.
+  const twin = await f.admin('/api/admin/blog', { title: 'كيف تختار قاعة الأفراح المناسبة؟', body, status: 'published' });
+  assert.equal(twin.body.post.slug, 'كيف-تختار-قاعة-الأفراح-المناسبة-2');
+  const sitemap = await (await fetch(`${f.baseUrl}/sitemap.xml`)).text();
+  assert.ok(sitemap.includes(`${path}</loc>`));
+  assert.ok(sitemap.includes('/faq</loc>'));
+  assert.equal((await f.admin(`/api/admin/blog/${twin.body.post.id}`, undefined, 'DELETE')).status, 200);
+  assert.equal((await fetch(`${f.baseUrl}/blog/${encodeURIComponent(twin.body.post.slug)}`)).status, 404);
+
+  // Home highlights are replaced as a whole.
+  assert.equal((await f.admin('/api/admin/home-highlights', { items: [] }, 'PUT')).status, 400);
+  assert.equal((await f.admin('/api/admin/home-highlights', { items: [{ icon: 'rocket', title: 'سريع', text: 'وصف قصير' }] }, 'PUT')).status, 400);
+  const saved = await f.admin('/api/admin/home-highlights', { items: [{ icon: 'star', title: 'قاعات موثوقة', text: 'كل قاعة تراجعها الإدارة قبل نشرها.' }] }, 'PUT');
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await guest('/api/bootstrap', undefined, 'GET')).body.homeHighlights.map((item) => item.title), ['قاعات موثوقة']);
 });

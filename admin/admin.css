@@ -296,3 +296,13 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .support-reply p { margin: 4px 0 0; }
 .support-original { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; background: #f7f2f1; }
 .support-original p { margin: 4px 0 0; white-space: pre-wrap; }
+
+/* Site content pages */
+.highlight-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.highlight-card { padding: 14px; border: 1px solid var(--line, #eee3e1); border-radius: 12px; background: #fff; }
+.highlight-card strong { display: block; margin: 6px 0 4px; }
+.highlight-card p { margin: 0; color: var(--muted, #83777a); font-size: 13px; line-height: 1.6; }
+.highlight-icon { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #f7f2f1; color: var(--muted, #83777a); font-size: 11px; }
+.highlight-row { margin: 0 0 12px; padding: 10px 12px 2px; border: 1px solid var(--line, #eee3e1); border-radius: 10px; }
+.highlight-row legend { padding: 0 6px; font-size: 12px; color: var(--muted, #83777a); }
+.plain-list { margin: 0; padding-inline-start: 18px; line-height: 2; }

@@ -15,7 +15,7 @@ async function calendarApp() {
       getElementById: () => ({ addEventListener() {} }),
     },
   });
-  for (const name of ['app-venues.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
+  for (const name of ['app-venues.js', 'app-content.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
   vm.runInContext(source.slice(0, source.lastIndexOf('updateClientPages();')), context);
   vm.runInContext("state.user = { id: 'owner', role: 'owner' }; state.page = 'owner-calendar'; state.data = { bookings: [] }; render = () => {};", context);
   return { context, state: vm.runInContext('state', context), handlers };

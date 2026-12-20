@@ -7,6 +7,7 @@ import 'account_screen.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'booking_actions.dart';
+import 'content_pages.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'legal_screen.dart';
@@ -694,6 +695,10 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
           _SettingsRow('طلباتي', 'الحجوزات وحالة كل طلب', icon: Icons.event_note_outlined, onTap: () => widget.go('my-bookings')),
           _SettingsRow('طرق الدفع', 'المفضلة: ${(_paymentOptions[state.paymentMethod] ?? _paymentOptions['bank_card']!).$1}',
               icon: Icons.credit_card, onTap: _paymentMethods),
+          _SettingsRow('الأسئلة الشائعة', 'إجابات عن الحجز والدفع والإلغاء',
+              icon: Icons.help_outline, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FaqPage(state: state)))),
+          _SettingsRow('المدونة', 'نصائح لتنظيم مناسبتك',
+              icon: Icons.article_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BlogListPage(state: state)))),
           if (!guest) _SettingsRow('التواصل معنا', 'أرسل رسالة إلى فريق الدعم', icon: Icons.support_agent, onTap: () => account.contact(context)),
           _SettingsRow('سياسة الخصوصية', 'كيف نتعامل مع بيانات الحساب',
               icon: Icons.privacy_tip_outlined, onTap: () => openLegalDocument(context, state.api, 'privacy-policy')),

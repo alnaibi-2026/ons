@@ -23,6 +23,15 @@ Map<String, dynamic> bootstrap(String role) => {
       'user': {'id': 'u1', 'name': 'سالم', 'email': 'salem@example.com', 'role': role, 'roles': ['customer', 'owner']},
       'version': 'v1',
       'paymentMode': 'sandbox',
+      'homeHighlights': [
+        {'id': 'h1', 'icon': 'tag', 'title': 'أسعار واضحة قبل الطلب', 'text': 'ترى السعر قبل الإرسال.'},
+      ],
+      'faqs': [
+        {'id': 'q1', 'category': 'booking', 'question': 'كيف أحجز قاعة عبر أنس؟', 'answer': 'اختر القاعة وأرسل الطلب.', 'active': true},
+      ],
+      'blogPosts': [
+        {'id': 'p1', 'slug': 'نصائح', 'title': 'كيف تختار القاعة؟', 'excerpt': 'خطوات بسيطة.', 'status': 'published'},
+      ],
       'venues': [
         {
           'id': 'v1', 'name': 'قاعة اللؤلؤة', 'city': 'مسقط', 'capacity': 200, 'price': 300, 'deposit': 50, 'status': 'active',
@@ -144,6 +153,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
     expect(find.text('تأكيد فوري'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('كيف أحجز قاعة عبر أنس؟'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('لماذا الحجز من أنس؟'), findsOneWidget);
+    expect(find.text('أحدث الإضافات'), findsOneWidget);
+    expect(find.text('كيف تختار القاعة؟'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('منصة الحجز في عُمان'), -300, scrollable: find.byType(Scrollable).first);
     expect(find.text('حجوزاتي'), findsOneWidget);
     expect(find.text('الإعدادات'), findsOneWidget);
     await tester.ensureVisible(find.text('الإعدادات'));
@@ -157,6 +171,8 @@ void main() {
     expect(find.text('الإشعارات داخل التطبيق'), findsOneWidget);
 
     await tester.scrollUntilVisible(find.text('لغة التطبيق'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('لغة التطبيق'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('لغة التطبيق'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('English'));

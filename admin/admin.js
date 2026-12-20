@@ -215,6 +215,14 @@ const ENGLISH = {
   'الاسم': 'Name', 'البريد': 'Email', 'الدور': 'Role', 'التسجيل': 'Registered', 'نشط': 'Active',
   'غير نشط': 'Inactive', 'إعادة تعيين كلمة المرور': 'Reset password', 'المعرّف': 'ID',
   'الرسالة': 'Message', 'مفتوحة': 'Open', 'مُعالَجة': 'Resolved', 'تمت المعالجة': 'Resolve',
+  'المحتوى': 'Content', 'أقسام الصفحة الرئيسية': 'Home page sections', 'الأسئلة الشائعة': 'FAQ', 'المدونة': 'Blog',
+  'سؤال جديد': 'New question', 'عرض الصفحة': 'View page', 'السؤال': 'Question', 'الجواب': 'Answer', 'التصنيف': 'Category',
+  'تعديل السؤال': 'Edit question', 'ظاهر للزوار': 'Visible to visitors', 'تم حفظ السؤال.': 'Question saved.', 'لا توجد أسئلة بعد.': 'No questions yet.',
+  'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
+  'مقال جديد': 'New post', 'عرض المدونة': 'View blog', 'منشور': 'Published', 'مسودة': 'Draft', 'تعديل المقال': 'Edit post', 'نص المقال': 'Post text',
+  'نُشر المقال.': 'Post published.', 'حُفظت المسودة.': 'Draft saved.', 'لا توجد مقالات بعد.': 'No posts yet.',
+  'لماذا الحجز من أنس': 'Why book with Ons', 'تعديل «لماذا الحجز من أنس»': 'Edit “Why book with Ons”', 'أقسام تتحدث تلقائيًا': 'Sections that update automatically',
+  'تم حفظ النقاط.': 'Points saved.', 'الأيقونة': 'Icon',
   'رد': 'Reply', 'تعديل الرد': 'Edit reply', 'تم الرد': 'Replied', 'ردّ الإدارة': 'Admin reply', 'إرسال الرد': 'Send reply', 'ردّك': 'Your reply',
   'تواصل عام': 'General enquiry', 'اعتبر الرسالة مُعالَجة بعد الرد': 'Mark the message as resolved after replying',
   'أُرسل الرد إلى العميل.': 'The reply was sent to the customer.',
@@ -392,6 +400,7 @@ const PAGE_GROUPS = [
   ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
+  ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['blog', 'المدونة']]],
   ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب والقوالب'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
@@ -414,6 +423,9 @@ const ICONS = {
   types: '<path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/>',
   legal: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/>',
   policies: '<path d="M5 4h14v16H5zM8 9l1.5 1.5L12 8M8 15l1.5 1.5L12 14M14 9h3M14 15h3"/>',
+  home: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/>',
+  faqs: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.5"/>',
+  blog: '<path d="M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -778,7 +790,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, types, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, home, faqs, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -2263,6 +2275,97 @@ function adDialog(id) {
   });
 }
 
+// ---------- site content: questions, blog and home sections ----------
+
+const FAQ_CATEGORY_LABELS = { general: 'عام', booking: 'الحجز والدفع', owners: 'أصحاب القاعات', providers: 'مقدمو الخدمات' };
+const HIGHLIGHT_ICON_LABELS = { tag: 'سعر', calendar: 'تقويم', shield: 'أمان', star: 'نجمة', users: 'أشخاص', heart: 'قلب', check: 'علامة صح', support: 'دعم' };
+
+function faqs() {
+  const items = state.data.faqs || [];
+  return `${head('الأسئلة الشائعة', '<a class="btn" href="/faq" target="_blank" rel="noopener">عرض الصفحة</a><button class="btn primary" type="button" data-action="new-faq">سؤال جديد</button>')}
+    <p class="list-note"><span>تظهر الأسئلة المفعّلة في صفحة <bdi>/faq</bdi> وفي الصفحة الرئيسية للموقع وفي التطبيق، بالترتيب الظاهر هنا.</span></p>
+    ${panel('', table(['#', 'السؤال', 'التصنيف', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
+      <td>${h(FAQ_CATEGORY_LABELS[q.category] || q.category)}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
+      <td class="actions">${index ? btn('↑', 'move-faq', { id: q.id, direction: 'up' }) : ''}${index < items.length - 1 ? btn('↓', 'move-faq', { id: q.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-faq', { id: q.id })}${btn('حذف', 'delete-faq', { id: q.id }, 'danger')}</td></tr>`), 'لا توجد أسئلة بعد.'))}`;
+}
+
+function faqDialog(id) {
+  const q = id ? (state.data.faqs || []).find((item) => item.id === id) : null;
+  openDialog({
+    title: q ? 'تعديل السؤال' : 'سؤال جديد',
+    body: `${field({ name: 'category', label: 'التصنيف', value: q?.category || 'general', options: Object.entries(FAQ_CATEGORY_LABELS) })}
+      ${field({ name: 'question', label: 'السؤال', value: q?.question, required: true })}
+      ${field({ name: 'answer', label: 'الجواب', type: 'textarea', rows: 6, value: q?.answer, required: true })}
+      <label class="check"><input type="checkbox" name="active" ${!q || q.active ? 'checked' : ''} /> <span>ظاهر للزوار</span></label>`,
+    onSubmit: async (form) => {
+      const body = { category: String(form.get('category')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(), active: form.get('active') === 'on' };
+      await api(q ? `/api/admin/faqs/${q.id}` : '/api/admin/faqs', { method: q ? 'PATCH' : 'POST', body });
+      toast('تم حفظ السؤال.');
+    },
+  });
+}
+
+function blog() {
+  const posts = state.data.blogPosts || [];
+  return `${head('المدونة', '<a class="btn" href="/blog" target="_blank" rel="noopener">عرض المدونة</a><button class="btn primary" type="button" data-action="new-post">مقال جديد</button>')}
+    <p class="list-note"><span>المقالات المنشورة تظهر في <bdi>/blog</bdi> ويقرأها Google، وتظهر أحدثها في الصفحة الرئيسية وفي التطبيق. المسودات لا يراها أحد غير الإدارة.</span></p>
+    ${panel('', table(['الصورة', 'العنوان', 'الحالة', 'التاريخ', ''], posts.map((p) => `<tr><td>${p.cover_path ? `<img class="ad-thumb" src="${h(p.cover_path)}" alt="" />` : '<small>بدون صورة</small>'}</td>
+      <td style="white-space:normal"><strong>${h(p.title)}</strong>${p.excerpt ? `<small>${h(p.excerpt)}</small>` : ''}</td>
+      <td>${p.status === 'published' ? pill('منشور', 'ok') : pill('مسودة', 'warn')}</td><td>${h(String(p.published_at || p.created_at || '').slice(0, 10))}</td>
+      <td class="actions">${p.status === 'published' ? `<a class="btn small" href="/blog/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener">فتح</a>` : ''}${btn('تعديل', 'edit-post', { id: p.id })}${btn('حذف', 'delete-post', { id: p.id }, 'danger')}</td></tr>`), 'لا توجد مقالات بعد.'))}`;
+}
+
+function postDialog(id) {
+  const p = id ? (state.data.blogPosts || []).find((item) => item.id === id) : null;
+  openDialog({
+    title: p ? 'تعديل المقال' : 'مقال جديد',
+    preventCloseWhileSubmitting: true,
+    body: `${field({ name: 'title', label: 'العنوان', value: p?.title, required: true })}
+      ${field({ name: 'excerpt', label: 'ملخص قصير (يظهر في القوائم ونتائج البحث)', type: 'textarea', rows: 2, value: p?.excerpt })}
+      ${field({ name: 'body', label: 'نص المقال', type: 'textarea', rows: 14, value: p?.body, required: true })}
+      <p class="list-note"><span>اترك سطرًا فارغًا بين الفقرات. ابدأ السطر بـ <bdi>##</bdi> لعنوان فرعي، وبـ <bdi>-</bdi> لنقاط.</span></p>
+      ${p?.cover_path ? `<p><img class="ad-thumb" src="${h(p.cover_path)}" alt="" /> <label><input type="checkbox" name="remove_cover" /> حذف الصورة</label></p>` : ''}
+      <label class="field"><span>${p?.cover_path ? 'تغيير صورة المقال' : 'صورة المقال (اختيارية)'}</span><input type="file" name="cover" accept="image/jpeg,image/png,image/webp" /></label>
+      <div class="row">${field({ name: 'status', label: 'الحالة', value: p?.status || 'draft', options: [['draft', 'مسودة'], ['published', 'منشور']] })}
+      ${field({ name: 'slug', label: 'رابط المقال (اختياري)', value: p?.slug || '', placeholder: 'يُنشأ من العنوان' })}</div>`,
+    onSubmit: async (form) => {
+      const body = Object.fromEntries(['title', 'excerpt', 'body', 'status', 'slug'].map((k) => [k, String(form.get(k) || '').trim()]));
+      const cover = form.get('cover');
+      if (cover && cover.size) {
+        if (cover.size > 5 * 1024 * 1024) throw new Error('صورة المقال أكبر من 5 ميغابايت.');
+        body.cover_data_url = await readFile(cover);
+      } else if (form.get('remove_cover')) body.remove_cover = true;
+      await api(p ? `/api/admin/blog/${p.id}` : '/api/admin/blog', { method: p ? 'PATCH' : 'POST', body });
+      toast(body.status === 'published' ? 'نُشر المقال.' : 'حُفظت المسودة.');
+    },
+  });
+}
+
+function home() {
+  const items = state.data.homeHighlights || [];
+  return `${head('أقسام الصفحة الرئيسية', '<button class="btn primary" type="button" data-action="edit-highlights">تعديل «لماذا الحجز من أنس»</button>')}
+    ${panel('لماذا الحجز من أنس', `<div class="highlight-grid">${items.map((item) => `<div class="highlight-card"><span class="highlight-icon">${h(HIGHLIGHT_ICON_LABELS[item.icon] || '')}</span><strong>${h(item.title)}</strong><p>${h(item.text)}</p></div>`).join('') || '<p>لا توجد نقاط.</p>'}</div>`)}
+    ${panel('أقسام تتحدث تلقائيًا', `<ul class="plain-list"><li><strong>أحدث الإضافات:</strong> آخر القاعات التي نُشرت.</li><li><strong>تصفح حسب المحافظة:</strong> روابط صفحات المحافظات <bdi>/halls</bdi>.</li><li><strong>من المدونة:</strong> أحدث ٣ مقالات منشورة (يظهر عند وجود مقالات).</li><li><strong>الأسئلة الشائعة:</strong> أول ٥ أسئلة ظاهرة.</li></ul>`)}`;
+}
+
+function highlightsDialog() {
+  const items = state.data.homeHighlights || [];
+  const rows = Array.from({ length: 6 }, (_, index) => items[index] || { icon: 'check', title: '', text: '' });
+  openDialog({
+    title: 'لماذا الحجز من أنس',
+    body: `<p class="list-note"><span>حتى ٦ نقاط. اترك العنوان فارغًا لحذف النقطة.</span></p>${rows.map((item, index) => `<fieldset class="highlight-row"><legend>النقطة ${index + 1}</legend>
+      <div class="row">${field({ name: `icon_${index}`, label: 'الأيقونة', value: item.icon, options: Object.entries(HIGHLIGHT_ICON_LABELS) })}${field({ name: `title_${index}`, label: 'العنوان', value: item.title })}</div>
+      ${field({ name: `text_${index}`, label: 'الوصف', type: 'textarea', rows: 2, value: item.text })}</fieldset>`).join('')}`,
+    onSubmit: async (form) => {
+      const list = rows.map((_, index) => ({ icon: String(form.get(`icon_${index}`)), title: String(form.get(`title_${index}`) || '').trim(), text: String(form.get(`text_${index}`) || '').trim() }))
+        .filter((item) => item.title);
+      if (!list.length) throw new Error('أضف نقطة واحدة على الأقل.');
+      await api('/api/admin/home-highlights', { method: 'PUT', body: { items: list } });
+      toast('تم حفظ النقاط.');
+    },
+  });
+}
+
 function legalDialog(key, lang = 'ar') {
   const english = lang === 'en';
   const sections = (english ? state.data.legalDocuments?.[key]?.sections_en : state.data.legalDocuments?.[key]?.sections) || [];
@@ -2869,6 +2972,14 @@ const handlers = {
   'resolve-support': ({ id }) => act(() => post(`/api/support/${id}/resolve`), 'تمت المعالجة.'),
   'reply-support': ({ id }) => supportReplyDialog(id),
   'new-ad': () => adDialog(null),
+  'new-faq': () => faqDialog(null),
+  'edit-faq': ({ id }) => faqDialog(id),
+  'move-faq': ({ id, direction }) => act(() => post(`/api/admin/faqs/${id}/move`, { direction }), 'تم الترتيب.'),
+  'delete-faq': ({ id }) => confirmDialog('حذف هذا السؤال نهائيًا؟', () => api(`/api/admin/faqs/${id}`, { method: 'DELETE' }), 'حذف'),
+  'new-post': () => postDialog(null),
+  'edit-post': ({ id }) => postDialog(id),
+  'delete-post': ({ id }) => confirmDialog('حذف هذا المقال نهائيًا؟', () => api(`/api/admin/blog/${id}`, { method: 'DELETE' }), 'حذف'),
+  'edit-highlights': () => highlightsDialog(),
   'new-package': () => packageDialog(null),
   'edit-package': ({ id }) => packageDialog(id),
   'toggle-package': ({ id, active }) => act(() => api(`/api/admin/packages/${id}`, { method: 'PATCH', body: { active: active === '1' } }), 'تم التحديث.'),

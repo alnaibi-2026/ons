@@ -1054,3 +1054,37 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .calendar-event.blocked.reason-external { background: #eef2fb; color: #2c4a8a; }
 .calendar-event.blocked.reason-maintenance { background: #fdf3e3; color: #8a5a12; }
 .support-answer { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #f3faf6; color: var(--ink, #38252d); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
+
+/* Home page content sections */
+.home-section { margin-top: 26px; }
+.home-section .section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.home-section .section-heading h2 { margin: 0; }
+.home-section .section-heading p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.why-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.why-card { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.why-card strong { display: block; margin: 10px 0 4px; font-size: 15px; }
+.why-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.why-icon { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #f7ecee; color: var(--brand, #59172e); }
+.why-icon svg { width: 20px; height: 20px; }
+.home-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.home-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-size: 14px; text-decoration: none; }
+.home-chip:hover { border-color: #c9a3ad; }
+.home-chip small { color: var(--muted); font-size: 12px; }
+.blog-preview { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.blog-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: inherit; text-decoration: none; }
+.blog-card:hover { border-color: #c9a3ad; }
+.blog-card img, .blog-card-empty { display: block; width: 100%; height: 140px; object-fit: cover; background: #efe6e3; }
+.blog-card-empty { display: grid; place-items: center; color: #b9a7ab; font-size: 30px; }
+.blog-card-body { display: grid; gap: 4px; padding: 12px 14px 14px; }
+.blog-card-body small { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.faq-list { display: grid; gap: 8px; }
+.faq-item { padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.faq-item summary { padding: 12px 0; font-weight: 700; cursor: pointer; }
+.faq-item p { margin: 0 0 12px; color: var(--muted); line-height: 1.8; white-space: pre-line; }
+@media (max-width: 640px) {
+  .why-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .why-card { padding: 12px; }
+  .why-card strong { margin-top: 8px; font-size: 14px; }
+  .why-card p { font-size: 12px; line-height: 1.6; }
+  .why-icon { width: 32px; height: 32px; border-radius: 10px; }
+}

@@ -11,7 +11,7 @@ async function customerApp() {
     window: { onsI18n: { getLocale: () => 'en-US' }, setTimeout, clearTimeout },
     document: { addEventListener() {}, getElementById: () => ({ addEventListener() {} }) },
   });
-  for (const name of ['app-venues.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
+  for (const name of ['app-venues.js', 'app-content.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
   vm.runInContext(source.slice(0, source.lastIndexOf('updateClientPages();')), context);
   return context;
 }
