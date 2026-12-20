@@ -35,6 +35,24 @@ class DiscoverTab extends StatefulWidget {
   State<DiscoverTab> createState() => _DiscoverTabState();
 }
 
+/// Compares two venues by each key in turn, highest first; "rated" means it has any review.
+int _descending(Map<String, dynamic> a, Map<String, dynamic> b, List<String> keys) {
+  num value(Map<String, dynamic> venue, String key) => key == 'rated' ? (numberOf(venue['reviews']) > 0 ? 1 : 0) : numberOf(venue[key]);
+  for (final key in keys) {
+    final order = value(b, key).compareTo(value(a, key));
+    if (order != 0) return order;
+  }
+  return 0;
+}
+
+const _sorts = <(String, String)>[
+  ('', 'الترتيب الافتراضي'),
+  ('asc', 'الأقل سعرًا أولًا'),
+  ('desc', 'الأعلى سعرًا أولًا'),
+  ('rating', 'الأعلى تقييمًا'),
+  ('popular', 'الأكثر حجزًا'),
+];
+
 class _DiscoverTabState extends State<DiscoverTab> {
   String _query = '';
   String _governorate = '';
@@ -46,6 +64,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
   String _guests = '';
   String _feature = '';
   String _minRating = '';
+  String _instant = '';
   DateTimeRange? _dates;
   Set<String> _unavailable = {};
 
@@ -59,7 +78,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
   }
 
   int get _activeFilters =>
-      [_governorate, _city, _type, _minPrice, _maxPrice, _sort, _guests, _feature, _minRating].where((value) => value.isNotEmpty).length +
+      [_governorate, _city, _type, _minPrice, _maxPrice, _sort, _guests, _feature, _minRating, _instant].where((value) => value.isNotEmpty).length +
       (_dates == null ? 0 : 1);
 
   Future<void> _openFilters() async {
@@ -69,7 +88,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
       ...state.activeVenues.map((venue) => text(venue['type'])),
     }.where((name) => name.isNotEmpty).toList();
     final features = {for (final venue in state.activeVenues) ...(venue['features'] as List? ?? const []).map((item) => '$item')}.toList()..sort();
-    var governorate = _governorate, city = _city, type = _type, sort = _sort, feature = _feature, rating = _minRating;
+    var governorate = _governorate, city = _city, type = _type, sort = _sort, feature = _feature, rating = _minRating, instant = _instant;
     var dates = _dates;
     final minPrice = TextEditingController(text: _minPrice), maxPrice = TextEditingController(text: _maxPrice);
     final guests = TextEditingController(text: _guests);
@@ -165,6 +184,16 @@ class _DiscoverTabState extends State<DiscoverTab> {
                 onChanged: (value) => setSheet(() => rating = value ?? ''),
               ),
               const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: instant,
+                decoration: InputDecoration(labelText: tr('طريقة التأكيد')),
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('كل القاعات')),
+                  DropdownMenuItem(value: '1', child: Text('تأكيد فوري فقط')),
+                ],
+                onChanged: (value) => setSheet(() => instant = value ?? ''),
+              ),
+              const SizedBox(height: 10),
               OutlinedButton.icon(
                 onPressed: () async {
                   final now = DateTime.now();
@@ -186,11 +215,9 @@ class _DiscoverTabState extends State<DiscoverTab> {
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: sort,
-                decoration: InputDecoration(labelText: tr('ترتيب السعر')),
-                items: const [
-                  DropdownMenuItem(value: '', child: Text('الترتيب الافتراضي')),
-                  DropdownMenuItem(value: 'asc', child: Text('الأقل سعرًا أولًا')),
-                  DropdownMenuItem(value: 'desc', child: Text('الأعلى سعرًا أولًا')),
+                decoration: InputDecoration(labelText: tr('الترتيب')),
+                items: [
+                  for (final (value, label) in _sorts) DropdownMenuItem(value: value, child: Text(label)),
                 ],
                 onChanged: (value) => setSheet(() => sort = value ?? ''),
               ),
@@ -198,7 +225,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('ابحث الآن')),
               TextButton(
                 onPressed: () {
-                  governorate = city = type = sort = feature = rating = '';
+                  governorate = city = type = sort = feature = rating = instant = '';
                   dates = null;
                   minPrice.clear();
                   maxPrice.clear();
@@ -236,6 +263,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
       _sort = sort;
       _feature = feature;
       _minRating = rating;
+      _instant = instant;
       _guests = guestCount;
       _minPrice = priceFrom;
       _maxPrice = priceTo;
@@ -275,6 +303,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
       if (_feature.isNotEmpty && !(venue['features'] as List? ?? const []).contains(_feature)) return false;
       final rating = double.tryParse(_minRating);
       if (rating != null && (numberOf(venue['reviews']) <= 0 || numberOf(venue['rating']) < rating)) return false;
+      if (_instant.isNotEmpty && venue['instant_booking'] != true) return false;
       if (_unavailable.contains(text(venue['id']))) return false;
       if (query.isEmpty) return true;
       return '${venue['name']} ${venue['city']} ${venue['governorate']} ${venue['type']}'.toLowerCase().contains(query);
@@ -287,12 +316,24 @@ class _DiscoverTabState extends State<DiscoverTab> {
     final organic = venues.where((venue) => !advertised.contains(venue['id'])).toList();
     final sections = <Widget>[];
     if (_sort.isNotEmpty) {
-      organic.sort((a, b) => _sort == 'asc'
-          ? numberOf(a['price']).compareTo(numberOf(b['price']))
-          : numberOf(b['price']).compareTo(numberOf(a['price'])));
+      organic.sort((a, b) => switch (_sort) {
+            'asc' => numberOf(a['price']).compareTo(numberOf(b['price'])),
+            'desc' => numberOf(b['price']).compareTo(numberOf(a['price'])),
+            // Rated venues first, then the highest rating, then the most reviews.
+            'rating' => _descending(a, b, ['rated', 'rating', 'reviews']),
+            _ => _descending(a, b, ['bookings_count', 'rating']),
+          });
       if (organic.isNotEmpty) {
-        sections.add(_section('نتائج القاعات', _sort == 'asc' ? 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.' : 'النتائج مرتبة من الأعلى سعرًا إلى الأقل.',
-            organic, favorites));
+        sections.add(_section(
+            'نتائج القاعات',
+            switch (_sort) {
+              'asc' => 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.',
+              'desc' => 'النتائج مرتبة من الأعلى سعرًا إلى الأقل.',
+              'rating' => 'النتائج مرتبة من الأعلى تقييمًا.',
+              _ => 'النتائج مرتبة من الأكثر حجزًا على أنس.',
+            },
+            organic,
+            favorites));
       }
     } else {
       final used = <dynamic>{};
@@ -404,6 +445,18 @@ class VenueCard extends StatelessWidget {
                       Text('${venue['city']} · حتى ${venue['capacity']} ضيف', style: const TextStyle(color: muted)),
                       const SizedBox(height: 6),
                       Text('من ${money(venue['price'], venue['currency'])}', style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
+                      if (venue['instant_booking'] == true) ...[
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(color: const Color(0xFFE8F6EE), borderRadius: BorderRadius.circular(999)),
+                          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.bolt_rounded, size: 16, color: Color(0xFF17623A)),
+                            SizedBox(width: 2),
+                            Text('تأكيد فوري', style: TextStyle(color: Color(0xFF17623A), fontSize: 12, fontWeight: FontWeight.w700)),
+                          ]),
+                        ),
+                      ],
                     ]),
                   ),
                   if (numberOf(venue['rating']) > 0)

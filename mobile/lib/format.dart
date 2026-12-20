@@ -97,3 +97,14 @@ List<MapEntry<String, String>> venuePolicyRows(List<dynamic> items, Map<String, 
   return rows;
 }
 
+
+/// Why an owner closed a day; the server accepts these keys.
+const blockedReasons = <(String, String)>[
+  ('external', 'حجز خارجي'),
+  ('maintenance', 'صيانة'),
+  ('private', 'مناسبة خاصة'),
+  ('other', 'سبب آخر'),
+];
+
+String blockedReasonLabel(dynamic reason) =>
+    blockedReasons.where((item) => item.$1 == '$reason').map((item) => item.$2).firstOrNull ?? 'محجوب';

@@ -12,7 +12,42 @@ const _heldHelp = 'تصبح المستحقات قابلة للتحويل بعد 
 
 String _path(String collection, dynamic id, String action) => '/api/$collection/${Uri.encodeComponent(text(id))}/$action';
 
-Future<void> _pickAndToggleDate(BuildContext context, AppState state, String path, {required bool blocked}) async {
+/// Asks why the days are closed; null when the owner cancels.
+Future<Map<String, String>?> _askBlockReason(BuildContext context) {
+  var reason = 'external';
+  final note = TextEditingController();
+  return showDialog<Map<String, String>>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialog) => AlertDialog(
+        title: const Text('سبب الإغلاق'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            initialValue: reason,
+            decoration: InputDecoration(labelText: tr('سبب الإغلاق')),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('بدون سبب')),
+              for (final (value, label) in blockedReasons) DropdownMenuItem(value: value, child: Text(label)),
+            ],
+            onChanged: (value) => setDialog(() => reason = value ?? ''),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: note,
+            maxLength: 120,
+            decoration: InputDecoration(labelText: tr('ملاحظة لك (لا تظهر للعملاء)'), hintText: tr('مثال: حجز هاتفي باسم أبو محمد')),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, {'reason': reason, 'note': note.text.trim()}), child: const Text('إغلاق الأيام')),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> _pickAndToggleDate(BuildContext context, AppState state, String path, {required bool blocked, bool withReason = false}) async {
   final now = DateTime.now();
   final picked = await showDatePicker(
     context: context,
@@ -21,13 +56,15 @@ Future<void> _pickAndToggleDate(BuildContext context, AppState state, String pat
     lastDate: now.add(const Duration(days: 730)),
     helpText: blocked ? 'اختر يومًا لإغلاقه' : 'اختر يومًا لإتاحته',
   );
-  if (picked == null) return;
-  await state.act(() => state.api.put(path, {'date': isoDate(picked), 'blocked': blocked}),
+  if (picked == null || !context.mounted) return;
+  final details = blocked && withReason ? await _askBlockReason(context) : const <String, String>{};
+  if (details == null) return;
+  await state.act(() => state.api.put(path, {'date': isoDate(picked), 'blocked': blocked, ...details}),
       success: blocked ? 'أُغلق التاريخ أمام الحجوزات.' : 'أصبح التاريخ متاحًا.');
 }
 
 /// Closes or reopens every day from one date to another, as the website's "حجب أو إتاحة فترة".
-Future<void> _pickAndToggleRange(BuildContext context, AppState state, String path) async {
+Future<void> _pickAndToggleRange(BuildContext context, AppState state, String path, {bool withReason = false}) async {
   final now = DateTime.now();
   final range = await showDateRangePicker(
     context: context,
@@ -49,20 +86,25 @@ Future<void> _pickAndToggleRange(BuildContext context, AppState state, String pa
       ],
     ),
   );
-  if (blocked == null) return;
+  if (blocked == null || !context.mounted) return;
+  final details = blocked && withReason ? await _askBlockReason(context) : const <String, String>{};
+  if (details == null) return;
   await state.act(
     () => state.api.put(path.replaceFirst('unavailable-dates', 'unavailable-date-range'),
-        {'start': isoDate(range.start), 'end': isoDate(range.end), 'blocked': blocked}),
+        {'start': isoDate(range.start), 'end': isoDate(range.end), 'blocked': blocked, ...details}),
     success: blocked ? 'حُجبت الفترة المحددة.' : 'أُزيل الحجب اليدوي عن الفترة المحددة.',
   );
 }
 
 class BlockedDates extends StatelessWidget {
-  const BlockedDates({super.key, required this.state, required this.dates, required this.path});
+  const BlockedDates({super.key, required this.state, required this.dates, required this.path, this.details});
 
   final AppState state;
   final List<String> dates;
   final String path;
+
+  /// Reason and note per closed day, for venues; null for providers, who give no reason.
+  final Map<String, Map<String, dynamic>>? details;
 
   @override
   Widget build(BuildContext context) {
@@ -78,6 +120,12 @@ class BlockedDates extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.block, color: bad, size: 20),
             title: Text(dateLabel(date)),
+            subtitle: details == null
+                ? null
+                : Text(
+                    [blockedReasonLabel(details![date]?['reason']), text(details![date]?['note'])].where((part) => part.isNotEmpty).join(' · '),
+                    style: const TextStyle(color: muted, fontSize: 12),
+                  ),
             trailing: TextButton(
               onPressed: () => state.act(() => state.api.put(path, {'date': date, 'blocked': false}), success: 'أصبح التاريخ متاحًا.'),
               child: const Text('إتاحة'),
@@ -86,12 +134,12 @@ class BlockedDates extends StatelessWidget {
         const SizedBox(height: 6),
         Wrap(spacing: 8, runSpacing: 8, children: [
           OutlinedButton.icon(
-            onPressed: () => _pickAndToggleDate(context, state, path, blocked: true),
+            onPressed: () => _pickAndToggleDate(context, state, path, blocked: true, withReason: details != null),
             icon: const Icon(Icons.event_busy),
             label: const Text('إغلاق يوم'),
           ),
           OutlinedButton.icon(
-            onPressed: () => _pickAndToggleRange(context, state, path),
+            onPressed: () => _pickAndToggleRange(context, state, path, withReason: details != null),
             icon: const Icon(Icons.date_range),
             label: const Text('حجب أو إتاحة فترة'),
           ),
@@ -258,10 +306,26 @@ class OwnerVenuesTab extends StatelessWidget {
                           InfoRow('السعر الأساسي', money(venue['price'])),
                           InfoRow('السعة', '${venue['capacity']} ضيف'),
                           if (numberOf(venue['deposit']) > 0) InfoRow('التأمين', money(venue['deposit'])),
+                          if (venue['status'] == 'active')
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('التأكيد الفوري', style: TextStyle(fontWeight: FontWeight.w700)),
+                              subtitle: Text(venue['instant_booking'] == true
+                                  ? 'تُقبل الطلبات مباشرة وينتقل العميل للدفع.'
+                                  : 'تراجع كل طلب وتقبله بنفسك.'),
+                              value: venue['instant_booking'] == true,
+                              onChanged: (enabled) => state.act(
+                                () => state.api.put(_path('venues', venue['id'], 'instant-booking'), {'enabled': enabled}),
+                                success: enabled ? 'شُغّل التأكيد الفوري: تُقبل الطلبات الجديدة مباشرة.' : 'أُوقف التأكيد الفوري: ستراجع الطلبات بنفسك.',
+                              ),
+                            ),
                           const SectionTitle('الأيام المغلقة'),
                           BlockedDates(
                             state: state,
                             dates: (venue['blocked_dates'] as List? ?? const []).map((date) => '$date').toList(),
+                            details: {
+                              for (final item in listOf(venue['blocked_details'])) text(item['date']): item,
+                            },
                             path: _path('venues', venue['id'], 'unavailable-dates'),
                           ),
                           const SizedBox(height: 8),

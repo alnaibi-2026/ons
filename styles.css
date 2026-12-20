@@ -1005,3 +1005,51 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .provider-portfolio-row { grid-template-columns: 72px minmax(0, 1fr) auto; }
 .provider-portfolio-row img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
 .provider-service-row .activity-text, .provider-portfolio-row .activity-text { min-width: 0; overflow-wrap: anywhere; }
+/* Packages page for owners and providers */
+.package-section { display: grid; gap: 8px; padding: 18px; }
+.package-section h2, .package-registration h2 { margin: 0; font-size: 17px; }
+.package-section > .help-text { margin: 0; }
+.package-offers { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 6px; }
+.package-offer { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid #eee3dc; border-radius: 10px; background: linear-gradient(160deg, #fffdfa, #faf4ec); }
+.package-offer h3 { margin: 0; font-size: 15px; color: var(--ink); }
+.package-offer p { margin: 0; color: #6f6a64; font-size: 12px; line-height: 1.7; }
+.package-kind { align-self: flex-start; padding: 2px 10px; border-radius: 999px; background: #5b1830; color: #fff; font-size: 11px; }
+.package-offer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px dashed #e8dccf; }
+.package-offer-foot > span { display: grid; gap: 2px; }
+.package-offer-foot small { color: #8a8278; font-size: 11px; }
+.package-price { color: #5b1830; font-size: 18px; font-weight: 800; }
+.package-registration { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 18px; border-color: #ecd9b8; background: #fff8ec; }
+.package-registration > div { flex: 1 1 240px; }
+.package-registration p { margin: 4px 0 0; color: #6f6a64; font-size: 13px; }
+.package-orders { display: grid; gap: 10px; }
+.package-order { display: flex; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid #efe8e1; border-radius: 10px; background: #fff; }
+.package-order-picture { flex: none; width: 120px; height: 68px; border-radius: 8px; object-fit: cover; }
+.package-order-placeholder { display: grid; place-items: center; background: #f6efe6; color: #a3907a; font-size: 11px; }
+.package-order-body { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.package-order-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.package-order-head strong { color: var(--ink); font-size: 14px; }
+.package-order-body p { margin: 0; color: #6f6a64; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.package-order-amount { color: #5b1830 !important; font-weight: 700; font-size: 13px !important; }
+.package-order-note { color: #a1281f !important; }
+.package-order-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.package-order-actions .button { flex: 0 0 auto; width: auto; }
+.package-state { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.package-state.ok { background: #e3f4e6; color: #22713a; }
+.package-state.warn { background: #fdf0d8; color: #8a5a07; }
+.package-state.muted { background: #f0ede9; color: #77706a; }
+@media (max-width: 560px) {
+  .package-order { flex-direction: column; }
+  .package-order-picture { width: 100%; height: 140px; }
+  .package-order-placeholder { height: 36px; }
+}
+
+/* Instant confirmation and blocked-day reasons */
+.instant-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; background: #e8f6ee; color: #17623a; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.instant-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line, #e6e1d8); border-radius: 12px; background: #fbfaf7; }
+.instant-toggle span { display: grid; gap: 2px; min-width: 0; }
+.instant-toggle strong { font-size: 13px; }
+.instant-toggle small { color: var(--muted, #6f6a61); font-size: 12px; line-height: 1.5; }
+.instant-toggle .button { flex: none; }
+.blocked-reason { display: block; color: var(--muted, #6f6a61); font-size: 12px; font-weight: 400; }
+.calendar-event.blocked.reason-external { background: #eef2fb; color: #2c4a8a; }
+.calendar-event.blocked.reason-maintenance { background: #fdf3e3; color: #8a5a12; }

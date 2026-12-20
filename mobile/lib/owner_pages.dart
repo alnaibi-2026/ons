@@ -353,7 +353,8 @@ class _OwnerCalendarTabState extends State<OwnerCalendarTab> {
           for (final item in selectedBlocked)
             Card(
               margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(leading: const Icon(Icons.block, color: bad), title: Text('محجوب: ${item['venue'] ?? ''}')),
+              child: ListTile(leading: const Icon(Icons.block, color: bad), title: Text('${blockedReasonLabel(item['reason'])}: ${item['venue'] ?? ''}'),
+                  subtitle: text(item['note']).isEmpty ? null : Text(text(item['note']))),
             ),
           for (final item in selectedBookings)
             Card(

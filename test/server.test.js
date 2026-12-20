@@ -3086,7 +3086,7 @@ test('owner calendar returns all monthly active bookings and blocked dates only 
   assert.equal(result.status, 200);
   assert.equal(result.body.bookings.length, 302);
   assert.equal(result.body.bookings.find((item) => item.id === 'calendar-booking-0').venue, 'Venue 0');
-  assert.deepEqual(result.body.blockedDates, [{ date: '2040-06-20', venue_id: 'calendar-venue-0', venue: 'Venue 0' }]);
+  assert.deepEqual(result.body.blockedDates, [{ date: '2040-06-20', reason: '', note: '', venue_id: 'calendar-venue-0', venue: 'Venue 0' }]);
   assert.equal((await owner.request('/api/bootstrap')).body.bookings.some((item) => item.id === 'calendar-booking-0'), false);
   const other = await otherOwner.request('/api/owner/calendar?month=2040-06');
   assert.deepEqual(other.body.bookings.map((item) => item.id), ['calendar-other-booking']);
@@ -3886,4 +3886,55 @@ test('a venue licence is seen and opened only by its owner and the admin, and a 
   assert.equal(fixture.db.prepare("SELECT kind FROM venue_media WHERE id='lic-2'").get().kind, 'image');
   assert.equal((await customer.download(`/media/${photo}`)).status, 200);
   assert.equal(await attachmentsFor(owner), 1);
+});
+
+test('owners turn on instant confirmation, sort data is exposed and closed days keep a reason', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client();
+  const customer = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } })).status, 200);
+  await registerBookingCustomer(customer);
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  assert.equal(venue.instant_booking, false);
+  assert.equal(venue.bookings_count, 0);
+
+  assert.equal((await customer.request(`/api/venues/${venue.id}/instant-booking`, { method: 'PUT', body: { enabled: true } })).status, 403);
+  assert.equal((await owner.request(`/api/venues/${venue.id}/instant-booking`, { method: 'PUT', body: { enabled: 'yes' } })).status, 400);
+  const before = await customer.request('/api/bookings', { method: 'POST', body: { venue_id: venue.id, date: futureDate(20), guests: 10, package: venue.packages[0].name } });
+  assert.equal(before.status, 201);
+  assert.equal(before.body.booking.status, 'pending');
+
+  assert.equal((await owner.request(`/api/venues/${venue.id}/instant-booking`, { method: 'PUT', body: { enabled: true } })).status, 200);
+  const listed = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(listed.instant_booking, true);
+  assert.equal(typeof listed.bookings_count, 'number');
+  assert.equal(listed.blocked_details, undefined);
+  const instant = await customer.request('/api/bookings', { method: 'POST', body: { venue_id: venue.id, date: futureDate(21), guests: 10, package: venue.packages[0].name } });
+  assert.equal(instant.status, 201);
+  assert.equal(instant.body.booking.status, 'awaiting_payment');
+
+  // A closed day keeps its reason and note for the owner only.
+  const day = futureDate(30);
+  assert.equal((await owner.request(`/api/venues/${venue.id}/unavailable-dates`, { method: 'PUT', body: { date: day, blocked: true, reason: 'party' } })).status, 400);
+  assert.equal((await owner.request(`/api/venues/${venue.id}/unavailable-dates`, { method: 'PUT', body: { date: day, blocked: true, reason: 'external', note: 5 } })).status, 400);
+  assert.equal((await owner.request(`/api/venues/${venue.id}/unavailable-dates`, { method: 'PUT', body: { date: day, blocked: true, reason: 'external', note: 'x'.repeat(121) } })).status, 400);
+  const blocked = await owner.request(`/api/venues/${venue.id}/unavailable-dates`, { method: 'PUT', body: { date: day, blocked: true, reason: 'external', note: 'حجز هاتفي' } });
+  assert.equal(blocked.status, 200);
+  assert.equal(blocked.body.reason, 'external');
+  const range = await owner.request(`/api/venues/${venue.id}/unavailable-date-range`, { method: 'PUT', body: { start: futureDate(31), end: futureDate(32), blocked: true, reason: 'maintenance' } });
+  assert.equal(range.status, 200);
+  // Closing an already closed day again updates its reason.
+  assert.equal((await owner.request(`/api/venues/${venue.id}/unavailable-dates`, { method: 'PUT', body: { date: futureDate(32), blocked: true, reason: 'private' } })).status, 200);
+  const ownerVenue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.deepEqual(ownerVenue.blocked_details.map(({ date, reason, note }) => [date, reason, note]), [
+    [day, 'external', 'حجز هاتفي'], [futureDate(31), 'maintenance', ''], [futureDate(32), 'private', ''],
+  ]);
+  assert.deepEqual(ownerVenue.blocked_dates, [day, futureDate(31), futureDate(32)]);
+  const calendar = await owner.request(`/api/owner/calendar?month=${day.slice(0, 7)}`);
+  const entry = calendar.body.blockedDates.find((item) => item.date === day);
+  assert.equal(entry.reason, 'external');
+  assert.equal(entry.note, 'حجز هاتفي');
+  const closed = await customer.request('/api/bookings', { method: 'POST', body: { venue_id: venue.id, date: day, guests: 10, package: venue.packages[0].name } });
+  assert.equal(closed.status, 409);
 });

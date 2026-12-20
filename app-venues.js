@@ -67,19 +67,21 @@ function extraSearchFields(venues, filters) {
   const features = [...new Set(venues.flatMap((venue) => venue.features || []))].sort((a, b) => a.localeCompare(b, 'ar'));
   return `<label><span>عدد الضيوف</span><input type="number" id="guests-search" min="1" step="1" value="${h(filters.guests || '')}" placeholder="أي عدد" /></label>
     <label><span>المرافق</span><select id="feature-search"><option value="">كل المرافق</option>${features.map((feature) => `<option value="${h(feature)}" ${filters.feature === feature ? 'selected' : ''}>${h(feature)}</option>`).join('')}</select></label>
+    <label><span>طريقة التأكيد</span><select id="instant-search"><option value="">كل القاعات</option><option value="1" ${filters.instant === '1' ? 'selected' : ''}>تأكيد فوري فقط</option></select></label>
     <label><span>التقييم</span><select id="rating-search"><option value="">كل التقييمات</option>${[4, 3].map((rating) => `<option value="${rating}" ${String(filters.minRating || '') === String(rating) ? 'selected' : ''}>${rating === 4 ? '٤ نجوم فأكثر' : '٣ نجوم فأكثر'}</option>`).join('')}</select></label>`;
 }
 
 function readExtraFilters() {
   const guests = document.getElementById('guests-search').value;
   if (guests !== '' && (!Number.isInteger(Number(guests)) || Number(guests) < 1)) throw new Error('أدخل عدد ضيوف صالحًا.');
-  return { guests, feature: document.getElementById('feature-search').value, minRating: document.getElementById('rating-search').value };
+  return { guests, feature: document.getElementById('feature-search').value, minRating: document.getElementById('rating-search').value, instant: document.getElementById('instant-search').value };
 }
 
 function matchesExtraFilters(venue, filters) {
   return (!filters.guests || venue.capacity >= Number(filters.guests))
     && (!filters.feature || (venue.features || []).includes(filters.feature))
-    && (!filters.minRating || (venue.reviews > 0 && venue.rating >= Number(filters.minRating)));
+    && (!filters.minRating || (venue.reviews > 0 && venue.rating >= Number(filters.minRating)))
+    && (!filters.instant || Boolean(venue.instant_booking));
 }
 
 /** Groups venues by wilaya, or by governorate when the wilaya has no known centre. */

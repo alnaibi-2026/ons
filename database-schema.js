@@ -652,9 +652,14 @@ export function createSchema(db) {
     ['bank_account_name', "TEXT NOT NULL DEFAULT ''"],
     ['bank_iban', "TEXT NOT NULL DEFAULT ''"],
     ['setup_complete', 'INTEGER NOT NULL DEFAULT 1 CHECK (setup_complete IN (0, 1))'],
+    ['instant_booking', 'INTEGER NOT NULL DEFAULT 0 CHECK (instant_booking IN (0, 1))'],
   ]) {
     if (!venueColumnNames.has(name)) db.exec(`ALTER TABLE venues ADD COLUMN ${name} ${definition}`);
   }
+  // Why the owner closed a day: an outside booking, maintenance, a private event...
+  const blockedDateColumns = new Set(db.prepare('PRAGMA table_info(venue_unavailable_dates)').all().map((column) => column.name));
+  if (!blockedDateColumns.has('reason')) db.exec("ALTER TABLE venue_unavailable_dates ADD COLUMN reason TEXT NOT NULL DEFAULT ''");
+  if (!blockedDateColumns.has('note')) db.exec("ALTER TABLE venue_unavailable_dates ADD COLUMN note TEXT NOT NULL DEFAULT ''");
   let venueNumber = Number(db.prepare(`SELECT MAX(CAST(SUBSTR(venue_number,5) AS INTEGER)) AS number
     FROM venues WHERE venue_number GLOB 'ONS-[0-9]*'`).get().number) || 0;
   const assignVenueNumber = db.prepare('UPDATE venues SET venue_number=? WHERE id=?');

@@ -32,7 +32,7 @@ const state = {
   supportEmail: '',
   compareVenueIds: [],
   comparisonUserId: '',
-  discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', guests: '', feature: '', minRating: '', sortPrice: '', dateFrom: '', dateTo: '' },
+  discoveryFilters: { governorate: '', city: '', type: '', minPrice: '', maxPrice: '', guests: '', feature: '', minRating: '', instant: '', sortPrice: '', dateFrom: '', dateTo: '' },
   discoveryResultIds: null,
   serviceFilters: { sortPrice: '', dateFrom: '', dateTo: '' },
   serviceSearchResultIds: null,
@@ -1003,7 +1003,18 @@ function renderServiceOfferCard(service) {
     ${service.provider_id === state.user.id ? '<p class="help-text own-listing">هذه خدمتك، ولا يمكنك حجزها.</p>' : service.booking_enabled === false ? '<p class="help-text">حجز الخدمات متوقف حاليًا.</p>' : `<button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button>`}</article>`;
 }
 
+const VENUE_SORTS = [['', 'الترتيب الافتراضي'], ['asc', 'الأقل سعرًا أولًا'], ['desc', 'الأعلى سعرًا أولًا'], ['rating', 'الأعلى تقييمًا'], ['popular', 'الأكثر حجزًا']];
+
 function sortItemsByPrice(items, sortPrice) {
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar');
+  if (sortPrice === 'rating') {
+    return [...items].sort((a, b) => (Number(b.reviews) > 0) - (Number(a.reviews) > 0)
+      || Number(b.rating) - Number(a.rating) || Number(b.reviews) - Number(a.reviews) || byName(a, b));
+  }
+  if (sortPrice === 'popular') {
+    return [...items].sort((a, b) => Number(b.bookings_count || 0) - Number(a.bookings_count || 0)
+      || Number(b.rating) - Number(a.rating) || byName(a, b));
+  }
   if (!['asc', 'desc'].includes(sortPrice)) return [...items];
   const direction = sortPrice === 'asc' ? 1 : -1;
   return [...items].sort((a, b) => (Number(a.price) - Number(b.price)) * direction
@@ -1553,9 +1564,12 @@ function venueCard(venue, index = 0, customer = false) {
   const editNotice = state.user?.role === 'owner' && venue.edit_status
     ? `<p class="help-text">${venue.edit_status === 'editing' ? 'أكمل التعديلات واحفظها لإرسالها للمراجعة.' : 'تبقى البيانات المنشورة دون تغيير حتى موافقة المدير.'} <button type="button" class="button button-danger button-small" data-action="discard-venue-edit" data-id="${h(venue.id)}">إلغاء التعديلات</button></p>`
     : '';
+  const instantToggle = state.user?.role === 'owner' && !customer && venue.status === 'active'
+    ? `<div class="instant-toggle"><span><strong>التأكيد الفوري</strong><small>${venue.instant_booking ? 'تُقبل الطلبات مباشرة وينتقل العميل للدفع.' : 'تراجع كل طلب وتقبله بنفسك.'}</small></span><button type="button" class="button button-small ${venue.instant_booking ? 'button-soft' : 'button-primary'}" data-action="toggle-instant-booking" data-id="${h(venue.id)}">${venue.instant_booking ? 'إيقاف' : 'تشغيل'}</button></div>`
+    : '';
   const uploadNotice = state.user?.role === 'owner' && venue.upload_in_progress
     ? `<p class="help-text">يوجد رفع جارٍ أو متعثر. <button type="button" class="button button-danger button-small" data-action="cancel-venue-upload" data-id="${h(venue.id)}">إلغاء الرفع</button></p>` : '';
-  return `<article class="venue-card"><div class="venue-cover alt-${index % 4}">${coverImage}${customerActions}${promoTag}<span class="venue-cover-icon">${image ? '' : icon('building')}</span><span class="venue-cover-label">${h(venue.type)}</span></div><div class="venue-content"><div class="venue-title-row"><div><h3>${venueTitle}</h3><span class="venue-location">${icon('pin')} ${customer && !hasConfirmedBooking ? 'الموقع التقريبي: ' : ''}${h(location)}</span></div>${pill(venue.status)}</div><div class="venue-meta"><span>${icon('star')} ${number(venue.rating)} <span class="cell-muted">(${number(venue.reviews)})</span></span><span>${icon('users')} ${capacityLabel}</span></div>${adminIdentifiers}${offer}${editNotice}${uploadNotice}<div class="feature-pills">${venue.features.slice(0, 3).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')}</div><div class="venue-footer"><span class="venue-price">${priceLabel}</span><span class="venue-card-actions">${footerActions}</span></div></div></article>`;
+  return `<article class="venue-card"><div class="venue-cover alt-${index % 4}">${coverImage}${customerActions}${promoTag}<span class="venue-cover-icon">${image ? '' : icon('building')}</span><span class="venue-cover-label">${h(venue.type)}</span></div><div class="venue-content"><div class="venue-title-row"><div><h3>${venueTitle}</h3><span class="venue-location">${icon('pin')} ${customer && !hasConfirmedBooking ? 'الموقع التقريبي: ' : ''}${h(location)}</span></div>${pill(venue.status)}</div><div class="venue-meta"><span>${icon('star')} ${number(venue.rating)} <span class="cell-muted">(${number(venue.reviews)})</span></span><span>${icon('users')} ${capacityLabel}</span>${venue.instant_booking ? '<span class="instant-badge" title="يُقبل طلبك مباشرة وتنتقل للدفع">⚡ تأكيد فوري</span>' : ''}</div>${adminIdentifiers}${instantToggle}${offer}${editNotice}${uploadNotice}<div class="feature-pills">${venue.features.slice(0, 3).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')}</div><div class="venue-footer"><span class="venue-price">${priceLabel}</span><span class="venue-card-actions">${footerActions}</span></div></div></article>`;
 }
 
 function renderAdminVenues() {
@@ -1620,9 +1634,12 @@ function renderCustomerAdSection(ads, title) {
 function customerVenueSections(venues, advertisedVenueIds, sortPrice = '') {
   const organicVenues = venues.filter((venue) => !advertisedVenueIds.has(venue.id));
   if (sortPrice) {
-    const description = sortPrice === 'asc'
-      ? 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.'
-      : 'النتائج مرتبة من الأعلى سعرًا إلى الأقل.';
+    const description = {
+      asc: 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.',
+      desc: 'النتائج مرتبة من الأعلى سعرًا إلى الأقل.',
+      rating: 'النتائج مرتبة من الأعلى تقييمًا.',
+      popular: 'النتائج مرتبة من الأكثر حجزًا على أنس.',
+    }[sortPrice] || '';
     return organicVenues.length ? [{ title: 'نتائج القاعات', description, venues: organicVenues }] : [];
   }
   const usedVenueIds = new Set();
@@ -1715,7 +1732,7 @@ function renderCustomerDiscovery() {
     <label><span>السعر من</span><input type="number" id="min-price-search" min="0" step="1" value="${h(filters.minPrice)}" placeholder="أي سعر" /></label>
     <label><span>السعر إلى</span><input type="number" id="max-price-search" min="0" step="1" value="${h(filters.maxPrice)}" placeholder="أي سعر" /></label>
     ${extraSearchFields(activeVenues, filters)}
-    <label><span>ترتيب السعر</span><select id="price-sort-search"><option value="" ${!filters.sortPrice ? 'selected' : ''}>الترتيب الافتراضي</option><option value="asc" ${filters.sortPrice === 'asc' ? 'selected' : ''}>الأقل سعرًا أولًا</option><option value="desc" ${filters.sortPrice === 'desc' ? 'selected' : ''}>الأعلى سعرًا أولًا</option></select></label>
+    <label><span>الترتيب</span><select id="price-sort-search">${VENUE_SORTS.map(([value, label]) => `<option value="${value}" ${(filters.sortPrice || '') === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     <label><span>تاريخ الحجز من</span><input type="date" id="date-from-search" min="${localFutureDate(1)}" value="${h(filters.dateFrom)}" /></label>
     <label><span>تاريخ الحجز إلى</span><input type="date" id="date-to-search" min="${localFutureDate(1)}" value="${h(filters.dateTo)}" /></label>
     <button class="button button-gold">ابحث الآن</button>
@@ -2059,7 +2076,7 @@ function renderOwnerCalendar() {
     const bookings = ready ? calendar.bookings.filter((item) => item.date === inputDate) : [];
     const blockedDates = ready ? calendar.blockedDates.filter((item) => item.date === inputDate) : [];
     const today = dayDate.toDateString() === new Date().toDateString();
-    cells.push(`<div class="calendar-day"><span class="calendar-number${today ? ' today' : ''}">${number(day)}</span>${blockedDates.map((item) => `<div class="calendar-event blocked"><span>محجوب</span>: ${h(item.venue)}</div>`).join('')}${bookings.map((item) => `<button class="calendar-event${item.status === 'pending' ? ' pending' : ''}" data-action="booking-details" data-id="${h(item.id)}">${h(item.venue)} — ${h(item.customer)}</button>`).join('')}</div>`);
+    cells.push(`<div class="calendar-day"><span class="calendar-number${today ? ' today' : ''}">${number(day)}</span>${blockedDates.map((item) => `<div class="calendar-event blocked${item.reason ? ` reason-${h(item.reason)}` : ''}"${item.note ? ` title="${h(item.note)}"` : ''}><span>${h(blockedReasonLabel(item.reason))}</span>: ${h(item.venue)}</div>`).join('')}${bookings.map((item) => `<button class="calendar-event${item.status === 'pending' ? ' pending' : ''}" data-action="booking-details" data-id="${h(item.id)}">${h(item.venue)} — ${h(item.customer)}</button>`).join('')}</div>`);
   }
   const status = calendar?.error && calendar.userId === state.user.id && calendar.month === expectedMonth
     ? `<div class="calendar-status" role="alert">${h(calendar.error)} <button class="action-button" data-action="calendar-retry">إعادة المحاولة</button></div>`
@@ -2224,40 +2241,69 @@ function packageOrderState(order) {
   return PACKAGE_ORDER_STATES[order.status] || order.status;
 }
 
+const FULL_DATE = { day: 'numeric', month: 'short', year: 'numeric' };
+
 /** Ads, subscriptions and the registration fee, bought from the owner's or provider's own workspace. */
 function renderPartnerPackages() {
   const settings = state.data.packageSettings || {};
   const catalog = state.data.ownerPackages || [];
   const orders = state.data.packageOrders || [];
+  const owner = state.user.role === 'owner';
+  const today = settings.today || localFutureDate(0);
   const registration = settings.registration_due
-    ? `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>رسوم التسجيل</h2><p>${settings.registration_days > 0 ? `صالحة ${number(settings.registration_days)} يومًا، وتلزم قبل` : 'تُدفع مرة واحدة قبل'} ${state.user.role === 'owner' ? 'نشر قاعة' : 'تفعيل خدمة'}: <strong>${money(settings.registration_fee)}</strong></p></div>
-      <button class="button button-primary" type="button" data-action="pay-registration">دفع رسوم التسجيل</button></div></article>` : '';
-  const offer = (item) => `<article class="panel package-card"><div class="panel-heading"><h2>${h(item.name)}</h2>
-      <p>${item.kind === 'ad' ? `إعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || item.placement)}` : 'اشتراك: تظهر قاعتك ضمن «قاعات مميزة» وتتقدم في نتائج البحث'}</p>
-      ${item.description ? `<p class="help-text">${h(item.description)}</p>` : ''}</div>
-      <p><strong>${money(item.price)}</strong> · ${number(item.duration_days)} يوم</p>
-      <button class="button button-primary button-small" type="button" data-action="order-package" data-id="${h(item.id)}">اطلب الباقة</button></article>`;
-  const ads = catalog.filter((item) => item.kind === 'ad');
-  const subscriptions = catalog.filter((item) => item.kind === 'subscription');
-  const orderRow = (order) => {
-    const payable = order.status === 'awaiting_payment' && order.payment_status === 'unpaid';
-    const pictureEditable = order.kind === 'ad' && (order.status === 'awaiting_payment' || (order.status === 'active' && order.ends_on >= (settings.today || '')));
-    return `<div class="activity-item">${order.kind === 'ad' && order.image_path ? `<img class="order-ad-picture" src="${h(order.image_path)}" alt="" />` : ''}<span class="activity-text"><strong>${h(order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name)}${order.venue_name ? ` · ${h(order.venue_name)}` : ''}</strong>
-      <small>${money(order.price, order.currency)} · ${h(packageOrderState(order))}${order.starts_on && order.ends_on ? ` · ${h(order.starts_on)} → ${h(order.ends_on)}` : ''}${order.renews_order_id ? ' · تجديد' : ''}</small>
-      ${order.review_reason ? `<small>${h(order.review_reason)}</small>` : ''}</span>
-      ${payable ? `<button class="button button-primary button-small" type="button" data-action="pay-package-order" data-id="${h(order.id)}">ادفع</button>
-        <button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء</button>` : ''}
-      ${order.can_renew ? `<button class="button button-primary button-small" type="button" data-action="renew-package-order" data-id="${h(order.id)}">جدّد</button>` : ''}
-      ${pictureEditable ? `<button class="button button-soft button-small" type="button" data-action="package-ad-image" data-id="${h(order.id)}">${order.image_path ? 'تغيير الصورة' : 'إضافة صورة'}</button>` : ''}</div>`;
+    ? `<article class="panel package-registration"><div><h2>رسوم التسجيل</h2>
+        <p>${settings.registration_days > 0 ? `صالحة ${number(settings.registration_days)} يومًا، وتلزم قبل` : 'تُدفع مرة واحدة قبل'} ${owner ? 'نشر قاعة' : 'تفعيل خدمة'}.</p></div>
+        <strong class="package-price">${money(settings.registration_fee)}</strong>
+        <button class="button button-primary" type="button" data-action="pay-registration">دفع رسوم التسجيل</button></article>` : '';
+  const offer = (item) => `<article class="package-offer">
+      <span class="package-kind">${item.kind === 'ad' ? 'إعلان' : 'اشتراك'}</span>
+      <h3>${h(item.name)}</h3>
+      <p>${item.kind === 'ad' ? `يظهر في ${h(PACKAGE_PLACEMENTS[item.placement] || item.placement)}` : 'تظهر قاعتك ضمن «قاعات مميزة» وتتقدم في نتائج البحث'}</p>
+      ${item.description ? `<p class="help-text">${h(item.description)}</p>` : ''}
+      <div class="package-offer-foot"><span><strong class="package-price">${money(item.price)}</strong><small>لمدة ${number(item.duration_days)} يوم</small></span>
+        <button class="button button-primary button-small" type="button" data-action="order-package" data-id="${h(item.id)}">اطلب الباقة</button></div>
+    </article>`;
+  const offers = (items, empty) => (items.length
+    ? `<div class="package-offers">${items.map(offer).join('')}</div>` : `<p class="help-text">${empty}</p>`);
+  const tone = (order) => {
+    if (order.status === 'active' && order.ends_on && order.ends_on < today) return 'muted';
+    if (order.status === 'active') return 'ok';
+    if (order.status === 'awaiting_payment') return 'warn';
+    return 'muted';
   };
-  return `${registration}
-    ${state.user.role === 'owner' ? `
-      <article class="panel"><div class="panel-heading"><h2>الإعلانات المدفوعة</h2><p>اعرض قاعتك في مكان بارز للعملاء طوال مدة الباقة.</p></div>
-        <section class="dashboard-grid">${ads.map(offer).join('') || '<p class="help-text">لا توجد باقات إعلانات متاحة حاليًا.</p>'}</section></article>
-      <article class="panel"><div class="panel-heading"><h2>الاشتراكات</h2><p>تمييز قاعتك وترتيب أعلى في نتائج البحث.</p></div>
-        <section class="dashboard-grid">${subscriptions.map(offer).join('') || '<p class="help-text">لا توجد اشتراكات متاحة حاليًا.</p>'}</section></article>` : ''}
-    <article class="panel"><div class="panel-heading"><h2>طلباتي</h2><p>الدفع بالبطاقة يفعّل الباقة فورًا، والتحويل البنكي بعد مراجعة الإدارة للإيصال.</p></div>
-      <div class="activity-list">${orders.map(orderRow).join('') || '<p class="help-text">لم تطلب أي باقة بعد.</p>'}</div>
+  const period = (order) => (order.starts_on && order.ends_on
+    ? `من ${dateLabel(order.starts_on, FULL_DATE)} إلى ${dateLabel(order.ends_on, FULL_DATE)}` : order.status === 'active' && order.kind === 'registration' ? 'دائمة' : '');
+  const orderCard = (order) => {
+    const payable = order.status === 'awaiting_payment' && order.payment_status === 'unpaid';
+    const pictureEditable = order.kind === 'ad' && (order.status === 'awaiting_payment' || (order.status === 'active' && order.ends_on >= today));
+    const actions = [
+      payable ? `<button class="button button-primary button-small" type="button" data-action="pay-package-order" data-id="${h(order.id)}">ادفع</button>` : '',
+      order.can_renew ? `<button class="button button-primary button-small" type="button" data-action="renew-package-order" data-id="${h(order.id)}">جدّد</button>` : '',
+      pictureEditable ? `<button class="button button-soft button-small" type="button" data-action="package-ad-image" data-id="${h(order.id)}">${order.image_path ? 'تغيير الصورة' : 'إضافة صورة'}</button>` : '',
+      payable ? `<button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء الطلب</button>` : '',
+    ].filter(Boolean).join('');
+    const details = [order.venue_name ? h(order.venue_name) : '', order.kind === 'ad' && order.title ? `«${h(order.title)}»` : '', period(order)].filter(Boolean).join(' · ');
+    return `<article class="package-order">
+      ${order.kind === 'ad' ? (order.image_path ? `<img class="package-order-picture" src="${h(order.image_path)}" alt="" />` : '<span class="package-order-picture package-order-placeholder">بدون صورة</span>') : ''}
+      <div class="package-order-body">
+        <div class="package-order-head"><strong>${h(order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name)}</strong>
+          <span class="package-state ${tone(order)}">${h(packageOrderState(order))}</span>${order.renews_order_id ? '<span class="package-state muted">تجديد</span>' : ''}</div>
+        ${details ? `<p>${details}</p>` : ''}
+        <p class="package-order-amount">${money(order.price, order.currency)}</p>
+        ${order.review_reason && order.payment_status !== 'waived' ? `<p class="package-order-note">${h(order.review_reason)}</p>` : ''}
+        ${actions ? `<div class="package-order-actions">${actions}</div>` : ''}
+      </div></article>`;
+  };
+  return `${heading(owner ? 'لأصحاب القاعات' : 'لمقدمي الخدمات', owner ? 'الباقات والإعلانات' : 'الباقات والرسوم',
+    'الدفع بالبطاقة يفعّل الباقة فورًا، والتحويل البنكي بعد مراجعة الإدارة للإيصال.')}
+    ${registration}
+    ${owner ? `
+      <article class="panel package-section"><h2>الإعلانات المدفوعة</h2><p class="help-text">اعرض قاعتك في مكان بارز للعملاء طوال مدة الباقة.</p>
+        ${offers(catalog.filter((item) => item.kind === 'ad'), 'لا توجد باقات إعلانات متاحة حاليًا.')}</article>
+      <article class="panel package-section"><h2>الاشتراكات</h2><p class="help-text">تمييز قاعتك وترتيب أعلى في نتائج البحث.</p>
+        ${offers(catalog.filter((item) => item.kind === 'subscription'), 'لا توجد اشتراكات متاحة حاليًا.')}</article>` : ''}
+    <article class="panel package-section"><h2>طلباتي</h2>
+      ${orders.length ? `<div class="package-orders">${orders.map(orderCard).join('')}</div>` : '<p class="help-text">لم تطلب أي باقة بعد.</p>'}
       <p class="help-text">يظهر زر «جدّد» خلال آخر 30 يومًا من المدة، ويبدأ التجديد في اليوم التالي لانتهائها.</p></article>
     <article class="panel settings-panel"><div class="settings-row settings-row-static"><span><strong>استلام العروض عبر واتساب</strong><small>عروض وإعلانات أنس على رقم هاتفك. يمكنك إيقافها في أي وقت.</small></span><label class="switch-control"><input type="checkbox" id="whatsapp-offers" ${state.user.whatsapp_offers ? 'checked' : ''}><span></span></label></div></article>`;
 }
@@ -3213,20 +3259,24 @@ function openSupportForm(id) {
   });
 }
 
+const BLOCKED_REASONS = [['external', 'حجز خارجي'], ['maintenance', 'صيانة'], ['private', 'مناسبة خاصة'], ['other', 'سبب آخر']];
+const blockedReasonLabel = (reason) => BLOCKED_REASONS.find(([value]) => value === reason)?.[1] || 'محجوب';
+const blockedReasonFields = () => `<label class="form-field"><span>سبب الإغلاق</span><select name="reason"><option value="">بدون سبب</option>${BLOCKED_REASONS.map(([value, label]) => `<option value="${value}" ${value === 'external' ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label class="form-field"><span>ملاحظة لك (لا تظهر للعملاء)</span><input name="note" maxlength="120" placeholder="مثال: حجز هاتفي باسم أبو محمد" /></label>`;
+
 function openVenueAvailability(venue) {
-  const blockedDates = venue.blocked_dates || [];
+  const blockedDates = venue.blocked_details || (venue.blocked_dates || []).map((date) => ({ date, reason: '', note: '' }));
   const datesList = blockedDates.length
-    ? `<ul class="blocked-date-list">${blockedDates.map((date) => `<li><span>${dateLabel(date)}</span><button class="button button-soft button-small" type="button" data-action="remove-unavailable-date" data-id="${h(venue.id)}" data-date="${h(date)}">إتاحة هذا اليوم</button></li>`).join('')}</ul>`
+    ? `<ul class="blocked-date-list">${blockedDates.map(({ date, reason, note }) => `<li><span>${dateLabel(date)} <small class="blocked-reason">${h(blockedReasonLabel(reason))}${note ? ` · ${h(note)}` : ''}</small></span><button class="button button-soft button-small" type="button" data-action="remove-unavailable-date" data-id="${h(venue.id)}" data-date="${h(date)}">إتاحة هذا اليوم</button></li>`).join('')}</ul>`
     : '<p class="help-text">لا توجد تواريخ محجوبة لهذه القاعة.</p>';
   openDialog({
     title: 'إدارة تواريخ الإشغال',
     eyebrow: h(venue.name),
-    body: `<label class="form-field"><span>اختر يومًا لإغلاقه أمام الحجوزات <b>*</b></span><input name="date" type="date" min="${localFutureDate(1)}" required /></label><p class="help-text">سيظهر اليوم مغلقًا للعملاء، ويرفض الخادم أي طلب حجز عليه. لا يمكن إغلاق يوم عليه طلب حجز قائم.</p><button class="button button-soft" type="button" data-action="manage-availability-range" data-id="${h(venue.id)}">حجب أو إتاحة فترة</button><div class="blocked-date-section"><strong>التواريخ المحجوبة</strong>${datesList}</div>`,
+    body: `<label class="form-field"><span>اختر يومًا لإغلاقه أمام الحجوزات <b>*</b></span><input name="date" type="date" min="${localFutureDate(1)}" required /></label><div class="form-grid">${blockedReasonFields()}</div><p class="help-text">سيظهر اليوم مغلقًا للعملاء، ويرفض الخادم أي طلب حجز عليه. لا يمكن إغلاق يوم عليه طلب حجز قائم.</p><button class="button button-soft" type="button" data-action="manage-availability-range" data-id="${h(venue.id)}">حجب أو إتاحة فترة</button><div class="blocked-date-section"><strong>التواريخ المحجوبة</strong>${datesList}</div>`,
     buttons: [{ label: 'إغلاق', action: 'close' }, { label: 'حفظ اليوم كمحجوز', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       await api(`/api/venues/${encodeURIComponent(venue.id)}/unavailable-dates`, {
         method: 'PUT',
-        body: { date: String(form.get('date') || ''), blocked: true },
+        body: { date: String(form.get('date') || ''), blocked: true, reason: String(form.get('reason') || ''), note: String(form.get('note') || '') },
       });
       closeDialog();
       await refresh({ keepPage: true, message: 'أُغلق التاريخ أمام الحجوزات.' });
@@ -3234,11 +3284,11 @@ function openVenueAvailability(venue) {
   });
 }
 
-function openAvailabilityRange({ endpoint, eyebrow, extraHelp = '' }) {
+function openAvailabilityRange({ endpoint, eyebrow, extraHelp = '', reasons = false }) {
   openDialog({
     title: 'حجب أو إتاحة فترة',
     eyebrow,
-    body: `<div class="form-grid"><label class="form-field"><span>من تاريخ <b>*</b></span><input name="start" type="date" required /></label><label class="form-field"><span>إلى تاريخ <b>*</b></span><input name="end" type="date" required /></label><label class="form-field full"><span>الإجراء</span><select name="blocked"><option value="true">حجب الفترة</option><option value="false">إتاحة الفترة</option></select></label></div><p class="help-text">يشمل التحديد يوم البداية والنهاية، بحد أقصى ٣٦٦ يومًا. لا تُحجب أي أيام إذا تضمنت الفترة حجزًا قائمًا. الإتاحة تزيل الحجب اليدوي فقط.</p>${extraHelp ? `<p class="help-text">${h(extraHelp)}</p>` : ''}<div id="venue-range-conflicts" class="venue-range-conflicts" role="alert" hidden></div>`,
+    body: `<div class="form-grid"><label class="form-field"><span>من تاريخ <b>*</b></span><input name="start" type="date" required /></label><label class="form-field"><span>إلى تاريخ <b>*</b></span><input name="end" type="date" required /></label><label class="form-field full"><span>الإجراء</span><select name="blocked"><option value="true">حجب الفترة</option><option value="false">إتاحة الفترة</option></select></label>${reasons ? blockedReasonFields() : ''}</div><p class="help-text">يشمل التحديد يوم البداية والنهاية، بحد أقصى ٣٦٦ يومًا. لا تُحجب أي أيام إذا تضمنت الفترة حجزًا قائمًا. الإتاحة تزيل الحجب اليدوي فقط.</p>${extraHelp ? `<p class="help-text">${h(extraHelp)}</p>` : ''}<div id="venue-range-conflicts" class="venue-range-conflicts" role="alert" hidden></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تطبيق على الفترة', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const dialog = activeDialog;
@@ -3249,7 +3299,8 @@ function openAvailabilityRange({ endpoint, eyebrow, extraHelp = '' }) {
       try {
         result = await api(endpoint, {
           method: 'PUT',
-          body: { start: String(form.get('start') || ''), end: String(form.get('end') || ''), blocked },
+          body: { start: String(form.get('start') || ''), end: String(form.get('end') || ''), blocked,
+            ...(reasons && blocked ? { reason: String(form.get('reason') || ''), note: String(form.get('note') || '') } : {}) },
         });
       } catch (error) {
         if (error.code !== 'date_range_has_bookings' || !Array.isArray(error.conflictDates) || !conflicts || activeDialog !== dialog) throw error;
@@ -3266,7 +3317,7 @@ function openAvailabilityRange({ endpoint, eyebrow, extraHelp = '' }) {
 }
 
 function openVenueAvailabilityRange(venue) {
-  openAvailabilityRange({ endpoint: `/api/venues/${encodeURIComponent(venue.id)}/unavailable-date-range`, eyebrow: h(venue.name) });
+  openAvailabilityRange({ endpoint: `/api/venues/${encodeURIComponent(venue.id)}/unavailable-date-range`, eyebrow: h(venue.name), reasons: true });
 }
 
 function openCalendarAvailability() {
@@ -3800,7 +3851,7 @@ async function applyCustomerSearch() {
     || (minPrice !== null && maxPrice !== null && minPrice > maxPrice)) {
     throw new Error('تحقق من نطاق السعر المدخل.');
   }
-  if (!['', 'asc', 'desc'].includes(filters.sortPrice)) throw new Error('اختر ترتيب سعر صالحًا.');
+  if (!VENUE_SORTS.some(([value]) => value === filters.sortPrice)) throw new Error('اختر ترتيبًا صالحًا.');
   if (Boolean(filters.dateFrom) !== Boolean(filters.dateTo)
     || (filters.dateFrom && filters.dateFrom > filters.dateTo)) {
     throw new Error('أدخل تاريخ بداية ونهاية صالحين للفترة.');
@@ -4183,6 +4234,13 @@ async function handleVenueAction(button) {
       if (state.user.role !== 'owner' || !venue) return toast('لا تملك صلاحية إدارة تواريخ هذه القاعة.', true);
       openVenueAvailabilityRange(venue);
       break;
+    case 'toggle-instant-booking': {
+      if (state.user.role !== 'owner' || !venue) return toast('لا تملك صلاحية تعديل هذه القاعة.', true);
+      const enabled = !venue.instant_booking;
+      await api(`/api/venues/${encodeURIComponent(venue.id)}/instant-booking`, { method: 'PUT', body: { enabled } });
+      await refresh({ keepPage: true, message: enabled ? 'شُغّل التأكيد الفوري: تُقبل الطلبات الجديدة مباشرة.' : 'أُوقف التأكيد الفوري: ستراجع الطلبات بنفسك.' });
+      break;
+    }
     case 'remove-unavailable-date': {
       if (state.user.role !== 'owner' || !venue) return toast('لا تملك صلاحية إدارة تواريخ هذه القاعة.', true);
       const date = button.dataset.date;

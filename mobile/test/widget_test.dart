@@ -27,6 +27,7 @@ Map<String, dynamic> bootstrap(String role) => {
         {
           'id': 'v1', 'name': 'قاعة اللؤلؤة', 'city': 'مسقط', 'capacity': 200, 'price': 300, 'deposit': 50, 'status': 'active',
           'owner_id': 'u1', 'booking_start': '17:00', 'booking_end': '23:00', 'market_code': 'OM', 'blocked_dates': <String>[],
+          'instant_booking': true,
           'packages': [
             {'name': 'الأساسية', 'price': 300, 'includes': ['القاعة']}
           ],
@@ -142,6 +143,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
+    expect(find.text('تأكيد فوري'), findsOneWidget);
     expect(find.text('حجوزاتي'), findsOneWidget);
     expect(find.text('الإعدادات'), findsOneWidget);
     await tester.ensureVisible(find.text('الإعدادات'));
