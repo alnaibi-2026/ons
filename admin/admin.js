@@ -988,10 +988,8 @@ function overview() {
 
 function venues() {
   const d = state.data;
-  const filter = state.filters.venues || '';
   const ownerOf = (v) => d.users.find((u) => u.id === v.owner_id);
-  const list = paginate('venues', d.venues.filter((v) => (!filter || v.status === filter)
-    && matchesSearch('venueSearch', [v.name, v.city, v.type, ownerOf(v)?.name])));
+  const list = paginate('venues', filteredVenues());
   const rows = list.items.map((v) => {
     const owner = ownerOf(v);
     return `<tr><td><strong>${h(v.name)}</strong><small>${h(v.city)} · ${h(v.type)}</small></td>
@@ -1003,11 +1001,85 @@ function venues() {
       ${v.upload_in_progress ? btn('إلغاء الرفع المتعثر', 'cancel-venue-upload', { id: v.id }, 'danger') : ''}
       ${v.status === 'active' ? btn('إيقاف', 'set-venue-status', { id: v.id, status: 'inactive' }) : ''}${v.status === 'inactive' ? btn('تفعيل', 'set-venue-status', { id: v.id, status: 'active' }) : ''}</td></tr>`;
   });
-  return `${head('القاعات', '<button class="btn primary" type="button" data-action="new-venue">إضافة قاعة</button>')}
+  const filter = state.filters.venues || '';
+  return `${head('القاعات', '<div class="account-export-actions"><button class="btn" type="button" data-action="export-venues-excel">تصدير Excel</button><button class="btn" type="button" data-action="export-venues-pdf">تصدير PDF</button><button class="btn primary" type="button" data-action="new-venue">إضافة قاعة</button></div>')}
     ${chips([['', `الكل (${d.venues.length})`], ...Object.entries(VENUE_STATUS).map(([k, [label]]) => [k, `${label} (${d.venues.filter((v) => v.status === k).length})`])], filter, 'filter-venues')}
     ${searchBox('venueSearch', 'البحث في القاعات', 'اسم القاعة أو المدينة أو المالك')}
     ${panel('', table(['القاعة', 'المالك', 'السعة', 'السعر', 'العمولة', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}`;
 }
+
+/** The venues the admin is looking at: the chosen status and the search, across every page. */
+function filteredVenues() {
+  const d = state.data;
+  const filter = state.filters.venues || '';
+  const ownerOf = (v) => d.users.find((u) => u.id === v.owner_id);
+  return d.venues.filter((v) => (!filter || v.status === filter) && matchesSearch('venueSearch', [v.name, v.city, v.type, ownerOf(v)?.name]));
+}
+
+function venueExportRows() {
+  const d = state.data;
+  return filteredVenues().map((v) => {
+    const owner = d.users.find((u) => u.id === v.owner_id);
+    const bookings = d.bookings.filter((b) => b.venue_id === v.id);
+    return {
+      'القاعة': v.name || '',
+      'النوع': v.type || '',
+      'المحافظة': v.governorate || '',
+      'الولاية': v.city || '',
+      'المنطقة': v.area || '',
+      'المالك': owner ? owner.name : 'إدارة المنصة',
+      'بريد المالك': owner?.email || '',
+      'هاتف المالك': owner?.phone || '',
+      'السعة': Number(v.capacity) || 0,
+      'السعر': Number(v.price) || 0,
+      'العملة': currencyOf(v),
+      'العربون': Number(v.deposit) || 0,
+      'العمولة %': Number(v.commission_rate) || 0,
+      'مميزة': v.is_featured ? 'نعم' : 'لا',
+      'التقييم': v.rating ? Number(v.rating) : '',
+      'عدد الحجوزات': bookings.length,
+      'الحالة': (VENUE_STATUS[v.status] || [v.status])[0],
+      'تاريخ الإضافة': String(v.created_at || '').slice(0, 10),
+    };
+  });
+}
+
+/** The providers the admin is looking at, and their services, for Excel and PDF. */
+function providerExportSheets() {
+  const d = state.data;
+  const q = String(state.filters.providerSearch || '').trim().toLowerCase();
+  const providersList = d.providerCommissions.filter((p) => !q || `${p.name} ${p.email || ''} ${p.phone || ''}`.toLowerCase().includes(q));
+  const services = d.providerServices.filter((item) => !q || `${item.name} ${item.provider_name || ''} ${item.provider_email || ''}`.toLowerCase().includes(q));
+  return [
+    {
+      sheet: 'مقدمو الخدمات',
+      rows: providersList.map((p) => ({
+        'المقدم': p.name || '',
+        'البريد الإلكتروني': p.email || '',
+        'الهاتف': p.phone || '',
+        'التخصصات': d.providerCategories.filter((item) => item.user_id === p.id).map((item) => PROVIDER_CATEGORY_LABELS[item.category] || item.category).join('، '),
+        'عدد الخدمات': Number(p.services_count) || 0,
+        'الخدمات النشطة': Number(p.active_services_count) || 0,
+        'العمولة %': p.rate === null || p.rate === undefined ? 'غير محددة' : Number(p.rate),
+        'الحالة': p.active ? 'نشط' : 'غير نشط',
+      })),
+    },
+    {
+      sheet: 'الخدمات',
+      rows: services.map((s) => ({
+        'الخدمة': s.name || '',
+        'المقدم': s.provider_name || '',
+        'التصنيف': PROVIDER_CATEGORY_LABELS[s.category] || s.category || '',
+        'السعر (ر.ع.)': Number(s.price) || 0,
+        'من': s.start || '',
+        'إلى': s.end || '',
+        'الظهور للعملاء': hiddenServiceReason(s) ? `لا تظهر: ${hiddenServiceReason(s)}` : 'ظاهرة',
+      })),
+    },
+  ];
+}
+
+const exportStamp = (count) => `تاريخ التصدير: ${new Date().toLocaleDateString('ar-OM')} · عدد السجلات: ${count}`;
 
 const disputeNote = (b) => (b.dispute_status === 'open' ? '<small>اعتراض عميل ينتظر قرارك</small>' : '');
 
@@ -1569,7 +1641,7 @@ function providers() {
     !q || `${item.name} ${item.provider_name || ''} ${item.provider_email || ''}`.toLowerCase().includes(q)));
   const pendingPortfolio = (d.providerPortfolio || []).filter((item) => item.status === 'pending');
   const pendingReviews = (d.serviceReviewModeration || []).filter((item) => item.status === 'pending');
-  return `${head('مقدمو الخدمات', '<button class="btn" type="button" data-action="manage-provider-categories">إدارة التخصصات</button><button class="btn primary" type="button" data-action="new-provider">إضافة مقدم خدمة</button>')}
+  return `${head('مقدمو الخدمات', '<div class="account-export-actions"><button class="btn" type="button" data-action="export-providers-excel">تصدير Excel</button><button class="btn" type="button" data-action="export-providers-pdf">تصدير PDF</button><button class="btn" type="button" data-action="manage-provider-categories">إدارة التخصصات</button><button class="btn primary" type="button" data-action="new-provider">إضافة مقدم خدمة</button></div>')}
     ${providerApplicationsPanel()}
     <div class="provider-toolbar"><label class="field"><span>البحث عن مقدم خدمة</span><input type="search" data-provider-search value="${h(state.filters.providerSearch || '')}" placeholder="الاسم أو البريد أو الهاتف" /></label></div>
     ${panel('', table(['المقدم', 'التخصصات', 'الخدمات', 'الحالة', ''], providersList.map((p) => {
@@ -2242,6 +2314,28 @@ const handlers = {
   'export-users-excel': async () => {
     await downloadAccountWorkbook(`ons-users-${new Date().toISOString().slice(0, 10)}.xlsx`, accountExportRows());
     toast('تم تصدير بيانات الحسابات بصيغة Excel.');
+  },
+  'export-venues-excel': async () => {
+    const rows = venueExportRows();
+    if (!rows.length) throw new Error('لا توجد قاعات مطابقة للتصدير.');
+    await downloadWorkbook(`ons-venues-${today()}.xlsx`, [{ sheet: 'القاعات', rows }]);
+    toast('تم تصدير القاعات بصيغة Excel.');
+  },
+  'export-venues-pdf': () => {
+    const rows = venueExportRows();
+    if (!rows.length) throw new Error('لا توجد قاعات مطابقة للتصدير.');
+    printDocument('قاعات منصة أنس', exportStamp(rows.length), [{ rows }]);
+  },
+  'export-providers-excel': async () => {
+    const sheets = providerExportSheets();
+    if (!sheets[0].rows.length && !sheets[1].rows.length) throw new Error('لا توجد بيانات مطابقة للتصدير.');
+    await downloadWorkbook(`ons-providers-${today()}.xlsx`, sheets);
+    toast('تم تصدير مقدمي الخدمات وخدماتهم بصيغة Excel.');
+  },
+  'export-providers-pdf': () => {
+    const sheets = providerExportSheets();
+    if (!sheets[0].rows.length && !sheets[1].rows.length) throw new Error('لا توجد بيانات مطابقة للتصدير.');
+    printDocument('مقدمو الخدمات في منصة أنس', exportStamp(sheets[0].rows.length), sheets);
   },
   'export-users-pdf': () => {
     const rows = accountExportRows();
