@@ -99,6 +99,17 @@ class PartnerPackagesTab extends StatelessWidget {
                       child: const Text('إلغاء'),
                     ),
                   ]),
+                if (order['kind'] == 'ad' && text(order['image_path']).isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(borderRadius: BorderRadius.circular(8), child: NetImage(state.api, text(order['image_path']), height: 110)),
+                ],
+                if (order['kind'] == 'ad' &&
+                    (order['status'] == 'awaiting_payment' || (order['status'] == 'active' && text(order['ends_on']).compareTo(text(settings['today'])) >= 0)))
+                  TextButton.icon(
+                    onPressed: () => _adImage(context, order),
+                    icon: const Icon(Icons.image_outlined, size: 18),
+                    label: Text(text(order['image_path']).isEmpty ? 'إضافة صورة للإعلان' : 'تغيير صورة الإعلان'),
+                  ),
                 if (order['can_renew'] == true)
                   FilledButton.icon(
                     onPressed: () => _renew(context, order),
@@ -109,8 +120,7 @@ class PartnerPackagesTab extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 4),
-        const Text('يظهر زر «جدّد» خلال آخر 30 يومًا من المدة، ويبدأ التجديد في اليوم التالي لانتهائها.',
-            style: TextStyle(color: muted, fontSize: 12)),
+        const Text('يظهر زر «جدّد» خلال آخر 30 يومًا من المدة، ويبدأ التجديد في اليوم التالي لانتهائها.', style: TextStyle(color: muted, fontSize: 12)),
         const SizedBox(height: 8),
         Card(child: WhatsAppOffersSwitch(state: state)),
       ]),
@@ -140,9 +150,7 @@ class PartnerPackagesTab extends StatelessWidget {
           child: ListTile(
             title: Text(text(item['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
             subtitle: Text([
-              item['kind'] == 'ad'
-                  ? '${tr('إعلان في')} ${tr(_placements[item['placement']] ?? '')}'
-                  : tr('تظهر قاعتك ضمن المميزة وتتقدم في نتائج البحث'),
+              item['kind'] == 'ad' ? '${tr('إعلان في')} ${tr(_placements[item['placement']] ?? '')}' : tr('تظهر قاعتك ضمن المميزة وتتقدم في نتائج البحث'),
               if (text(item['description']).isNotEmpty) text(item['description']),
               '${money(item['price'])} · ${item['duration_days']} ${tr('يوم')}',
             ].join('\n')),
@@ -159,7 +167,7 @@ class PartnerPackagesTab extends StatelessWidget {
       state.onMessage?.call('يمكن طلب الباقات لقاعة منشورة فقط.', error: true);
       return;
     }
-    final result = await showDialog<Map<String, String>>(context: context, builder: (_) => _OrderDialog(item: item, venues: venues));
+    final result = await showDialog<Map<String, String>>(context: context, builder: (_) => _OrderDialog(state: state, item: item, venues: venues));
     if (result == null || !context.mounted) return;
     try {
       final created = await state.api.post('/api/package-orders', {'package_id': item['id'], ...result});
@@ -242,30 +250,66 @@ class PartnerPackagesTab extends StatelessWidget {
       }
       return;
     }
-    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp']);
-    if (picked.isEmpty) return;
-    final file = picked.first;
-    final extension = (file.extension ?? '').toLowerCase();
-    final mime = const {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}[extension];
-    if (mime == null) {
-      state.onMessage?.call('صيغة الإيصال يجب أن تكون JPEG أو PNG أو WebP.', error: true);
-      return;
-    }
-    final bytes = await file.xFile.readAsBytes();
-    if (bytes.length > 10 * 1024 * 1024) {
-      state.onMessage?.call('يجب ألا يتجاوز حجم الإيصال 10 ميغابايت.', error: true);
-      return;
-    }
+    final receipt = await pickImageDataUrl(state, maxMegabytes: 10);
+    if (receipt == null) return;
     await state.act(
-      () => state.api.post('/api/package-orders/$id/receipt', {'receipt_data_url': 'data:$mime;base64,${base64Encode(bytes)}'}),
+      () => state.api.post('/api/package-orders/$id/receipt', {'receipt_data_url': receipt}),
       success: 'أُرسل الإيصال وينتظر مراجعة الإدارة.',
+    );
+  }
+
+  /// Adds, changes or removes the picture of an ad that is waiting for payment or still running.
+  Future<void> _adImage(BuildContext context, Map<String, dynamic> order) async {
+    final id = Uri.encodeComponent(text(order['id']));
+    var remove = false;
+    if (text(order['image_path']).isNotEmpty) {
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(leading: const Icon(Icons.image_outlined), title: const Text('تغيير الصورة'), onTap: () => Navigator.pop(context, 'change')),
+            ListTile(
+              leading: const Icon(Icons.hide_image_outlined, color: bad),
+              title: const Text('حذف الصورة والعودة لصورة القاعة'),
+              onTap: () => Navigator.pop(context, 'remove'),
+            ),
+          ]),
+        ),
+      );
+      if (choice == null) return;
+      remove = choice == 'remove';
+    }
+    final picture = remove ? '' : await pickImageDataUrl(state, maxMegabytes: 5);
+    if (picture == null) return;
+    await state.act(
+      () => state.api.put('/api/package-orders/$id/image', {'image_data_url': picture}),
+      success: remove ? 'حُذفت صورة الإعلان.' : 'حُفظت صورة الإعلان.',
     );
   }
 }
 
-class _OrderDialog extends StatefulWidget {
-  const _OrderDialog({required this.item, required this.venues});
+/// Lets the user pick a JPEG, PNG or WebP picture and returns it as a data URL, or null if they cancel or it is unsuitable.
+Future<String?> pickImageDataUrl(AppState state, {required int maxMegabytes}) async {
+  final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp']);
+  if (picked.isEmpty) return null;
+  final file = picked.first;
+  final mime = const {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}[(file.extension ?? '').toLowerCase()];
+  if (mime == null) {
+    state.onMessage?.call('الصورة يجب أن تكون JPEG أو PNG أو WebP.', error: true);
+    return null;
+  }
+  final bytes = await file.xFile.readAsBytes();
+  if (bytes.length > maxMegabytes * 1024 * 1024) {
+    state.onMessage?.call('${tr('حجم الصورة أكبر من المسموح')} ($maxMegabytes MB).', error: true);
+    return null;
+  }
+  return 'data:$mime;base64,${base64Encode(bytes)}';
+}
 
+class _OrderDialog extends StatefulWidget {
+  const _OrderDialog({required this.state, required this.item, required this.venues});
+
+  final AppState state;
   final Map<String, dynamic> item;
   final List<Map<String, dynamic>> venues;
 
@@ -277,6 +321,7 @@ class _OrderDialogState extends State<_OrderDialog> {
   late String _venue = text(widget.venues.first['id']);
   DateTime _start = DateTime.now();
   late final _title = TextEditingController(text: text(widget.venues.first['name']));
+  String? _picture;
 
   @override
   void dispose() {
@@ -315,6 +360,16 @@ class _OrderDialogState extends State<_OrderDialog> {
           if (ad) ...[
             const SizedBox(height: 12),
             TextField(controller: _title, maxLength: 120, decoration: InputDecoration(labelText: tr('عنوان الإعلان'))),
+            OutlinedButton.icon(
+              icon: Icon(_picture == null ? Icons.add_photo_alternate_outlined : Icons.check_circle_outline),
+              label: Text(_picture == null ? 'إرفاق صورة للإعلان (اختيارية)' : 'أُرفقت الصورة · اضغط للتغيير'),
+              onPressed: () async {
+                final picture = await pickImageDataUrl(widget.state, maxMegabytes: 5);
+                if (picture != null && mounted) setState(() => _picture = picture);
+              },
+            ),
+            const Text('بدون صورة يظهر الإعلان بصورة قاعتك.', style: TextStyle(color: muted, fontSize: 12)),
+            const SizedBox(height: 8),
           ],
           Text(
             '${money(widget.item['price'])} · ${widget.item['duration_days']} ${tr('يوم')}. '
@@ -330,6 +385,7 @@ class _OrderDialogState extends State<_OrderDialog> {
             'venue_id': _venue,
             'starts_on': isoDate(_start),
             if (ad) 'title': _title.text.trim(),
+            if (ad && _picture != null) 'image_data_url': _picture!,
           }),
           child: const Text('متابعة للدفع'),
         ),

@@ -98,27 +98,38 @@ class AdCards extends StatelessWidget {
                 context,
                 MaterialPageRoute(builder: (_) => VenueDetailPage(state: state, venueId: text(ad['venue_id']))),
               ),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(color: brand, borderRadius: BorderRadius.circular(8)),
-                    child: const Text('إعلان', style: TextStyle(color: Colors.white, fontSize: 11)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                // The ad's own picture, or the venue's.
+                ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+                  child: NetImage(
+                    state.api,
+                    text(ad['image_path']).isNotEmpty ? text(ad['image_path']) : text(venues[text(ad['venue_id'])]!['image']),
+                    height: 150,
                   ),
-                  const SizedBox(height: 8),
-                  Text(text(ad['title']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${venues[text(ad['venue_id'])]!['name']} · ${venues[text(ad['venue_id'])]!['city']} · ${money(venues[text(ad['venue_id'])]!['price'], venues[text(ad['venue_id'])]!['currency'])}',
-                    style: const TextStyle(color: muted),
-                  ),
-                  if (text(ad['description']).isNotEmpty) ...[
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(color: brand, borderRadius: BorderRadius.circular(8)),
+                      child: const Text('إعلان', style: TextStyle(color: Colors.white, fontSize: 11)),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(text(ad['title']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                     const SizedBox(height: 4),
-                    Text(text(ad['description'])),
-                  ],
-                ]),
-              ),
+                    Text(
+                      '${venues[text(ad['venue_id'])]!['name']} · ${venues[text(ad['venue_id'])]!['city']} · ${money(venues[text(ad['venue_id'])]!['price'], venues[text(ad['venue_id'])]!['currency'])}',
+                      style: const TextStyle(color: muted),
+                    ),
+                    if (text(ad['description']).isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(text(ad['description'])),
+                    ],
+                  ]),
+                ),
+              ]),
             ),
           ),
         ),
@@ -210,10 +221,7 @@ class CompareTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final venues = state.compareIds
-        .map((id) => state.activeVenues.where((venue) => venue['id'] == id).firstOrNull)
-        .whereType<Map<String, dynamic>>()
-        .toList();
+    final venues = state.compareIds.map((id) => state.activeVenues.where((venue) => venue['id'] == id).firstOrNull).whereType<Map<String, dynamic>>().toList();
     return ListView(padding: const EdgeInsets.all(16), children: [
       PageHeading(
         eyebrow: 'اختر الأنسب',
@@ -221,9 +229,8 @@ class CompareTab extends StatelessWidget {
         detail: 'أضف القاعات من البحث للمقارنة، حتى ثلاث قاعات.',
         actions: [
           FilledButton.icon(
-            onPressed: venues.length < 2
-                ? null
-                : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComparisonPage(state: state, venues: venues))),
+            onPressed:
+                venues.length < 2 ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ComparisonPage(state: state, venues: venues))),
             icon: const Icon(Icons.compare_arrows_rounded),
             label: const Text('قارن المختارات'),
           ),
@@ -288,8 +295,7 @@ class ComparisonPage extends StatelessWidget {
               for (final row in rows)
                 TableRow(children: [
                   Padding(padding: const EdgeInsets.all(10), child: Text(row.$1, style: const TextStyle(fontWeight: FontWeight.w700))),
-                  for (final venue in venues)
-                    Padding(padding: const EdgeInsets.all(10), child: Text(row.$2(venue).isEmpty ? '—' : row.$2(venue))),
+                  for (final venue in venues) Padding(padding: const EdgeInsets.all(10), child: Text(row.$2(venue).isEmpty ? '—' : row.$2(venue))),
                 ]),
               TableRow(children: [
                 const Padding(padding: EdgeInsets.all(10), child: Text('الإجراء', style: TextStyle(fontWeight: FontWeight.w700))),
@@ -355,9 +361,7 @@ class MyBookingsTab extends StatelessWidget {
     final today = _today();
     final pending = bookings.where((booking) => booking['status'] == 'pending').length;
     final awaiting = bookings.where((booking) => booking['status'] == 'awaiting_payment').length;
-    final upcoming = bookings
-        .where((booking) => booking['status'] == 'confirmed' && text(booking['date']).compareTo(today) >= 0)
-        .toList()
+    final upcoming = bookings.where((booking) => booking['status'] == 'confirmed' && text(booking['date']).compareTo(today) >= 0).toList()
       ..sort((a, b) => '${a['date']}${a['start']}'.compareTo('${b['date']}${b['start']}'));
     final next = upcoming.firstOrNull;
     return RefreshIndicator(
@@ -376,9 +380,7 @@ class MyBookingsTab extends StatelessWidget {
           child: ListTile(
             leading: const Icon(Icons.celebration_outlined, color: gold),
             title: Text(next == null ? 'لا توجد مناسبة مؤكدة قادمة.' : text(next['venue']), style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(next == null
-                ? 'ستظهر تفاصيل المناسبة هنا بعد تأكيد الحجز.'
-                : '${dateLabel(next['date'])} · ${next['start']}–${next['end']}'),
+            subtitle: Text(next == null ? 'ستظهر تفاصيل المناسبة هنا بعد تأكيد الحجز.' : '${dateLabel(next['date'])} · ${next['start']}–${next['end']}'),
           ),
         ),
         const SectionTitle('حجوزاتي'),
@@ -410,8 +412,7 @@ class ServiceBookingsTab extends StatelessWidget {
           actions: [OutlinedButton.icon(onPressed: () => go('services'), icon: const Icon(Icons.room_service_outlined), label: const Text('تصفح الخدمات'))],
         ),
         if (bookings.isEmpty) const EmptyState('لا توجد حجوزات خدمات', icon: Icons.calendar_month_outlined),
-        for (final booking in bookings)
-          ServiceBookingCard(booking: booking, actions: customerServiceActions(context, state, booking), showCustomer: false),
+        for (final booking in bookings) ServiceBookingCard(booking: booking, actions: customerServiceActions(context, state, booking), showCustomer: false),
       ]),
     );
   }
@@ -692,15 +693,15 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
           _SettingsRow('طرق الدفع', 'المفضلة: ${(_paymentOptions[state.paymentMethod] ?? _paymentOptions['bank_card']!).$1}',
               icon: Icons.credit_card, onTap: _paymentMethods),
           if (!guest) _SettingsRow('التواصل معنا', 'أرسل رسالة إلى فريق الدعم', icon: Icons.support_agent, onTap: () => account.contact(context)),
-          _SettingsRow('سياسة الخصوصية', 'كيف نتعامل مع بيانات الحساب', icon: Icons.privacy_tip_outlined,
-              onTap: () => openLegalDocument(context, state.api, 'privacy-policy')),
-          _SettingsRow('الشروط والأحكام للمستخدم', 'استخدام أنس والحجوزات', icon: Icons.gavel_outlined,
-              onTap: () => openLegalDocument(context, state.api, 'terms')),
-          _SettingsRow('كل السياسات والشروط', 'إخلاء المسؤولية وشروط أصحاب القاعات', icon: Icons.policy_outlined,
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LegalListPage(api: state.api)))),
+          _SettingsRow('سياسة الخصوصية', 'كيف نتعامل مع بيانات الحساب',
+              icon: Icons.privacy_tip_outlined, onTap: () => openLegalDocument(context, state.api, 'privacy-policy')),
+          _SettingsRow('الشروط والأحكام للمستخدم', 'استخدام أنس والحجوزات',
+              icon: Icons.gavel_outlined, onTap: () => openLegalDocument(context, state.api, 'terms')),
+          _SettingsRow('كل السياسات والشروط', 'إخلاء المسؤولية وشروط أصحاب القاعات',
+              icon: Icons.policy_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LegalListPage(api: state.api)))),
           if (!guest)
-            _SettingsRow('حذف حسابي', 'تعطيل الدخول وإخفاء بيانات الملف', icon: Icons.delete_outline, danger: true,
-                onTap: () => account.deleteAccount(context)),
+            _SettingsRow('حذف حسابي', 'تعطيل الدخول وإخفاء بيانات الملف',
+                icon: Icons.delete_outline, danger: true, onTap: () => account.deleteAccount(context)),
         ]),
         _Panel('التطبيق', [
           if (guest) _SettingsRow('تسجيل الدخول', 'الانتقال إلى صفحة الدخول', icon: Icons.login_rounded, onTap: state.leaveGuest),
@@ -712,11 +713,15 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
             onChanged: state.setNotificationAlerts,
           ),
           if (!guest) WhatsAppOffersSwitch(state: state),
-          _SettingsRow('عرض الإشعارات', '${state.unreadNotifications} غير مقروءة', icon: Icons.notifications_outlined,
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state)))),
-          _SettingsRow('اللغة', 'لغة التطبيق', icon: Icons.translate, onTap: _chooseLanguage,
+          _SettingsRow('عرض الإشعارات', '${state.unreadNotifications} غير مقروءة',
+              icon: Icons.notifications_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state)))),
+          _SettingsRow('اللغة', 'لغة التطبيق',
+              icon: Icons.translate,
+              onTap: _chooseLanguage,
               trailing: Text(state.language == 'en' ? 'English' : 'العربية', style: const TextStyle(color: brand, fontWeight: FontWeight.w700))),
-          _SettingsRow('الدولة', 'السوق المفعّل حاليًا', icon: Icons.public, onTap: () => _chooseMarket(markets),
+          _SettingsRow('الدولة', 'السوق المفعّل حاليًا',
+              icon: Icons.public,
+              onTap: () => _chooseMarket(markets),
               trailing: Text(
                 text((markets.where((market) => market['code'] == state.marketCode).firstOrNull ?? markets.firstOrNull)?['name']).isEmpty
                     ? 'عُمان'

@@ -223,6 +223,69 @@ test('a subscription paid by bank transfer features the venue and ranks it first
   assert.equal((await customerView()).promoted, undefined);
 });
 
+test('a registration waiver can last a set time, be changed and be taken back', async (t) => {
+  const f = await packagesSetup(t);
+  assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: 15, registration_roles: ['provider'] }, 'PUT')).status, 200);
+  const provider = await f.register('provider@example.test', 'provider');
+  const due = async () => (await provider.request('/api/bootstrap')).body.packageSettings.registration_due;
+  assert.equal((await f.admin(`/api/admin/users/${provider.id}/registration-waiver`, { days: -2 })).body.code, 'invalid_waiver_days');
+  const waived = await f.admin(`/api/admin/users/${provider.id}/registration-waiver`, { days: 30, reason: 'شريك مؤسس' });
+  assert.equal(waived.status, 200, JSON.stringify(waived.body));
+  const id = waived.body.order.id;
+  assert.deepEqual([waived.body.order.starts_on, waived.body.order.ends_on, waived.body.order.review_reason], ['2030-01-01', '2030-01-30', 'شريك مؤسس']);
+  assert.equal(await due(), false);
+
+  // Made permanent, then after the 30 days it still holds.
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/waiver`, { days: 0 }, 'PATCH')).body.order.ends_on, '');
+  f.time.now = new Date('2030-03-01T06:00:00Z');
+  assert.equal(await due(), false);
+  // Shortened to a period that is already over: refused.
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/waiver`, { days: 10 }, 'PATCH')).body.code, 'invalid_waiver_days');
+
+  // Taken back: the provider is told and has to pay before publishing.
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/stop`, { reason: 'انتهت الشراكة' })).status, 200);
+  assert.equal(f.order(id).status, 'cancelled');
+  assert.equal(await due(), true);
+  assert.ok(f.app.db.prepare("SELECT 1 FROM notifications WHERE user_id=? AND title LIKE 'ألغت الإدارة إعفاءك%'").get(provider.id));
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/waiver`, { days: 0 }, 'PATCH')).status, 404);
+});
+
+test('ads carry a picture, set by the admin or by the owner who bought them', async (t) => {
+  const f = await packagesSetup(t);
+  const JPEG = `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200 * 1024, 1)]).toString('base64')}`;
+  // The admin's own ad, with a picture larger than an ordinary request.
+  const created = await f.admin('/api/ads', { venue_id: f.venue.id, title: 'عرض الصيف', placement: 'offers', starts_on: '2030-01-01', ends_on: '2030-01-20', image_data_url: JPEG });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const picture = created.body.ad.image_path;
+  assert.match(picture, /^\/media\/[a-f0-9]{40}\.jpg$/);
+  assert.equal((await fetch(`${f.baseUrl}${picture}`)).status, 200);
+  assert.equal((await f.admin('/api/ads', { venue_id: f.venue.id, title: 'x', placement: 'offers', starts_on: '2030-01-01', ends_on: '2030-01-02', image_data_url: 'data:image/png;base64,AAAA' })).body.code, 'invalid_ad_image');
+  assert.equal((await f.admin(`/api/ads/${created.body.ad.id}`, { remove_image: true }, 'PATCH')).body.ad.image_path, '');
+
+  // An owner attaches a picture when ordering, and changes it while the ad runs.
+  const pack = (await f.admin('/api/admin/packages', { kind: 'ad', name: 'العروض أسبوع', placement: 'offers', duration_days: 7, price: 5 })).body.package;
+  const ordered = await f.owner.request('/api/package-orders', { package_id: pack.id, venue_id: f.venue.id, title: 'خصم', image_data_url: JPEG });
+  assert.equal(ordered.status, 201, JSON.stringify(ordered.body));
+  assert.match(ordered.body.order.image_path, /^\/media\//);
+  await f.payByCard(f.owner, ordered.body.order.id);
+  const adId = f.order(ordered.body.order.id).ad_id;
+  const adPicture = () => f.app.db.prepare('SELECT image_path FROM ads WHERE id=?').get(adId).image_path;
+  assert.equal(adPicture(), ordered.body.order.image_path);
+  const changed = await f.owner.request(`/api/package-orders/${ordered.body.order.id}/image`, { image_data_url: PNG }, 'PUT');
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal(adPicture(), changed.body.order.image_path);
+  assert.notEqual(adPicture(), ordered.body.order.image_path);
+  assert.equal((await f.customer.request(`/api/package-orders/${ordered.body.order.id}/image`, { image_data_url: PNG }, 'PUT')).status, 403);
+  assert.equal((await f.owner.request(`/api/package-orders/${ordered.body.order.id}/image`, { image_data_url: '' }, 'PUT')).status, 200);
+  assert.equal(adPicture(), '');
+  // A bank receipt photo of a few megabytes is accepted.
+  const big = `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(3 * 1024 * 1024, 2)]).toString('base64')}`;
+  await f.admin('/api/admin/package-settings', { registration_fee: 0, bank_name: 'بنك مسقط', bank_account_name: 'Ons LLC', bank_iban: 'OM810180000001299123456' }, 'PUT');
+  const second = (await f.owner.request('/api/package-orders', { package_id: pack.id, venue_id: f.venue.id, title: 'خصم ٢' })).body.order;
+  const receipt = await f.owner.request(`/api/package-orders/${second.id}/receipt`, { receipt_data_url: big });
+  assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+});
+
 test('the registration fee is paid before the first publication, and the admin can waive it', async (t) => {
   const f = await packagesSetup(t);
   assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: -1 }, 'PUT')).body.code, 'invalid_registration_fee');

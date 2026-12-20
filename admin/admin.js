@@ -1282,8 +1282,8 @@ function support() {
 
 function ads() {
   const d = state.data;
-  return `${head('الإعلانات', '<button class="btn primary" type="button" data-action="new-ad">إعلان جديد</button>')}${panel('', table(['العنوان', 'القاعة', 'الموضع', 'الفترة', 'الحالة', ''], d.ads.map((a) =>
-    `<tr><td>${h(a.title)}<small>${h(a.description)}</small></td><td>${h(a.venue_name)}</td><td>${h(PLACEMENTS[a.placement] || a.placement)}</td><td>${h(a.starts_on)} → ${h(a.ends_on)}</td>
+  return `${head('الإعلانات', '<button class="btn primary" type="button" data-action="new-ad">إعلان جديد</button>')}${panel('', table(['الصورة', 'العنوان', 'القاعة', 'الموضع', 'الفترة', 'الحالة', ''], d.ads.map((a) =>
+    `<tr><td>${a.image_path ? `<a href="${h(a.image_path)}" target="_blank" rel="noopener"><img class="ad-thumb" src="${h(a.image_path)}" alt="" /></a>` : '<small>صورة القاعة</small>'}</td><td>${h(a.title)}<small>${h(a.description)}</small></td><td>${h(a.venue_name)}</td><td>${h(PLACEMENTS[a.placement] || a.placement)}</td><td>${h(a.starts_on)} → ${h(a.ends_on)}</td>
      <td>${a.status === 'active' ? pill('نشط', 'ok') : pill('متوقف', 'warn')}</td><td class="actions">${btn('تعديل', 'edit-ad', { id: a.id })}${btn('حذف', 'delete-ad', { id: a.id }, 'danger')}</td></tr>`), 'لا توجد إعلانات.'))}`;
 }
 
@@ -1297,7 +1297,7 @@ const PAYMENT_STATUS = { unpaid: 'غير مدفوع', pending_review: 'إيصا�
 const PAYMENT_METHOD = { bank_card: 'بطاقة (ثواني)', bank_transfer: 'تحويل بنكي', waived: 'إعفاء', free: 'مجاني' };
 
 function orderPeriod(order) {
-  if (order.kind === 'registration') return '—';
+  if (order.kind === 'registration') return order.ends_on ? `حتى ${h(order.ends_on)}` : order.payment_status === 'waived' ? 'دائم' : '—';
   const running = order.status === 'active' && order.starts_on <= today() && order.ends_on >= today();
   const ended = order.status === 'active' && order.ends_on < today();
   return `${h(order.starts_on)} → ${h(order.ends_on)}${running ? ` ${pill('يعمل الآن', 'ok')}` : ended ? ` ${pill('انتهى', '')}` : ''}`;
@@ -1322,7 +1322,12 @@ function packages() {
     <td>${h(PACKAGE_KINDS[o.kind])} · ${h(o.package_name)}${o.renews_order_id ? ` ${pill('تجديد', '')}` : ''}<small>${h(o.venue_name || '')}${o.title && o.kind === 'ad' ? ` · ${h(o.title)}` : ''}</small></td>
     <td>${orderPeriod(o)}</td><td>${money(o.price, o.currency)}<small>${h(PAYMENT_STATUS[o.payment_status] || o.payment_status)}${o.payment_method ? ` · ${h(PAYMENT_METHOD[o.payment_method] || o.payment_method)}` : ''}</small></td>
     <td>${statusPill(ORDER_STATUS, o.status)}${o.review_reason ? `<small>${h(o.review_reason)}</small>` : ''}</td>
-    <td class="actions">${receipt(o)}${o.kind !== 'registration' && o.status === 'active' && o.ends_on >= today() ? btn('إيقاف', 'stop-package-order', { id: o.id }, 'danger') : ''}</td></tr>`);
+    <td class="actions">${receipt(o)}${o.kind !== 'registration' && o.status === 'active' && o.ends_on >= today() ? btn('إيقاف', 'stop-package-order', { id: o.id }, 'danger') : ''}
+      ${waiverActions(o)}</td></tr>`);
+  const waivers = orders.filter((o) => o.kind === 'registration' && o.payment_status === 'waived' && o.status === 'active');
+  const waiverRows = waivers.map((o) => `<tr><td>${h(o.owner_name)}<small>${h(o.owner_email)}</small></td>
+    <td>${o.ends_on ? `حتى ${h(o.ends_on)}${o.ends_on < today() ? ` ${pill('انتهى', '')}` : ''}` : pill('دائم', 'ok')}<small>منذ ${h(o.starts_on || String(o.created_at).slice(0, 10))}</small></td>
+    <td>${h(o.review_reason || '—')}</td><td class="actions">${waiverActions(o)}</td></tr>`);
   const bank = settings.bank_iban
     ? `<bdi>${h(settings.bank_iban)}</bdi><small>${h(settings.bank_account_name)} · ${h(settings.bank_name)}</small>`
     : pill('لم يُضف حساب التحويل؛ الدفع بالبطاقة فقط', 'warn');
@@ -1334,6 +1339,7 @@ function packages() {
       <tr><th>التذكير بالتجديد</th><td>قبل الانتهاء بـ ${h(settings.renewal_reminder_days ?? 7)} أيام<small>إشعار في التطبيق وبريد، ورسالة واتساب إذا فعّلت قالب «تذكير الشريك بتجديد الباقة». يجدد الشريك من صفحة الباقات خلال آخر 30 يومًا من المدة.</small></td></tr>
       <tr><th>حساب استلام التحويلات</th><td>${bank}</td></tr></tbody></table></div>
       <p>${btn('تعديل الرسوم والحساب', 'edit-package-settings', {}, 'primary')} ${btn('إعفاء حساب من الرسوم', 'waive-registration')}</p>`)}
+    ${waivers.length ? panel(`الحسابات المعفاة من رسوم التسجيل (${waivers.length})`, table(['الحساب', 'المدة', 'السبب', ''], waiverRows)) : ''}
     ${pending.length ? panel(`إيصالات بانتظار المراجعة (${pending.length})`, table(['الحساب', 'الباقة', 'المبلغ', 'الإيصال', ''], pendingRows)) : ''}
     ${panel('الباقات المعروضة للملاك', table(['الباقة', 'النوع', 'المدة', 'السعر', 'الحالة', ''], catalogRows, 'لا توجد باقات بعد. أضف باقة إعلان أو اشتراك.'))}
     ${panel('الطلبات', `${searchBox('package-orders', 'بحث', 'رقم الطلب أو الحساب أو القاعة')}${table(['الطلب', 'الحساب', 'الباقة', 'الفترة', 'المبلغ والدفع', 'الحالة', ''], orderRows, 'لا توجد طلبات.')}${pager}`)}`;
@@ -1399,12 +1405,30 @@ function packageSettingsDialog() {
   });
 }
 
+const waiverActions = (o) => (o.kind === 'registration' && o.payment_status === 'waived' && o.status === 'active'
+  ? `${btn('تعديل الإعفاء', 'edit-waiver', { id: o.id })}${btn('إلغاء الإعفاء', 'revoke-waiver', { id: o.id }, 'danger')}` : '');
+
+/** A partner who has paid or is already exempt is left out of the list. */
 function waiveRegistrationDialog() {
-  const partners = (state.data.users || []).filter((u) => (u.roles || [u.role]).some((role) => ['owner', 'provider'].includes(role)));
-  if (!partners.length) { toast('لا توجد حسابات ملاك أو مقدمي خدمات.', true); return; }
+  const today_ = today();
+  const covered = new Set((state.data.packageOrders || []).filter((o) => o.kind === 'registration' && o.status === 'active'
+    && ['paid', 'waived'].includes(o.payment_status) && (!o.ends_on || o.ends_on >= today_)).map((o) => o.owner_id));
+  const partners = (state.data.users || []).filter((u) => (u.roles || [u.role]).some((role) => ['owner', 'provider'].includes(role)) && !covered.has(u.id));
+  if (!partners.length) { toast('كل الملاك ومقدمي الخدمات دفعوا الرسوم أو أُعفوا منها.', true); return; }
   simpleDialog('إعفاء حساب من رسوم التسجيل', [
     { name: 'user_id', label: 'الحساب', options: partners.map((u) => [u.id, `${u.name} · ${u.email}`]) },
-  ], (v) => post(`/api/admin/users/${v.user_id}/registration-waiver`, {}), 'إعفاء');
+    { name: 'days', label: 'مدة الإعفاء بالأيام (0 = دائم)', type: 'number', min: 0, max: 3650, value: 0, required: true },
+    { name: 'reason', label: 'السبب (اختياري، للإدارة فقط)' },
+  ], (v) => post(`/api/admin/users/${v.user_id}/registration-waiver`, { days: Number(v.days || 0), reason: v.reason }), 'إعفاء');
+}
+
+function editWaiverDialog(id) {
+  const o = (state.data.packageOrders || []).find((item) => item.id === id);
+  if (!o) return;
+  simpleDialog(`تعديل إعفاء ${o.owner_name}`, [
+    { name: 'days', label: `المدة بالأيام من ${o.starts_on || String(o.created_at).slice(0, 10)} (0 = دائم)`, type: 'number', min: 0, max: 3650, value: o.duration_days || 0, required: true },
+    { name: 'reason', label: 'السبب (اختياري، للإدارة فقط)', value: o.review_reason || '' },
+  ], (v) => api(`/api/admin/package-orders/${id}/waiver`, { method: 'PATCH', body: { days: Number(v.days || 0), reason: v.reason } }));
 }
 
 // ---------- WhatsApp review requests ----------
@@ -2200,9 +2224,17 @@ function adDialog(id) {
       ${field({ name: 'title', label: 'العنوان', value: ad?.title, required: true })}${field({ name: 'description', label: 'الوصف', type: 'textarea', value: ad?.description, rows: 2 })}
       <div class="row">${field({ name: 'placement', label: 'الموضع', value: ad?.placement, options: Object.entries(PLACEMENTS) })}
       ${field({ name: 'status', label: 'الحالة', value: ad?.status || 'active', options: [['active', 'نشط'], ['paused', 'متوقف']] })}</div>
-      <div class="row">${field({ name: 'starts_on', label: 'يبدأ في', type: 'date', value: ad?.starts_on || today(), required: true })}${field({ name: 'ends_on', label: 'ينتهي في', type: 'date', value: ad?.ends_on || plus(30), required: true })}</div>`,
+      <div class="row">${field({ name: 'starts_on', label: 'يبدأ في', type: 'date', value: ad?.starts_on || today(), required: true })}${field({ name: 'ends_on', label: 'ينتهي في', type: 'date', value: ad?.ends_on || plus(30), required: true })}</div>
+      ${ad?.image_path ? `<p><img class="ad-thumb" src="${h(ad.image_path)}" alt="" /> <label><input type="checkbox" name="remove_image" /> حذف الصورة</label></p>` : ''}
+      <label class="field"><span>${ad?.image_path ? 'تغيير صورة الإعلان' : 'صورة الإعلان (اختيارية)'}</span><input type="file" name="image" accept="image/jpeg,image/png,image/webp" /></label>
+      <p class="list-note"><span>JPEG أو PNG أو WebP حتى 5 ميغابايت، ويفضل أن تكون عرضية (مثل 1200×600). بدون صورة يظهر الإعلان بصورة القاعة.</span></p>`,
     onSubmit: async (form) => {
       const body = Object.fromEntries(['venue_id', 'title', 'description', 'placement', 'status', 'starts_on', 'ends_on'].map((k) => [k, String(form.get(k)).trim()]));
+      const image = form.get('image');
+      if (image && image.size) {
+        if (image.size > 5 * 1024 * 1024) throw new Error('صورة الإعلان أكبر من 5 ميغابايت.');
+        body.image_data_url = await readFile(image);
+      } else if (form.get('remove_image')) body.remove_image = true;
       await api(ad ? `/api/ads/${ad.id}` : '/api/ads', { method: ad ? 'PATCH' : 'POST', body });
       toast('تم حفظ الإعلان.');
     },
@@ -2820,6 +2852,9 @@ const handlers = {
   'delete-package': ({ id }) => confirmDialog('حذف هذه الباقة؟ إذا سبق طلبها ستُخفى فقط وتبقى طلباتها.', () => api(`/api/admin/packages/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
   'edit-package-settings': () => packageSettingsDialog(),
   'waive-registration': () => waiveRegistrationDialog(),
+  'edit-waiver': ({ id }) => editWaiverDialog(id),
+  'revoke-waiver': ({ id }) => simpleDialog('إلغاء الإعفاء من رسوم التسجيل', [{ name: 'reason', label: 'السبب (يصل للشريك)', required: true }],
+    (v) => post(`/api/admin/package-orders/${id}/stop`, { reason: v.reason }), 'إلغاء الإعفاء'),
   'approve-package-order': ({ id }) => confirmDialog('تأكدت من وصول المبلغ؟ ستتفعّل الباقة فورًا.', () => post(`/api/admin/package-orders/${id}/approve`, {}), 'قبول وتفعيل'),
   'reject-package-order': ({ id }) => simpleDialog('رفض الإيصال', [{ name: 'reason', label: 'السبب (يصل للمالك)', required: true }],
     (v) => post(`/api/admin/package-orders/${id}/reject`, { reason: v.reason }), 'رفض'),

@@ -429,6 +429,9 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .ad-card > span:not(.ad-label) { color: #828981; font-size: 10px; }
 .ad-card small { color: #987440; font-size: 10px; }
 .ad-card > div { display: flex; gap: 6px; margin-top: 3px; }
+.ad-card.has-picture { padding-top: 0; overflow: hidden; }
+.ad-picture { display: block; width: calc(100% + 28px); max-width: none; height: 150px; margin: 0 -14px 4px; object-fit: cover; }
+.order-ad-picture { width: 96px; height: 54px; flex: none; object-fit: cover; border-radius: 6px; }
 .ad-management-list { display: grid; gap: 10px; }
 .ad-management-card { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .ad-management-card h2 { margin: 5px 0; font-size: 15px; }

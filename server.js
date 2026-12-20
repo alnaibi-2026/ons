@@ -19,7 +19,7 @@ import { createCodeLimiter, findRecoverableUser, resetPassword } from './passwor
 import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
-import { createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
+import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
 import { createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
 
 export { HttpError };
@@ -4021,13 +4021,13 @@ export async function createRiwaqApp({
       return jsonResponse(res, 201, { id });
     }
 
-    const extension = await packages.handle({ method, pathname, user, readBody: () => readJson(req), host: req.headers.host })
+    const extension = await packages.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit), host: req.headers.host })
       || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {
       requireRole(user, ['admin']);
-      const body = await readJson(req);
+      const body = await readJson(req, AD_IMAGE_BODY_LIMIT);
       const venueId = validateText(body.venue_id, 'القاعة', { max: 80 });
       const venue = db.prepare('SELECT id,status FROM venues WHERE id=?').get(venueId);
       const title = validateText(body.title, 'عنوان الإعلان', { max: 120 });
@@ -4042,10 +4042,11 @@ export async function createRiwaqApp({
       httpErrorIf(!AD_PLACEMENTS.has(placement), 400, 'موضع الإعلان غير صالح.', 'invalid_ad_placement');
       httpErrorIf(!['active', 'paused'].includes(status), 400, 'حالة الإعلان غير صالحة.', 'invalid_ad_status');
       httpErrorIf(!isIsoDate(startsOn) || !isIsoDate(endsOn) || startsOn < today || endsOn < startsOn || (status === 'active' && endsOn < today), 400, 'تحقق من فترة الإعلان.', 'invalid_ad_dates');
+      const imagePath = body.image_data_url ? await packages.saveAdImage(body.image_data_url) : '';
       const id = slugId('AD');
       const now = new Date().toISOString();
-      db.prepare(`INSERT INTO ads (id,venue_id,title,description,placement,starts_on,ends_on,status,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, venueId, title, description, placement, startsOn, endsOn, status, now, now);
+      db.prepare(`INSERT INTO ads (id,venue_id,title,description,placement,starts_on,ends_on,status,image_path,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, venueId, title, description, placement, startsOn, endsOn, status, imagePath, now, now);
       saveAudit(db, user.id, `إنشاء إعلان ${id}`);
       return jsonResponse(res, 201, { ad: db.prepare(`SELECT a.*,v.name AS venue_name,v.status AS venue_status FROM ads a JOIN venues v ON v.id=a.venue_id WHERE a.id=?`).get(id) });
     }
@@ -4061,7 +4062,7 @@ export async function createRiwaqApp({
         return jsonResponse(res, 200, { ok: true });
       }
 
-      const body = await readJson(req);
+      const body = await readJson(req, AD_IMAGE_BODY_LIMIT);
       const venueId = validateText(body.venue_id ?? existing.venue_id, 'القاعة', { max: 80 });
       const venue = db.prepare('SELECT id,status FROM venues WHERE id=?').get(venueId);
       const title = validateText(body.title ?? existing.title, 'عنوان الإعلان', { max: 120 });
@@ -4076,8 +4077,11 @@ export async function createRiwaqApp({
       httpErrorIf(!AD_PLACEMENTS.has(placement), 400, 'موضع الإعلان غير صالح.', 'invalid_ad_placement');
       httpErrorIf(!['active', 'paused'].includes(status), 400, 'حالة الإعلان غير صالحة.', 'invalid_ad_status');
       httpErrorIf(!isIsoDate(startsOn) || !isIsoDate(endsOn) || endsOn < startsOn || (startsOn < today && startsOn !== existing.starts_on) || (status === 'active' && (venue.status !== 'active' || endsOn < today)), 400, 'تحقق من القاعة وفترة الإعلان.', 'invalid_ad_dates');
-      db.prepare(`UPDATE ads SET venue_id=?,title=?,description=?,placement=?,starts_on=?,ends_on=?,status=?,updated_at=? WHERE id=?`)
-        .run(venueId, title, description, placement, startsOn, endsOn, status, new Date().toISOString(), existing.id);
+      // A new picture replaces the old one; remove_image takes it away.
+      const imagePath = body.image_data_url ? await packages.saveAdImage(body.image_data_url) : body.remove_image === true ? '' : existing.image_path;
+      db.prepare(`UPDATE ads SET venue_id=?,title=?,description=?,placement=?,starts_on=?,ends_on=?,status=?,image_path=?,updated_at=? WHERE id=?`)
+        .run(venueId, title, description, placement, startsOn, endsOn, status, imagePath || '', new Date().toISOString(), existing.id);
+      db.prepare('UPDATE package_orders SET image_path=? WHERE ad_id=?').run(imagePath || '', existing.id);
       saveAudit(db, user.id, `تحديث إعلان ${existing.id}`);
       return jsonResponse(res, 200, { ad: db.prepare(`SELECT a.*,v.name AS venue_name,v.status AS venue_status FROM ads a JOIN venues v ON v.id=a.venue_id WHERE a.id=?`).get(existing.id) });
     }

@@ -21,6 +21,10 @@ const DEFAULT_SETTINGS = {
 const RENEW_BEFORE_DAYS = 30;
 const RENEW_AFTER_DAYS = 60;
 const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
+const MAX_AD_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Request size for a JSON body that carries a picture as base64 (a third larger than the file). */
+export const imageBodyLimit = (bytes) => Math.ceil(bytes * 1.4) + 32 * 1024;
+export const AD_IMAGE_BODY_LIMIT = imageBodyLimit(MAX_AD_IMAGE_BYTES);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function ensureOwnerPackagesSchema(db) {
@@ -70,6 +74,9 @@ export function ensureOwnerPackagesSchema(db) {
   // renews_order_id: the order this one continues. reminded_at: when the owner was told it is about to end.
   if (!columns.has('renews_order_id')) db.exec("ALTER TABLE package_orders ADD COLUMN renews_order_id TEXT NOT NULL DEFAULT ''");
   if (!columns.has('reminded_at')) db.exec("ALTER TABLE package_orders ADD COLUMN reminded_at TEXT NOT NULL DEFAULT ''");
+  if (!columns.has('image_path')) db.exec("ALTER TABLE package_orders ADD COLUMN image_path TEXT NOT NULL DEFAULT ''");
+  const adColumns = new Set(db.prepare('PRAGMA table_info(ads)').all().map((column) => column.name));
+  if (adColumns.size && !adColumns.has('image_path')) db.exec("ALTER TABLE ads ADD COLUMN image_path TEXT NOT NULL DEFAULT ''");
   db.exec("CREATE INDEX IF NOT EXISTS package_orders_renews ON package_orders(renews_order_id) WHERE renews_order_id<>''");
 }
 
@@ -210,24 +217,48 @@ export function createOwnerPackages({
       `ادفع رسوم التسجيل (${loadSettings().registration_fee} ر.ع.) من «الباقات والإعلانات» قبل النشر.`, 'registration_fee_required');
   }
 
-  function waiveRegistration(targetId, actorId) {
+  /** Waives the fee for good, or for a number of days (then it has to be paid or waived again). */
+  function waiveRegistration(targetId, actorId, body = {}) {
     const target = db.prepare('SELECT id,name,role FROM users WHERE id=?').get(targetId);
     failIf(!target, 404, 'الحساب غير موجود.', 'not_found');
     failIf(registrationPaid(targetId), 409, 'رسوم التسجيل مدفوعة أو معفاة مسبقًا.', 'registration_already_paid');
+    const days = Number(body.days ?? 0);
+    failIf(!Number.isInteger(days) || days < 0 || days > 3650, 400, 'مدة الإعفاء بالأيام بين 0 (دائم) و3650.', 'invalid_waiver_days');
+    const reason = text(body.reason ?? '', 'سبب الإعفاء', { min: 0, max: 300 });
     const now = getNow().toISOString();
     const id = newId('PO');
-    db.prepare(`INSERT INTO package_orders(id,kind,package_name,owner_id,owner_role,price,status,payment_status,payment_method,paid_at,created_at,updated_at)
-      VALUES(?,'registration','رسوم التسجيل',?,?,0,'active','waived','waived',?,?,?)`).run(id, targetId, target.role, now, now, now);
-    notify(db, targetId, 'أُعفيت من رسوم التسجيل', 'يمكنك نشر قاعتك أو خدماتك الآن.');
-    audit(db, actorId, `إعفاء ${target.name} من رسوم التسجيل`);
-    return { ok: true };
+    const endsOn = days > 0 ? addDays(today(), days - 1) : '';
+    db.prepare(`INSERT INTO package_orders(id,kind,package_name,owner_id,owner_role,price,duration_days,starts_on,ends_on,status,payment_status,
+      payment_method,review_reason,paid_at,created_at,updated_at)
+      VALUES(?,'registration','رسوم التسجيل',?,?,0,?,?,?,'active','waived','waived',?,?,?,?)`)
+      .run(id, targetId, target.role, days, today(), endsOn, reason, now, now, now);
+    notify(db, targetId, 'أُعفيت من رسوم التسجيل', endsOn ? `حتى ${endsOn}. يمكنك نشر قاعتك أو خدماتك الآن.` : 'يمكنك نشر قاعتك أو خدماتك الآن.');
+    audit(db, actorId, `إعفاء ${target.name} من رسوم التسجيل${endsOn ? ` حتى ${endsOn}` : ''}`);
+    return { ok: true, order: orderRow(id) };
+  }
+
+  /** Changes how long a waiver lasts: 0 makes it permanent. */
+  function updateWaiver(id, body, actorId) {
+    const order = orderRow(id);
+    failIf(!order || order.kind !== 'registration' || order.payment_status !== 'waived' || order.status !== 'active', 404,
+      'الإعفاء غير موجود أو أُلغي.', 'not_found');
+    const days = Number(body.days ?? 0);
+    failIf(!Number.isInteger(days) || days < 0 || days > 3650, 400, 'مدة الإعفاء بالأيام بين 0 (دائم) و3650.', 'invalid_waiver_days');
+    const startsOn = order.starts_on || today();
+    const endsOn = days > 0 ? addDays(startsOn, days - 1) : '';
+    failIf(endsOn && endsOn < today(), 400, 'المدة تنتهي قبل اليوم. اختر مدة أطول أو ألغِ الإعفاء.', 'invalid_waiver_days');
+    const reason = body.reason === undefined ? order.review_reason : text(body.reason, 'سبب الإعفاء', { min: 0, max: 300 });
+    db.prepare('UPDATE package_orders SET duration_days=?,starts_on=?,ends_on=?,review_reason=?,reminded_at=\'\',updated_at=? WHERE id=?')
+      .run(days, startsOn, endsOn, reason, getNow().toISOString(), id);
+    audit(db, actorId, `تعديل إعفاء رسوم التسجيل ${id}: ${endsOn ? `حتى ${endsOn}` : 'دائم'}`);
+    return orderRow(id);
   }
 
   // ---------- orders ----------
 
   const orderRow = (id) => db.prepare('SELECT * FROM package_orders WHERE id=?').get(id);
 
-  function createOrder(user, body, renews = null) {
+  function createOrder(user, body, renews = null, imagePath = '') {
     failIf(!['owner', 'provider'].includes(user.role), 403, 'الباقات متاحة لأصحاب القاعات ومقدمي الخدمات.', 'forbidden');
     const now = getNow().toISOString();
     if (body.kind === 'registration') {
@@ -264,9 +295,9 @@ export function createOwnerPackages({
     const title = text(body.title ?? venue.name, 'عنوان الإعلان', { min: 2, max: 120 });
     const id = newId('PO');
     db.prepare(`INSERT INTO package_orders(id,kind,package_id,package_name,placement,owner_id,owner_role,venue_id,title,price,duration_days,
-      starts_on,ends_on,renews_order_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      starts_on,ends_on,renews_order_id,image_path,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, pack.kind, pack.id, pack.name, pack.placement, user.id, user.role, venue.id, title, pack.price, pack.duration_days,
-        startsOn, endsOn, renews?.id || '', now, now);
+        startsOn, endsOn, renews?.id || '', pack.kind === 'ad' ? (imagePath || renews?.image_path || '') : '', now, now);
     audit(db, user.id, `${renews ? 'تجديد' : 'طلب'} باقة «${pack.name}» لقاعة «${venue.name}» (${id})`);
     if (!(pack.price > 0)) {
       transaction(db, () => activate(id, { method: 'free', reference: '', actorId: user.id }));
@@ -293,8 +324,8 @@ export function createOwnerPackages({
     let adId = null;
     if (order.kind === 'ad') {
       adId = `AD-${randomBytes(6).toString('hex').toUpperCase()}`;
-      db.prepare(`INSERT INTO ads (id,venue_id,title,description,placement,starts_on,ends_on,status,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,'active',?,?)`).run(adId, order.venue_id, order.title, '', order.placement, startsOn, endsOn, now, now);
+      db.prepare(`INSERT INTO ads (id,venue_id,title,description,placement,starts_on,ends_on,status,image_path,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,'active',?,?,?)`).run(adId, order.venue_id, order.title, '', order.placement, startsOn, endsOn, order.image_path || '', now, now);
     }
     db.prepare(`UPDATE package_orders SET status='active',payment_status=?,payment_method=?,reference=?,starts_on=?,ends_on=?,ad_id=?,
       paid_at=?,review_reason='',updated_at=? WHERE id=?`)
@@ -386,24 +417,47 @@ export function createOwnerPackages({
     return { paid: paid || ['paid', 'waived'].includes(orderRow(id).payment_status) };
   }
 
-  async function uploadReceipt(user, id, dataUrl) {
-    const order = ownOrder(user, id);
-    failIf(order.status !== 'awaiting_payment' || order.payment_status !== 'unpaid', 409, 'هذا الطلب لا ينتظر الدفع.', 'invalid_order_state');
-    const settings = loadSettings();
-    failIf(!settings.bank_iban, 409, 'لم تضف الإدارة حساب التحويل بعد. ادفع بالبطاقة أو تواصل معنا.', 'bank_details_missing');
+  /** Saves a picture sent as a data URL under /media, after checking that its bytes really are that kind of image. */
+  async function saveImage(dataUrl, { label, maxBytes, missingCode = 'image_required', invalidCode = 'invalid_image' }) {
     const parsed = typeof dataUrl === 'string' ? dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/) : null;
-    failIf(!parsed, 400, 'أرفق صورة إيصال التحويل بصيغة JPEG أو PNG أو WebP.', 'receipt_required');
+    failIf(!parsed, 400, `أرفق ${label} بصيغة JPEG أو PNG أو WebP.`, missingCode);
     const content = Buffer.from(parsed[2], 'base64');
-    failIf(!content.length || content.length > MAX_RECEIPT_BYTES, 400, 'صورة الإيصال غير صالحة أو تتجاوز 10 ميغابايت.', 'invalid_receipt');
+    failIf(!content.length || content.length > maxBytes, 400, `${label} غير صالحة أو تتجاوز ${Math.round(maxBytes / 1024 / 1024)} ميغابايت.`, invalidCode);
     const signatures = {
       jpeg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
       png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
       webp: content.toString('ascii', 0, 4) === 'RIFF' && content.toString('ascii', 8, 12) === 'WEBP',
     };
-    failIf(!signatures[parsed[1]], 400, 'محتوى صورة الإيصال لا يطابق نوع الملف.', 'invalid_receipt');
-    const receiptPath = `/media/${randomBytes(20).toString('hex')}.${{ jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]]}`;
+    failIf(!signatures[parsed[1]], 400, `محتوى ${label} لا يطابق نوع الملف.`, invalidCode);
+    const mediaPath = `/media/${randomBytes(20).toString('hex')}.${{ jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]]}`;
     await mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
-    await writeFile(path.join(uploadsDirectory, receiptPath.slice('/media/'.length)), content, { flag: 'wx', mode: 0o600 });
+    await writeFile(path.join(uploadsDirectory, mediaPath.slice('/media/'.length)), content, { flag: 'wx', mode: 0o600 });
+    return mediaPath;
+  }
+
+  const saveAdImage = (dataUrl) => saveImage(dataUrl, { label: 'صورة الإعلان', maxBytes: MAX_AD_IMAGE_BYTES, missingCode: 'invalid_ad_image', invalidCode: 'invalid_ad_image' });
+
+  /** The owner adds or changes the picture of an ad that is waiting for payment or still running. */
+  async function setOrderImage(user, id, dataUrl) {
+    const order = ownOrder(user, id);
+    failIf(order.kind !== 'ad', 400, 'الصورة للإعلانات فقط.', 'invalid_order_state');
+    failIf(!['awaiting_payment', 'active'].includes(order.status) || (order.status === 'active' && order.ends_on < today()), 409,
+      'هذا الإعلان منتهٍ أو ملغى.', 'invalid_order_state');
+    const imagePath = dataUrl ? await saveAdImage(dataUrl) : '';
+    db.prepare('UPDATE package_orders SET image_path=?,updated_at=? WHERE id=?').run(imagePath, getNow().toISOString(), order.id);
+    if (order.ad_id) db.prepare('UPDATE ads SET image_path=?,updated_at=? WHERE id=?').run(imagePath, getNow().toISOString(), order.ad_id);
+    audit(db, user.id, `${imagePath ? 'تغيير' : 'حذف'} صورة الإعلان ${order.id}`);
+    return orderRow(order.id);
+  }
+
+  async function uploadReceipt(user, id, dataUrl) {
+    const order = ownOrder(user, id);
+    failIf(order.status !== 'awaiting_payment' || order.payment_status !== 'unpaid', 409, 'هذا الطلب لا ينتظر الدفع.', 'invalid_order_state');
+    const settings = loadSettings();
+    failIf(!settings.bank_iban, 409, 'لم تضف الإدارة حساب التحويل بعد. ادفع بالبطاقة أو تواصل معنا.', 'bank_details_missing');
+    const receiptPath = await saveImage(dataUrl, {
+      label: 'صورة إيصال التحويل', maxBytes: MAX_RECEIPT_BYTES, missingCode: 'receipt_required', invalidCode: 'invalid_receipt',
+    });
     const changed = db.prepare(`UPDATE package_orders SET payment_status='pending_review',payment_method='bank_transfer',receipt_path=?,
       review_reason='',updated_at=? WHERE id=? AND status='awaiting_payment' AND payment_status='unpaid'`)
       .run(receiptPath, getNow().toISOString(), order.id);
@@ -445,11 +499,13 @@ export function createOwnerPackages({
     return transaction(db, () => {
       const order = orderRow(id);
       failIf(!order, 404, 'الطلب غير موجود.', 'not_found');
-      failIf(order.kind === 'registration', 409, 'رسوم التسجيل لا تُوقف.', 'invalid_order_state');
+      // A paid registration fee stays; a waiver can be taken back.
+      failIf(order.kind === 'registration' && order.payment_status !== 'waived', 409, 'رسوم التسجيل المدفوعة لا تُوقف.', 'invalid_order_state');
       failIf(order.status !== 'active' && order.status !== 'awaiting_payment', 409, 'الطلب منتهٍ أو ملغى.', 'invalid_order_state');
       if (order.ad_id) db.prepare('DELETE FROM ads WHERE id=?').run(order.ad_id);
       db.prepare("UPDATE package_orders SET status='cancelled',review_reason=?,updated_at=? WHERE id=?").run(reason, getNow().toISOString(), id);
-      notify(db, order.owner_id, 'أوقفت الإدارة باقتك', `${order.package_name} · ${reason}`);
+      notify(db, order.owner_id, order.kind === 'registration' ? 'ألغت الإدارة إعفاءك من رسوم التسجيل' : 'أوقفت الإدارة باقتك',
+        order.kind === 'registration' ? `${reason} · ادفع الرسوم من صفحة الباقات قبل نشر قاعة أو خدمة جديدة.` : `${order.package_name} · ${reason}`);
       audit(db, actorId, `إيقاف الطلب ${id}: ${reason}`);
       return orderRow(id);
     });
@@ -528,11 +584,25 @@ export function createOwnerPackages({
     match = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]+)\/registration-waiver$/);
     if (match && method === 'POST') {
       requireAdmin(user);
-      return { status: 200, body: transaction(db, () => waiveRegistration(match[1], user.id)) };
+      const body = await readBody();
+      return { status: 200, body: transaction(db, () => waiveRegistration(match[1], user.id, body || {})) };
+    }
+    match = pathname.match(/^\/api\/admin\/package-orders\/([A-Za-z0-9_-]+)\/waiver$/);
+    if (match && method === 'PATCH') {
+      requireAdmin(user);
+      return { status: 200, body: { order: updateWaiver(match[1], (await readBody()) || {}, user.id) } };
     }
     if (pathname === '/api/package-orders' && method === 'POST') {
       requirePartner(user);
-      return { status: 201, body: { order: createOrder(user, await readBody()) } };
+      const body = await readBody(AD_IMAGE_BODY_LIMIT);
+      const imagePath = body?.image_data_url ? await saveAdImage(body.image_data_url) : '';
+      return { status: 201, body: { order: createOrder(user, body, null, imagePath) } };
+    }
+    match = pathname.match(/^\/api\/package-orders\/([A-Za-z0-9_-]+)\/image$/);
+    if (match && method === 'PUT') {
+      requirePartner(user);
+      const body = await readBody(AD_IMAGE_BODY_LIMIT);
+      return { status: 200, body: { order: await setOrderImage(user, match[1], body?.image_data_url || '') } };
     }
     match = pathname.match(/^\/api\/package-orders\/([A-Za-z0-9_-]+)\/renew$/);
     if (match && method === 'POST') {
@@ -542,7 +612,8 @@ export function createOwnerPackages({
     match = pathname.match(/^\/api\/package-orders\/([A-Za-z0-9_-]+)\/(thawani-checkout|thawani-verify|receipt|cancel)$/);
     if (match && method === 'POST') {
       requirePartner(user);
-      const body = await readBody();
+      // A receipt photo can be several megabytes.
+      const body = await readBody(match[2] === 'receipt' ? imageBodyLimit(MAX_RECEIPT_BYTES) : undefined);
       if (match[2] === 'thawani-checkout') return { status: 200, body: await startCheckout(user, match[1], host) };
       if (match[2] === 'thawani-verify') return { status: 200, body: await verifyCheckout(user, match[1]) };
       if (match[2] === 'receipt') return { status: 200, body: { order: await uploadReceipt(user, match[1], body.receipt_data_url) } };
@@ -561,7 +632,7 @@ export function createOwnerPackages({
   }
 
   return {
-    handle, bootstrap, decorateVenues, activate, remindRenewals, requireRegistration, registrationDue, receiptOwner, loadSettings,
+    handle, bootstrap, decorateVenues, activate, remindRenewals, saveAdImage, requireRegistration, registrationDue, receiptOwner, loadSettings,
     confirmPayment: (orderId, reference) => activate(orderId, { method: 'bank_card', reference }),
   };
 }

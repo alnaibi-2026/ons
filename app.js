@@ -1612,7 +1612,8 @@ function renderCustomerAdSection(ads, title) {
     const venue = state.data.venues.find((item) => item.id === ad.venue_id);
     if (!venue) return '';
     const currency = state.data.markets.find((market) => market.code === venue.market_code)?.currency_code;
-    return `<article class="ad-card"><span class="ad-label">إعلان</span><strong>${h(ad.title)}</strong><span>${h(venue.name)} · ${h(venue.governorate)} · ${h(venue.city)} · ${money(venue.price, currency)}</span>${ad.description ? `<small>${h(ad.description)}</small>` : ''}<div><button class="button button-soft button-small" data-action="venue-details" data-id="${h(venue.id)}">التفاصيل</button><button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button></div></article>`;
+    const picture = ad.image_path || venue.image;
+    return `<article class="ad-card${picture ? ' has-picture' : ''}">${picture ? `<img class="ad-picture" src="${h(picture)}" alt="${h(ad.title)}" loading="lazy" />` : ''}<span class="ad-label">إعلان</span><strong>${h(ad.title)}</strong><span>${h(venue.name)} · ${h(venue.governorate)} · ${h(venue.city)} · ${money(venue.price, currency)}</span>${ad.description ? `<small>${h(ad.description)}</small>` : ''}<div><button class="button button-soft button-small" data-action="venue-details" data-id="${h(venue.id)}">التفاصيل</button><button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button></div></article>`;
   }).join('')}</div></section>`;
 }
 
@@ -2240,12 +2241,14 @@ function renderPartnerPackages() {
   const subscriptions = catalog.filter((item) => item.kind === 'subscription');
   const orderRow = (order) => {
     const payable = order.status === 'awaiting_payment' && order.payment_status === 'unpaid';
-    return `<div class="activity-item"><span class="activity-text"><strong>${h(order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name)}${order.venue_name ? ` · ${h(order.venue_name)}` : ''}</strong>
+    const pictureEditable = order.kind === 'ad' && (order.status === 'awaiting_payment' || (order.status === 'active' && order.ends_on >= (settings.today || '')));
+    return `<div class="activity-item">${order.kind === 'ad' && order.image_path ? `<img class="order-ad-picture" src="${h(order.image_path)}" alt="" />` : ''}<span class="activity-text"><strong>${h(order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name)}${order.venue_name ? ` · ${h(order.venue_name)}` : ''}</strong>
       <small>${money(order.price, order.currency)} · ${h(packageOrderState(order))}${order.starts_on && order.ends_on ? ` · ${h(order.starts_on)} → ${h(order.ends_on)}` : ''}${order.renews_order_id ? ' · تجديد' : ''}</small>
       ${order.review_reason ? `<small>${h(order.review_reason)}</small>` : ''}</span>
       ${payable ? `<button class="button button-primary button-small" type="button" data-action="pay-package-order" data-id="${h(order.id)}">ادفع</button>
         <button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء</button>` : ''}
-      ${order.can_renew ? `<button class="button button-primary button-small" type="button" data-action="renew-package-order" data-id="${h(order.id)}">جدّد</button>` : ''}</div>`;
+      ${order.can_renew ? `<button class="button button-primary button-small" type="button" data-action="renew-package-order" data-id="${h(order.id)}">جدّد</button>` : ''}
+      ${pictureEditable ? `<button class="button button-soft button-small" type="button" data-action="package-ad-image" data-id="${h(order.id)}">${order.image_path ? 'تغيير الصورة' : 'إضافة صورة'}</button>` : ''}</div>`;
   };
   return `${registration}
     ${state.user.role === 'owner' ? `
@@ -2270,12 +2273,19 @@ function openPackageOrder(packageId) {
     body: `<label class="form-field"><span>القاعة <b>*</b></span><select name="venue_id" required>${venues.map((venue) => `<option value="${h(venue.id)}">${h(venue.name)}</option>`).join('')}</select></label>
       ${renderFormField('تاريخ البداية', 'starts_on', localFutureDate(0), { type: 'date', min: localFutureDate(0) })}
       ${item.kind === 'ad' ? renderFormField('عنوان الإعلان', 'title', venues[0].name, { placeholder: 'مثال: خصم 20% لحجوزات الشتاء' }) : ''}
+      ${item.kind === 'ad' ? `<label class="form-field"><span>صورة الإعلان (اختيارية)</span><input type="file" name="ad_image" accept="image/jpeg,image/png,image/webp" /><small class="help-text">JPEG أو PNG أو WebP حتى 5 ميغابايت، ويفضل أن تكون عرضية. بدون صورة يظهر الإعلان بصورة قاعتك.</small></label>` : ''}
       <p class="help-text">${item.kind === 'ad' ? `يظهر الإعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || '')} من تاريخ البداية لمدة ${number(item.duration_days)} يوم.` : `تبقى قاعتك مميزة ومتقدمة في البحث من تاريخ البداية لمدة ${number(item.duration_days)} يوم.`} إذا دفعت بعد تاريخ البداية تبدأ المدة من يوم الدفع.</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'متابعة للدفع', className: 'button-primary', submit: true }],
     onSubmit: async (form) => {
+      const picture = item.kind === 'ad' ? form.get('ad_image') : null;
+      if (picture?.size > 5 * 1024 * 1024) throw new Error('صورة الإعلان أكبر من 5 ميغابايت.');
       const { order } = await api('/api/package-orders', {
         method: 'POST',
-        body: { package_id: item.id, venue_id: form.get('venue_id'), starts_on: form.get('starts_on'), ...(item.kind === 'ad' ? { title: form.get('title') } : {}) },
+        body: {
+          package_id: item.id, venue_id: form.get('venue_id'), starts_on: form.get('starts_on'),
+          ...(item.kind === 'ad' ? { title: form.get('title') } : {}),
+          ...(picture?.size ? { image_data_url: await fileToDataUrl(picture) } : {}),
+        },
       });
       await refresh();
       if (order.status === 'active') {
@@ -3866,6 +3876,26 @@ async function handleVenueAction(button) {
       const { order } = await api('/api/package-orders', { method: 'POST', body: { kind: 'registration' } });
       await refresh();
       openPackagePayment(order.id);
+      break;
+    }
+    case 'package-ad-image': {
+      const order = (state.data.packageOrders || []).find((entry) => entry.id === button.dataset.id);
+      if (!order) return toast('الطلب غير موجود.', true);
+      openDialog({
+        title: 'صورة الإعلان',
+        eyebrow: order.title || order.package_name,
+        body: `${order.image_path ? `<p><img class="order-ad-picture" src="${h(order.image_path)}" alt="" /></p><label><input type="checkbox" name="remove" /> حذف الصورة والعودة لصورة القاعة</label>` : ''}
+          <label class="form-field"><span>صورة جديدة</span><input type="file" name="ad_image" accept="image/jpeg,image/png,image/webp" /><small class="help-text">JPEG أو PNG أو WebP حتى 5 ميغابايت.</small></label>`,
+        buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ', className: 'button-primary', submit: true }],
+        onSubmit: async (form) => {
+          const picture = form.get('ad_image');
+          if (!picture?.size && !form.get('remove')) throw new Error('اختر صورة أو حدد حذف الصورة.');
+          if (picture?.size > 5 * 1024 * 1024) throw new Error('صورة الإعلان أكبر من 5 ميغابايت.');
+          await api(`/api/package-orders/${encodeURIComponent(order.id)}/image`, { method: 'PUT', body: { image_data_url: picture?.size ? await fileToDataUrl(picture) : '' } });
+          closeDialog();
+          await refresh({ message: 'حُفظت صورة الإعلان.' });
+        },
+      });
       break;
     }
     case 'renew-package-order': {
