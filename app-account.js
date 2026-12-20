@@ -93,12 +93,27 @@ function returnedPaymentId() {
   const parameters = new URLSearchParams(window.location?.search || '');
   const id = parameters.get('payment') || '';
   const serviceId = parameters.get('service_payment') || '';
+  const packageId = parameters.get('package_payment') || '';
   if (/^RW-\d+$/.test(id)) return id;
+  if (/^PO-[A-F0-9]{12}$/.test(packageId)) return `package:${packageId}`;
   return /^[A-Za-z0-9_-]{8,80}$/.test(serviceId) ? `service:${serviceId}` : '';
 }
 
 async function finishReturnedPayment(id) {
   window.history.replaceState(null, '', '/');
+  if (id.startsWith('package:')) {
+    if (state.user?.is_guest || !['owner', 'provider'].includes(state.user?.role)) return;
+    state.page = 'partner-packages';
+    try {
+      const { paid } = await api(`/api/package-orders/${encodeURIComponent(id.slice('package:'.length))}/thawani-verify`, { method: 'POST', body: {} });
+      await refresh();
+      toast(paid ? 'تم الدفع وتفعيل الباقة.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من صفحة الباقات.', !paid);
+    } catch (error) {
+      render();
+      toast(error.message, true);
+    }
+    return;
+  }
   if (state.user?.is_guest || state.user?.role !== 'customer') return;
   const service = id.startsWith('service:');
   state.page = service ? 'service-bookings' : 'my-bookings';
@@ -110,4 +125,16 @@ async function finishReturnedPayment(id) {
     render();
     toast(error.message, true);
   }
+}
+
+/** A review link from WhatsApp or email opens the customer's bookings, where the review button is. */
+function openReviewLink() {
+  const parameters = new URLSearchParams(window.location?.search || '');
+  const review = parameters.get('review') || '';
+  if (!review) return;
+  window.history.replaceState(null, '', '/');
+  if (state.user?.is_guest || state.user?.role !== 'customer') return;
+  state.page = review.startsWith('service:') ? 'service-bookings' : 'my-bookings';
+  render();
+  toast('اضغط زر النجمة ★ على الحجز لإضافة تقييمك.');
 }

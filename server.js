@@ -19,6 +19,8 @@ import { createCodeLimiter, findRecoverableUser, resetPassword } from './passwor
 import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
+import { createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
+import { createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
 
 export { HttpError };
 
@@ -1484,7 +1486,7 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
     ? db.prepare(`SELECT a.id,a.actor_id,a.action,a.created_at,u.name AS actor FROM audit_log a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200`).all()
       .map((item) => ({ ...item, action: masculinizeArabic(item.action) }))
     : [];
-  const today = todayInTimeZone('Asia/Muscat');
+  const today = localDateTime('Asia/Muscat', currentTime).slice(0, 10);
   const ads = user.role === 'admin'
     ? db.prepare(`SELECT a.*,v.name AS venue_name,v.status AS venue_status FROM ads a
         JOIN venues v ON v.id=a.venue_id ORDER BY a.created_at DESC`).all()
@@ -1763,6 +1765,7 @@ export async function createRiwaqApp({
   paymentProvider,
   thawaniEncryptionKey = process.env.RIWAQ_THAWANI_ENCRYPTION_KEY,
   thawaniFetch = fetch,
+  whatsappFetch = fetch,
   livePayments = process.env.RIWAQ_PAYMENT_MODE === 'thawani',
   enterpriseEnabled = process.env.RIWAQ_ENTERPRISE_ENABLED === 'true',
   adminTwoFactorKey = process.env.RIWAQ_ADMIN_2FA_KEY,
@@ -1775,6 +1778,8 @@ export async function createRiwaqApp({
     ensureThawaniSchema(db);
     ensureThawaniCheckoutSchema(db);
     ensureAdminTwoFactorSchema(db);
+    ensureOwnerPackagesSchema(db);
+    ensureWhatsAppSchema(db);
     ensureBookingLifecycleSchema(db);
     migrateProviderCategoryConstraints(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
@@ -1884,13 +1889,25 @@ export async function createRiwaqApp({
   });
   const thawani = createThawaniCheckout({
     db, getNow, live: livePayments, credentials: thawaniCredentials.read, fetchImpl: thawaniFetch, transaction: dbTransaction,
-    confirmPayment: (kind, bookingId, reference) => (kind === 'service'
+    confirmPayment: (kind, bookingId, reference) => (kind === 'package'
+      ? packages.confirmPayment(bookingId, reference)
+      : kind === 'service'
       ? confirmServicePayment(bookingId, reference)
       : confirmVenuePayment(bookingId, { reference, paymentMethod: 'bank_card', providerName: livePayments ? 'ثواني' : 'ثواني (بيئة الاختبار)' })),
     applyRefund: applyThawaniRefund,
     notifyAdmins, audit: saveAudit, log, HttpError,
   });
   lifecycle.backfillDeadlines();
+  const packages = createOwnerPackages({
+    db, getNow, today: () => localDateTime('Asia/Muscat', getNow()).slice(0, 10), transaction: dbTransaction, uploadsDirectory,
+    notify: createNotification, notifyAdmins, audit: saveAudit, thawani: () => thawani, livePayments,
+    thawaniEnabled: () => Boolean(loadPlatformSettings(db)[thawaniSetting]),
+    publicOrigin: (host) => publicOrigin(host), contact: (userId) => customerContact(userId),
+  });
+  const whatsapp = createWhatsAppReviews({
+    db, getNow, masterKey: thawaniEncryptionKey, fetchImpl: whatsappFetch, sendEmail: emailSender,
+    publicUrl: () => String(process.env.RIWAQ_PUBLIC_URL || '').replace(/\/$/, ''), localDateTime, audit: saveAudit, log,
+  });
   const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
   const limitCodes = createCodeLimiter(getNow, HttpError);
   const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
@@ -1928,6 +1945,10 @@ export async function createRiwaqApp({
   /** Records a refund Thawani has completed. Called inside a transaction. */
   function applyThawaniRefund({ kind, bookingId, amount, reference, reason, actorId, unapplied }) {
     const timestamp = getNow().toISOString();
+    if (kind === 'package') {
+      saveAudit(db, actorId, `استرداد ${amount} OMR عبر ثواني لطلب الباقة ${bookingId}: ${reason} · ${reference}`);
+      return;
+    }
     const table = kind === 'service' ? 'service_bookings' : 'bookings';
     const booking = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(bookingId);
     // A payment that arrived too late never changed its booking, so returning it does not either.
@@ -2637,8 +2658,12 @@ export async function createRiwaqApp({
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const roles = user.is_guest ? ['customer'] : userRoles(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role);
+      const loaded = loadBootstrap(db, user, getNow(), livePayments);
+      packages.decorateVenues(loaded.venues);
       return jsonResponse(res, 200, {
-        ...loadBootstrap(db, user, getNow(), livePayments),
+        ...loaded,
+        ...packages.bootstrap(user),
+        whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         version: loadDataVersion(db, user),
         user: { ...user, roles },
         paymentMode: livePayments ? 'live' : 'sandbox',
@@ -2979,6 +3004,7 @@ export async function createRiwaqApp({
       );
       const active = typeof body.active === 'boolean' ? body.active : existing ? Boolean(existing.active) : null;
       httpErrorIf(typeof active !== 'boolean', 400, 'حالة الخدمة غير صالحة.', 'invalid_service_status');
+      if (active && !existing?.active) packages.requireRegistration(user.id, 'provider');
       const id = existing?.id || randomId();
       const updated = getNow().toISOString();
       if (existing) {
@@ -3995,6 +4021,10 @@ export async function createRiwaqApp({
       return jsonResponse(res, 201, { id });
     }
 
+    const extension = await packages.handle({ method, pathname, user, readBody: () => readJson(req), host: req.headers.host })
+      || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) });
+    if (extension) return jsonResponse(res, extension.status, extension.body);
+
     if (method === 'POST' && pathname === '/api/ads') {
       requireRole(user, ['admin']);
       const body = await readJson(req);
@@ -4241,6 +4271,7 @@ export async function createRiwaqApp({
         httpErrorIf(!edit || edit.revision !== revision, 409, 'تغيرت التعديلات. حدّث الصفحة وحاول مجددًا.', 'venue_edit_changed');
         httpErrorIf(action !== 'reject' && edit.owner_id !== venue.owner_id, 409, 'تغير مالك القاعة؛ لا يمكن اعتماد التعديلات.', 'venue_edit_owner_changed');
         if (action === 'submit') {
+          if (venue.status !== 'active') packages.requireRegistration(user.id, 'owner');
           httpErrorIf(edit.status !== 'editing', 409, 'أُرسلت التعديلات للمراجعة بالفعل.', 'venue_edit_changed');
           httpErrorIf(Boolean(db.prepare('SELECT 1 FROM venue_edit_uploads WHERE venue_id=?').get(venue.id)),
             409, 'انتظر اكتمال رفع الملفات قبل إرسال التعديلات.', 'venue_upload_in_progress');
@@ -5070,16 +5101,18 @@ export async function createRiwaqApp({
         const draftUpload = db.prepare('SELECT * FROM venue_draft_uploads WHERE path=? AND published=0').get(url.pathname);
         const licence = draftUpload ? null
           : db.prepare("SELECT venue_id FROM venue_media WHERE path=? AND kind='attachment' LIMIT 1").get(url.pathname);
-        const privateFile = Boolean(draftUpload || licence);
+        const receiptOwner = draftUpload || licence ? null : packages.receiptOwner(url.pathname);
+        const privateFile = Boolean(draftUpload || licence || receiptOwner);
         if (privateFile) {
           let authorized = false;
           for (const scope of ['admin', 'public']) {
             if (!parseCookies(req.headers.cookie)[COOKIE_NAMES[scope].session]) continue;
             try {
               const { user: viewer } = authenticate(db, { headers: { ...req.headers, [PANEL_HEADER]: scope === 'admin' ? 'admin' : '' } });
-              const current = findVenue(db, (draftUpload || licence).venue_id);
+              const current = receiptOwner ? null : findVenue(db, (draftUpload || licence).venue_id);
               const owner = viewer.role === 'owner' && current?.owner_id === viewer.id;
-              if (viewer.role === 'admin' || (owner && (!draftUpload || viewer.id === draftUpload.owner_id))) {
+              if (viewer.role === 'admin' || (receiptOwner && viewer.id === receiptOwner)
+                || (owner && (!draftUpload || viewer.id === draftUpload.owner_id))) {
                 authorized = true;
                 break;
               }
@@ -5118,6 +5151,7 @@ export async function createRiwaqApp({
     await thawani.reconcile();
     await lifecycle.runDueWork();
     await sendAutomaticRefunds();
+    await whatsapp.run();
   };
   const runDueWork = () => processDueWork().catch((error) => console.error('Scheduled booking work failed:', error));
   server.on('listening', () => {

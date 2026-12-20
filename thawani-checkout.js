@@ -7,8 +7,8 @@ const WATCH_MS = 2 * DAY_MS;
 const REFUND_LOST_MS = 15 * MINUTE_MS;
 const ALREADY_REFUNDED = 4301;
 const SESSION_ID = /^[A-Za-z0-9_-]{8,200}$/;
-const TABLES = { venue: 'bookings', service: 'service_bookings' };
-const RETURN_PARAMETERS = { venue: 'payment', service: 'service_payment' };
+const TABLES = { venue: 'bookings', service: 'service_bookings', package: 'package_orders' };
+const RETURN_PARAMETERS = { venue: 'payment', service: 'service_payment', package: 'package_payment' };
 
 export function ensureThawaniCheckoutSchema(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS thawani_sessions (
@@ -146,7 +146,7 @@ export function createThawaniCheckout({
       const data = await call('/checkout/session', keys, {
         client_reference_id: id,
         mode: 'payment',
-        products: [{ name: `Ons booking ${id}`.slice(0, 40), quantity: 1, unit_amount: amount }],
+        products: [{ name: `Ons ${kind === 'package' ? 'package' : 'booking'} ${id}`.slice(0, 40), quantity: 1, unit_amount: amount }],
         success_url: returnUrl,
         cancel_url: returnUrl,
         metadata: {

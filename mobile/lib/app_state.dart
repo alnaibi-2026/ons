@@ -234,14 +234,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     pendingPayments.clear();
     for (final key in ids) {
       final service = key.startsWith('service:');
-      final id = key.replaceFirst('service:', '');
+      final package = key.startsWith('package:');
+      final id = key.replaceFirst(RegExp('^(service|package):'), '');
       try {
-        final result = await api.post(
-          '/api/${service ? 'service-bookings' : 'bookings'}/${Uri.encodeComponent(id)}/thawani-verify',
-        );
+        final collection = package ? 'package-orders' : service ? 'service-bookings' : 'bookings';
+        final result = await api.post('/api/$collection/${Uri.encodeComponent(id)}/thawani-verify');
+        final paid = result['paid'] == true;
         onMessage?.call(
-          result['paid'] == true ? 'اكتمل الدفع وتأكد الحجز.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من حجوزاتك.',
-          error: result['paid'] != true,
+          package
+              ? (paid ? 'تم الدفع وتفعيل الباقة.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من صفحة الباقات.')
+              : (paid ? 'اكتمل الدفع وتأكد الحجز.' : 'لم يكتمل الدفع. يمكنك المحاولة مجددًا من حجوزاتك.'),
+          error: !paid,
         );
       } on ApiError catch (failure) {
         onMessage?.call(failure.message, error: true);

@@ -1,0 +1,464 @@
+import { randomBytes } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { HttpError } from './http-error.js';
+
+/**
+ * Paid packages for venue owners and service providers: ad slots, subscriptions that feature a venue and rank it higher,
+ * and a one-time registration fee. The administrator sets every name, duration and price.
+ * Orders are paid through Thawani (activated by Thawani's own answer) or by bank transfer (activated by the admin).
+ */
+
+export const AD_PLACEMENTS = ['search_top', 'search_inline', 'offers'];
+const PACKAGE_KINDS = ['ad', 'subscription'];
+const SETTINGS_KEY = 'owner_packages';
+const DEFAULT_SETTINGS = { registration_fee: 0, registration_roles: ['owner', 'provider'], bank_name: '', bank_account_name: '', bank_iban: '' };
+const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function ensureOwnerPackagesSchema(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS owner_packages (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('ad','subscription')),
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    placement TEXT NOT NULL DEFAULT '',
+    duration_days INTEGER NOT NULL CHECK (duration_days BETWEEN 1 AND 730),
+    price REAL NOT NULL CHECK (price >= 0),
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS package_orders (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('ad','subscription','registration')),
+    package_id TEXT,
+    package_name TEXT NOT NULL,
+    placement TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    owner_role TEXT NOT NULL DEFAULT 'owner',
+    venue_id TEXT REFERENCES venues(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    price REAL NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'OMR',
+    duration_days INTEGER NOT NULL DEFAULT 0,
+    starts_on TEXT NOT NULL DEFAULT '',
+    ends_on TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'awaiting_payment' CHECK (status IN ('awaiting_payment','active','cancelled','rejected')),
+    payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid','pending_review','paid','waived')),
+    payment_method TEXT NOT NULL DEFAULT '',
+    receipt_path TEXT NOT NULL DEFAULT '',
+    review_reason TEXT NOT NULL DEFAULT '',
+    reference TEXT NOT NULL DEFAULT '',
+    ad_id TEXT,
+    paid_at TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS package_orders_owner ON package_orders(owner_id, created_at);
+  CREATE INDEX IF NOT EXISTS package_orders_venue ON package_orders(venue_id, kind, status);
+  CREATE INDEX IF NOT EXISTS package_orders_receipt ON package_orders(receipt_path) WHERE receipt_path<>'';`);
+}
+
+const fail = (status, message, code) => { throw new HttpError(status, message, code); };
+const failIf = (condition, status, message, code) => { if (condition) fail(status, message, code); };
+
+function text(value, label, { min = 1, max = 160 } = {}) {
+  const result = String(value ?? '').trim();
+  failIf(result.length < min || result.length > max, 400, `${label} غير صالح.`, 'validation_error');
+  return result;
+}
+
+const isIsoDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+  && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+const addDays = (isoDate, days) => new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+const money = (value) => Math.round(Number(value) * 1000) / 1000;
+
+export function createOwnerPackages({
+  db, getNow, today, transaction, uploadsDirectory, notify, notifyAdmins, audit, thawani, livePayments,
+  thawaniEnabled, publicOrigin, contact,
+}) {
+  const newId = (prefix) => `${prefix}-${randomBytes(6).toString('hex').toUpperCase()}`;
+
+  function loadSettings() {
+    const row = db.prepare('SELECT value FROM platform_settings WHERE key=?').get(SETTINGS_KEY);
+    const saved = row ? JSON.parse(row.value) : {};
+    return { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}) };
+  }
+
+  function saveSettings(body, actorId) {
+    const fee = Number(body.registration_fee);
+    failIf(!Number.isFinite(fee) || fee < 0 || fee > 10000 || Math.abs(fee * 1000 - Math.round(fee * 1000)) > 1e-6,
+      400, 'أدخل رسوم تسجيل صحيحة (صفر لإيقافها).', 'invalid_registration_fee');
+    const roles = Array.isArray(body.registration_roles) ? [...new Set(body.registration_roles)] : DEFAULT_SETTINGS.registration_roles;
+    failIf(roles.some((role) => !['owner', 'provider'].includes(role)), 400, 'اختر من يدفع رسوم التسجيل.', 'invalid_registration_roles');
+    const iban = String(body.bank_iban ?? '').replace(/\s+/g, '').toUpperCase();
+    failIf(iban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(iban) && !/^\d{6,30}$/.test(iban), 400, 'رقم الحساب أو الآيبان غير صالح.', 'invalid_iban');
+    const settings = {
+      registration_fee: money(fee),
+      registration_roles: roles,
+      bank_name: text(body.bank_name ?? '', 'اسم البنك', { min: 0, max: 120 }),
+      bank_account_name: text(body.bank_account_name ?? '', 'اسم صاحب الحساب', { min: 0, max: 120 }),
+      bank_iban: iban,
+    };
+    db.prepare(`INSERT INTO platform_settings(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(SETTINGS_KEY, JSON.stringify(settings), getNow().toISOString());
+    audit(db, actorId, `تحديث إعدادات الباقات ورسوم التسجيل (${settings.registration_fee} OMR)`);
+    return settings;
+  }
+
+  // ---------- catalog ----------
+
+  function validatePackage(body, existing) {
+    const kind = String(body.kind ?? existing?.kind ?? '');
+    failIf(!PACKAGE_KINDS.includes(kind), 400, 'نوع الباقة غير صالح.', 'invalid_package_kind');
+    const placement = kind === 'ad' ? String(body.placement ?? existing?.placement ?? '') : '';
+    failIf(kind === 'ad' && !AD_PLACEMENTS.includes(placement), 400, 'اختر موضع ظهور الإعلان.', 'invalid_ad_placement');
+    const duration = Number(body.duration_days ?? existing?.duration_days);
+    failIf(!Number.isInteger(duration) || duration < 1 || duration > 730, 400, 'المدة بالأيام بين 1 و730.', 'invalid_package_duration');
+    const price = Number(body.price ?? existing?.price);
+    failIf(!Number.isFinite(price) || price < 0 || price > 100000 || Math.abs(price * 1000 - Math.round(price * 1000)) > 1e-6,
+      400, 'أدخل سعرًا صحيحًا للباقة.', 'invalid_package_price');
+    const sortOrder = Number(body.sort_order ?? existing?.sort_order ?? 0);
+    failIf(!Number.isInteger(sortOrder) || Math.abs(sortOrder) > 10000, 400, 'ترتيب الباقة غير صالح.', 'invalid_package_order');
+    const active = typeof body.active === 'boolean' ? body.active : existing ? Boolean(existing.active) : true;
+    return {
+      kind, placement, duration_days: duration, price: money(price), sort_order: sortOrder, active: active ? 1 : 0,
+      name: text(body.name ?? existing?.name, 'اسم الباقة', { min: 2, max: 80 }),
+      description: text(body.description ?? existing?.description ?? '', 'وصف الباقة', { min: 0, max: 400 }),
+    };
+  }
+
+  function createPackage(body, actorId) {
+    const values = validatePackage(body);
+    const id = newId('PKG');
+    const now = getNow().toISOString();
+    db.prepare(`INSERT INTO owner_packages(id,kind,name,description,placement,duration_days,price,active,sort_order,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(id, values.kind, values.name, values.description, values.placement, values.duration_days,
+      values.price, values.active, values.sort_order, now, now);
+    audit(db, actorId, `إنشاء باقة «${values.name}»`);
+    return db.prepare('SELECT * FROM owner_packages WHERE id=?').get(id);
+  }
+
+  function updatePackage(id, body, actorId) {
+    const existing = db.prepare('SELECT * FROM owner_packages WHERE id=?').get(id);
+    failIf(!existing, 404, 'الباقة غير موجودة.', 'not_found');
+    const values = validatePackage({ ...body, kind: existing.kind }, existing);
+    db.prepare(`UPDATE owner_packages SET name=?,description=?,placement=?,duration_days=?,price=?,active=?,sort_order=?,updated_at=? WHERE id=?`)
+      .run(values.name, values.description, values.placement, values.duration_days, values.price, values.active, values.sort_order,
+        getNow().toISOString(), id);
+    audit(db, actorId, `تعديل باقة «${values.name}»`);
+    return db.prepare('SELECT * FROM owner_packages WHERE id=?').get(id);
+  }
+
+  /** A package that was ever ordered is only switched off, so its orders keep their history. */
+  function deletePackage(id, actorId) {
+    const existing = db.prepare('SELECT * FROM owner_packages WHERE id=?').get(id);
+    failIf(!existing, 404, 'الباقة غير موجودة.', 'not_found');
+    const used = db.prepare('SELECT 1 FROM package_orders WHERE package_id=? LIMIT 1').get(id);
+    if (used) db.prepare('UPDATE owner_packages SET active=0,updated_at=? WHERE id=?').run(getNow().toISOString(), id);
+    else db.prepare('DELETE FROM owner_packages WHERE id=?').run(id);
+    audit(db, actorId, `${used ? 'إيقاف' : 'حذف'} باقة «${existing.name}»`);
+    return { deleted: !used };
+  }
+
+  // ---------- registration fee ----------
+
+  const registrationPaid = (userId) => Boolean(db.prepare(`SELECT 1 FROM package_orders WHERE owner_id=? AND kind='registration'
+    AND payment_status IN ('paid','waived') LIMIT 1`).get(userId));
+
+  /** Partners who were already working before the fee was switched on are not charged. */
+  function registrationDue(userId, role) {
+    const settings = loadSettings();
+    if (!(settings.registration_fee > 0) || !settings.registration_roles.includes(role) || registrationPaid(userId)) return false;
+    if (role === 'owner') return !db.prepare("SELECT 1 FROM venues WHERE owner_id=? AND status='active' LIMIT 1").get(userId);
+    return !db.prepare('SELECT 1 FROM provider_services WHERE provider_id=? AND active=1 LIMIT 1').get(userId);
+  }
+
+  function requireRegistration(userId, role) {
+    failIf(registrationDue(userId, role), 402,
+      `ادفع رسوم التسجيل (${loadSettings().registration_fee} ر.ع.) من «الباقات والإعلانات» قبل النشر.`, 'registration_fee_required');
+  }
+
+  function waiveRegistration(targetId, actorId) {
+    const target = db.prepare('SELECT id,name,role FROM users WHERE id=?').get(targetId);
+    failIf(!target, 404, 'الحساب غير موجود.', 'not_found');
+    failIf(registrationPaid(targetId), 409, 'رسوم التسجيل مدفوعة أو معفاة مسبقًا.', 'registration_already_paid');
+    const now = getNow().toISOString();
+    const id = newId('PO');
+    db.prepare(`INSERT INTO package_orders(id,kind,package_name,owner_id,owner_role,price,status,payment_status,payment_method,paid_at,created_at,updated_at)
+      VALUES(?,'registration','رسوم التسجيل',?,?,0,'active','waived','waived',?,?,?)`).run(id, targetId, target.role, now, now, now);
+    notify(db, targetId, 'أُعفيت من رسوم التسجيل', 'يمكنك نشر قاعتك أو خدماتك الآن.');
+    audit(db, actorId, `إعفاء ${target.name} من رسوم التسجيل`);
+    return { ok: true };
+  }
+
+  // ---------- orders ----------
+
+  const orderRow = (id) => db.prepare('SELECT * FROM package_orders WHERE id=?').get(id);
+
+  function createOrder(user, body) {
+    failIf(!['owner', 'provider'].includes(user.role), 403, 'الباقات متاحة لأصحاب القاعات ومقدمي الخدمات.', 'forbidden');
+    const now = getNow().toISOString();
+    if (body.kind === 'registration') {
+      const settings = loadSettings();
+      failIf(!(settings.registration_fee > 0) || !settings.registration_roles.includes(user.role), 409, 'لا توجد رسوم تسجيل مطلوبة.', 'registration_not_required');
+      failIf(registrationPaid(user.id), 409, 'رسوم التسجيل مدفوعة مسبقًا.', 'registration_already_paid');
+      const open = db.prepare(`SELECT * FROM package_orders WHERE owner_id=? AND kind='registration' AND status='awaiting_payment'`).get(user.id);
+      if (open) return open;
+      const id = newId('PO');
+      db.prepare(`INSERT INTO package_orders(id,kind,package_name,owner_id,owner_role,price,created_at,updated_at)
+        VALUES(?,'registration','رسوم التسجيل',?,?,?,?,?)`).run(id, user.id, user.role, settings.registration_fee, now, now);
+      audit(db, user.id, `طلب دفع رسوم التسجيل ${id}`);
+      return orderRow(id);
+    }
+    failIf(user.role !== 'owner', 403, 'باقات الإعلانات والاشتراكات متاحة لأصحاب القاعات.', 'forbidden');
+    const pack = db.prepare('SELECT * FROM owner_packages WHERE id=? AND active=1').get(String(body.package_id || ''));
+    failIf(!pack, 404, 'الباقة غير متاحة.', 'package_not_found');
+    const venue = db.prepare('SELECT id,name,status,owner_id FROM venues WHERE id=?').get(String(body.venue_id || ''));
+    failIf(!venue || venue.owner_id !== user.id, 403, 'اختر قاعة من قاعاتك.', 'forbidden');
+    failIf(venue.status !== 'active', 409, 'يمكن الإعلان عن قاعة منشورة فقط.', 'venue_not_active');
+    const startsOn = String(body.starts_on || today());
+    failIf(!isIsoDate(startsOn) || startsOn < today() || startsOn > addDays(today(), 180), 400,
+      'اختر تاريخ بداية من اليوم وحتى 180 يومًا.', 'invalid_package_start');
+    const endsOn = addDays(startsOn, pack.duration_days - 1);
+    if (pack.kind === 'subscription') {
+      failIf(Boolean(db.prepare(`SELECT 1 FROM package_orders WHERE venue_id=? AND kind='subscription' AND status='active'
+        AND starts_on<=? AND ends_on>=? LIMIT 1`).get(venue.id, endsOn, startsOn)), 409,
+      'للقاعة اشتراك فعّال يتداخل مع هذه الفترة. اختر بداية بعد انتهائه.', 'subscription_overlap');
+    }
+    const title = text(body.title ?? venue.name, 'عنوان الإعلان', { min: 2, max: 120 });
+    const id = newId('PO');
+    db.prepare(`INSERT INTO package_orders(id,kind,package_id,package_name,placement,owner_id,owner_role,venue_id,title,price,duration_days,
+      starts_on,ends_on,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, pack.kind, pack.id, pack.name, pack.placement, user.id, user.role, venue.id, title, pack.price, pack.duration_days,
+        startsOn, endsOn, now, now);
+    audit(db, user.id, `طلب باقة «${pack.name}» لقاعة «${venue.name}» (${id})`);
+    if (!(pack.price > 0)) {
+      transaction(db, () => activate(id, { method: 'free', reference: '', actorId: user.id }));
+    }
+    return orderRow(id);
+  }
+
+  /** Turns a paid order on. Call inside a transaction. */
+  function activate(id, { method, reference = '', actorId = null }) {
+    const order = orderRow(id);
+    if (!order || order.status !== 'awaiting_payment') return false;
+    const now = getNow().toISOString();
+    let { starts_on: startsOn, ends_on: endsOn } = order;
+    // Paid after its planned start: the owner still gets the whole period.
+    if (order.kind !== 'registration' && startsOn < today()) {
+      startsOn = today();
+      endsOn = addDays(startsOn, order.duration_days - 1);
+    }
+    let adId = null;
+    if (order.kind === 'ad') {
+      adId = `AD-${randomBytes(6).toString('hex').toUpperCase()}`;
+      db.prepare(`INSERT INTO ads (id,venue_id,title,description,placement,starts_on,ends_on,status,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,'active',?,?)`).run(adId, order.venue_id, order.title, '', order.placement, startsOn, endsOn, now, now);
+    }
+    db.prepare(`UPDATE package_orders SET status='active',payment_status=?,payment_method=?,reference=?,starts_on=?,ends_on=?,ad_id=?,
+      paid_at=?,review_reason='',updated_at=? WHERE id=?`)
+      .run(method === 'free' ? 'waived' : 'paid', method, String(reference), startsOn, endsOn, adId, now, now, id);
+    const label = order.kind === 'registration' ? 'رسوم التسجيل' : `باقة «${order.package_name}»`;
+    notify(db, order.owner_id, `تم تفعيل ${label}`, order.kind === 'registration'
+      ? 'يمكنك الآن إرسال قاعتك أو خدماتك للنشر.' : `${order.title} · من ${startsOn} إلى ${endsOn}`);
+    if (method !== 'free') notifyAdmins(db, 'دفعة باقة جديدة', `${order.package_name} · ${order.price} OMR · ${id}`);
+    audit(db, actorId, `تفعيل ${label} (${id}) · ${method}`);
+    return true;
+  }
+
+  function ownOrder(user, id) {
+    const order = orderRow(id);
+    failIf(!order || order.owner_id !== user.id, 404, 'الطلب غير موجود.', 'not_found');
+    return order;
+  }
+
+  async function startCheckout(user, id, host) {
+    const order = ownOrder(user, id);
+    failIf(order.status !== 'awaiting_payment' || order.payment_status !== 'unpaid', 409, 'هذا الطلب لا ينتظر الدفع.', 'invalid_order_state');
+    failIf(!thawaniEnabled(), 409, 'الدفع بالبطاقة غير مفعّل حاليًا. استخدم التحويل البنكي.', 'thawani_disabled');
+    return thawani().start({ kind: 'package', id: order.id, total: order.price, currency: order.currency, customer: contact(user.id) }, publicOrigin(host));
+  }
+
+  async function verifyCheckout(user, id) {
+    const order = ownOrder(user, id);
+    const paid = await thawani().verify('package', order.id);
+    return { paid: paid || ['paid', 'waived'].includes(orderRow(id).payment_status) };
+  }
+
+  async function uploadReceipt(user, id, dataUrl) {
+    const order = ownOrder(user, id);
+    failIf(order.status !== 'awaiting_payment' || order.payment_status !== 'unpaid', 409, 'هذا الطلب لا ينتظر الدفع.', 'invalid_order_state');
+    const settings = loadSettings();
+    failIf(!settings.bank_iban, 409, 'لم تضف الإدارة حساب التحويل بعد. ادفع بالبطاقة أو تواصل معنا.', 'bank_details_missing');
+    const parsed = typeof dataUrl === 'string' ? dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/) : null;
+    failIf(!parsed, 400, 'أرفق صورة إيصال التحويل بصيغة JPEG أو PNG أو WebP.', 'receipt_required');
+    const content = Buffer.from(parsed[2], 'base64');
+    failIf(!content.length || content.length > MAX_RECEIPT_BYTES, 400, 'صورة الإيصال غير صالحة أو تتجاوز 10 ميغابايت.', 'invalid_receipt');
+    const signatures = {
+      jpeg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
+      png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+      webp: content.toString('ascii', 0, 4) === 'RIFF' && content.toString('ascii', 8, 12) === 'WEBP',
+    };
+    failIf(!signatures[parsed[1]], 400, 'محتوى صورة الإيصال لا يطابق نوع الملف.', 'invalid_receipt');
+    const receiptPath = `/media/${randomBytes(20).toString('hex')}.${{ jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]]}`;
+    await mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(uploadsDirectory, receiptPath.slice('/media/'.length)), content, { flag: 'wx', mode: 0o600 });
+    const changed = db.prepare(`UPDATE package_orders SET payment_status='pending_review',payment_method='bank_transfer',receipt_path=?,
+      review_reason='',updated_at=? WHERE id=? AND status='awaiting_payment' AND payment_status='unpaid'`)
+      .run(receiptPath, getNow().toISOString(), order.id);
+    failIf(!changed.changes, 409, 'تغيرت حالة الطلب. حدّث الصفحة.', 'invalid_order_state');
+    notifyAdmins(db, 'إيصال تحويل باقة للمراجعة', `${order.package_name} · ${order.price} OMR · ${order.id}`);
+    audit(db, user.id, `رفع إيصال تحويل للطلب ${order.id}`);
+    return orderRow(order.id);
+  }
+
+  function cancelOwnOrder(user, id) {
+    const order = ownOrder(user, id);
+    failIf(order.status !== 'awaiting_payment' || order.payment_status === 'pending_review', 409,
+      'لا يمكن إلغاء طلب مدفوع أو قيد المراجعة.', 'invalid_order_state');
+    failIf(thawani().holds(order.id), 409, 'يجري الدفع لهذا الطلب الآن. انتظر لحظات.', 'payment_in_progress');
+    db.prepare("UPDATE package_orders SET status='cancelled',updated_at=? WHERE id=?").run(getNow().toISOString(), order.id);
+    audit(db, user.id, `إلغاء طلب الباقة ${order.id}`);
+    return orderRow(order.id);
+  }
+
+  function reviewReceipt(id, action, reason, actorId) {
+    return transaction(db, () => {
+      const order = orderRow(id);
+      failIf(!order, 404, 'الطلب غير موجود.', 'not_found');
+      failIf(order.status !== 'awaiting_payment' || order.payment_status !== 'pending_review', 409, 'لا يوجد إيصال ينتظر المراجعة.', 'receipt_not_pending');
+      if (action === 'approve') {
+        activate(id, { method: 'bank_transfer', reference: order.receipt_path, actorId });
+      } else {
+        db.prepare(`UPDATE package_orders SET payment_status='unpaid',review_reason=?,updated_at=? WHERE id=?`)
+          .run(reason, getNow().toISOString(), id);
+        notify(db, order.owner_id, 'رُفض إيصال تحويل الباقة', `${order.package_name} · ${reason}`);
+        audit(db, actorId, `رفض إيصال الطلب ${id}: ${reason}`);
+      }
+      return orderRow(id);
+    });
+  }
+
+  /** Stops a running ad or subscription early. Any refund is made from the Thawani portal or by transfer. */
+  function stopOrder(id, reason, actorId) {
+    return transaction(db, () => {
+      const order = orderRow(id);
+      failIf(!order, 404, 'الطلب غير موجود.', 'not_found');
+      failIf(order.kind === 'registration', 409, 'رسوم التسجيل لا تُوقف.', 'invalid_order_state');
+      failIf(order.status !== 'active' && order.status !== 'awaiting_payment', 409, 'الطلب منتهٍ أو ملغى.', 'invalid_order_state');
+      if (order.ad_id) db.prepare('DELETE FROM ads WHERE id=?').run(order.ad_id);
+      db.prepare("UPDATE package_orders SET status='cancelled',review_reason=?,updated_at=? WHERE id=?").run(reason, getNow().toISOString(), id);
+      notify(db, order.owner_id, 'أوقفت الإدارة باقتك', `${order.package_name} · ${reason}`);
+      audit(db, actorId, `إيقاف الطلب ${id}: ${reason}`);
+      return orderRow(id);
+    });
+  }
+
+  // ---------- what clients see ----------
+
+  /** Venues with a running subscription are featured and shown first. */
+  function decorateVenues(venues) {
+    if (!Array.isArray(venues) || !venues.length) return venues;
+    const day = today();
+    const promoted = new Set(db.prepare(`SELECT venue_id FROM package_orders WHERE kind='subscription' AND status='active'
+      AND starts_on<=? AND ends_on>=?`).all(day, day).map((row) => row.venue_id));
+    for (const venue of venues) {
+      if (!promoted.has(venue.id)) continue;
+      venue.promoted = true;
+      venue.is_featured = true;
+    }
+    return venues;
+  }
+
+  function bootstrap(user) {
+    if (!user || user.is_guest || !['owner', 'provider', 'admin'].includes(user.role)) return {};
+    const settings = loadSettings();
+    const catalog = db.prepare(`SELECT * FROM owner_packages ${user.role === 'admin' ? '' : 'WHERE active=1'} ORDER BY kind,sort_order,price`).all()
+      .map((row) => ({ ...row, active: Boolean(row.active) }));
+    const orders = user.role === 'admin'
+      ? db.prepare(`SELECT o.*,u.name AS owner_name,u.email AS owner_email,v.name AS venue_name FROM package_orders o
+          JOIN users u ON u.id=o.owner_id LEFT JOIN venues v ON v.id=o.venue_id ORDER BY o.created_at DESC LIMIT 500`).all()
+      : db.prepare(`SELECT o.*,v.name AS venue_name FROM package_orders o LEFT JOIN venues v ON v.id=o.venue_id
+          WHERE o.owner_id=? ORDER BY o.created_at DESC`).all(user.id);
+    return {
+      ownerPackages: user.role === 'provider' ? [] : catalog,
+      packageOrders: orders,
+      packageSettings: {
+        ...(user.role === 'admin' ? settings : {
+          registration_fee: settings.registration_fee, bank_name: settings.bank_name,
+          bank_account_name: settings.bank_account_name, bank_iban: settings.bank_iban,
+        }),
+        registration_due: user.role === 'admin' ? false : registrationDue(user.id, user.role),
+        card_payments: thawaniEnabled(),
+        today: today(),
+      },
+    };
+  }
+
+  /** Package receipts are private to their owner and the admin. */
+  const receiptOwner = (mediaPath) => db.prepare('SELECT owner_id FROM package_orders WHERE receipt_path=? LIMIT 1').get(mediaPath)?.owner_id || null;
+
+  // ---------- routes ----------
+
+  async function handle({ method, pathname, user, readBody, host }) {
+    if (pathname === '/api/admin/package-settings' && method === 'PUT') {
+      requireAdmin(user);
+      return { status: 200, body: { settings: saveSettings(await readBody(), user.id) } };
+    }
+    if (pathname === '/api/admin/packages' && method === 'POST') {
+      requireAdmin(user);
+      return { status: 201, body: { package: createPackage(await readBody(), user.id) } };
+    }
+    let match = pathname.match(/^\/api\/admin\/packages\/([A-Za-z0-9_-]+)$/);
+    if (match && ['PATCH', 'DELETE'].includes(method)) {
+      requireAdmin(user);
+      if (method === 'DELETE') return { status: 200, body: deletePackage(match[1], user.id) };
+      return { status: 200, body: { package: updatePackage(match[1], await readBody(), user.id) } };
+    }
+    match = pathname.match(/^\/api\/admin\/package-orders\/([A-Za-z0-9_-]+)\/(approve|reject|stop)$/);
+    if (match && method === 'POST') {
+      requireAdmin(user);
+      const body = await readBody();
+      const reason = match[2] === 'approve' ? '' : text(body.reason, 'السبب', { min: 2, max: 300 });
+      const order = match[2] === 'stop' ? stopOrder(match[1], reason, user.id) : reviewReceipt(match[1], match[2], reason, user.id);
+      return { status: 200, body: { order } };
+    }
+    match = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]+)\/registration-waiver$/);
+    if (match && method === 'POST') {
+      requireAdmin(user);
+      return { status: 200, body: transaction(db, () => waiveRegistration(match[1], user.id)) };
+    }
+    if (pathname === '/api/package-orders' && method === 'POST') {
+      requirePartner(user);
+      return { status: 201, body: { order: createOrder(user, await readBody()) } };
+    }
+    match = pathname.match(/^\/api\/package-orders\/([A-Za-z0-9_-]+)\/(thawani-checkout|thawani-verify|receipt|cancel)$/);
+    if (match && method === 'POST') {
+      requirePartner(user);
+      const body = await readBody();
+      if (match[2] === 'thawani-checkout') return { status: 200, body: await startCheckout(user, match[1], host) };
+      if (match[2] === 'thawani-verify') return { status: 200, body: await verifyCheckout(user, match[1]) };
+      if (match[2] === 'receipt') return { status: 200, body: { order: await uploadReceipt(user, match[1], body.receipt_data_url) } };
+      return { status: 200, body: { order: cancelOwnOrder(user, match[1]) } };
+    }
+    return null;
+  }
+
+  function requireAdmin(user) {
+    failIf(!user || user.role !== 'admin', 403, 'لا تملك صلاحية تنفيذ هذا الإجراء.', 'forbidden');
+  }
+
+  function requirePartner(user) {
+    failIf(!user || user.is_guest, 401, 'سجّل الدخول أولًا.', 'registration_required');
+    failIf(!['owner', 'provider'].includes(user.role), 403, 'الباقات متاحة لأصحاب القاعات ومقدمي الخدمات.', 'forbidden');
+  }
+
+  return {
+    handle, bootstrap, decorateVenues, activate, requireRegistration, registrationDue, receiptOwner, loadSettings,
+    confirmPayment: (orderId, reference) => activate(orderId, { method: 'bank_card', reference }),
+  };
+}

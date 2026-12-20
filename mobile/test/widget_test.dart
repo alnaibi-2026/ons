@@ -10,6 +10,7 @@ import 'package:ons_mobile/app_state.dart';
 import 'package:ons_mobile/format.dart';
 import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
+import 'package:ons_mobile/partner_packages.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response json(Object body, {int status = 200, Map<String, String> headers = const {}}) => http.Response.bytes(
@@ -287,5 +288,40 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.isGuest, isFalse);
     expect(find.text('الدخول كضيف'), findsOneWidget);
+  });
+
+  testWidgets('an owner sees the paid packages, their orders and the registration fee', (tester) async {
+    final data = bootstrap('owner')
+      ..['ownerPackages'] = [
+        {'id': 'PKG-1', 'kind': 'ad', 'name': 'أعلى البحث أسبوع', 'description': '', 'placement': 'search_top', 'duration_days': 7, 'price': 12.5, 'active': true},
+        {'id': 'PKG-2', 'kind': 'subscription', 'name': 'اشتراك شهري', 'description': '', 'placement': '', 'duration_days': 30, 'price': 20, 'active': true},
+      ]
+      ..['packageOrders'] = [
+        {'id': 'PO-1', 'kind': 'ad', 'package_name': 'أعلى البحث أسبوع', 'venue_name': 'قاعة اللؤلؤة', 'price': 12.5, 'currency': 'OMR',
+          'starts_on': '2026-12-20', 'ends_on': '2026-12-26', 'status': 'active', 'payment_status': 'paid', 'review_reason': ''},
+      ]
+      ..['packageSettings'] = {'registration_due': true, 'registration_fee': 15, 'card_payments': true, 'today': '2026-12-21'};
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async => request.url.path == '/api/bootstrap' ? json(data) : json({})),
+    ));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.descendant(of: find.byType(Drawer), matching: find.text('الباقات والإعلانات')), 200, scrollable: find.descendant(of: find.byType(Drawer), matching: find.byType(Scrollable)).first);
+    await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('الباقات والإعلانات')));
+    await tester.pumpAndSettle();
+    expect(find.text('رسوم التسجيل'), findsOneWidget);
+    expect(find.text('أعلى البحث أسبوع'), findsWidgets);
+    expect(find.text('اشتراك شهري'), findsOneWidget);
+    expect(find.text('اطلب'), findsNWidgets(2));
+    await tester.scrollUntilVisible(find.textContaining('تعمل الآن'), 300, scrollable: find.descendant(of: find.byType(PartnerPackagesTab), matching: find.byType(Scrollable)).first);
+    expect(find.textContaining('تعمل الآن'), findsOneWidget);
+    state.dispose();
   });
 }

@@ -11,6 +11,7 @@ import 'customer_pages.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'owner_pages.dart';
+import 'partner_packages.dart';
 import 'widgets.dart';
 
 class _Page {
@@ -66,6 +67,7 @@ class _HomeShellState extends State<HomeShell> {
           _Page('owner-venues', 'إدارة القاعات', Icons.apartment_outlined, () => OwnerVenuesTab(state: state)),
           _Page('owner-reviews', 'التقييمات', Icons.star_outline_rounded, () => OwnerReviewsTab(state: state)),
           _Page('owner-payments', 'المالية والتسويات', Icons.account_balance_wallet_outlined, () => OwnerBalancesTab(state: state)),
+          _Page('partner-packages', 'الباقات والإعلانات', Icons.campaign_outlined, () => PartnerPackagesTab(state: state)),
           _Page('account', 'حسابي', Icons.person_outline, () => AccountTab(state: state)),
         ];
       case 'provider':
@@ -74,6 +76,7 @@ class _HomeShellState extends State<HomeShell> {
           _Page('provider-home', 'خدماتي', Icons.star_outline_rounded, () => ProviderServicesTab(state: state)),
           _Page('provider-bookings', 'طلبات الخدمات', Icons.event_note_outlined, () => ProviderBookingsTab(state: state), badge: open),
           _Page('service-payouts', 'تحويلاتي', Icons.account_balance_wallet_outlined, () => ProviderBalancesTab(state: state)),
+          _Page('partner-packages', 'الباقات والرسوم', Icons.campaign_outlined, () => PartnerPackagesTab(state: state)),
           _Page('account', 'حسابي', Icons.person_outline, () => AccountTab(state: state)),
         ];
       case 'admin':

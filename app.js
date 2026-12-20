@@ -105,12 +105,13 @@ const roles = {
       ['owner-venues', 'إدارة القاعات', 'building'],
       ['owner-reviews', 'التقييمات', 'star'],
       ['owner-payments', 'المالية والتسويات', 'wallet'],
+      ['partner-packages', 'الباقات والإعلانات', 'tag'],
     ],
   },
   provider: {
     label: 'مقدم خدمات المناسبات',
     home: 'provider-home',
-    links: [['provider-home', 'خدماتي', 'star'], ['provider-bookings', 'طلبات الخدمات', 'bookings'], ['service-payouts', 'تحويلاتي', 'wallet']],
+    links: [['provider-home', 'خدماتي', 'star'], ['provider-bookings', 'طلبات الخدمات', 'bookings'], ['service-payouts', 'تحويلاتي', 'wallet'], ['partner-packages', 'الباقات والرسوم', 'tag']],
   },
   customer: {
     label: 'حساب العميل',
@@ -154,6 +155,7 @@ const allPages = {
   'owner-venues': renderOwnerVenues,
   'owner-reviews': renderOwnerReviews,
   'owner-payments': renderOwnerPayments,
+  'partner-packages': renderPartnerPackages,
   'provider-home': renderProviderHome,
   'provider-bookings': renderServiceBookings,
   services: renderServices,
@@ -1628,7 +1630,8 @@ function customerVenueSections(venues, advertisedVenueIds, sortPrice = '') {
     section.forEach((venue) => usedVenueIds.add(venue.id));
     return section;
   };
-  const featured = take((venue) => venue.is_featured);
+  // Venues with a running subscription come first among the featured ones.
+  const featured = take((venue) => venue.is_featured).sort((a, b) => Number(Boolean(b.promoted)) - Number(Boolean(a.promoted)));
   const luxury = take((venue) => /قصر|فاخر|فخم|luxury|palace/i.test(
     [venue.name, venue.type, ...(venue.features || [])].join(' '),
   ));
@@ -2201,6 +2204,126 @@ function renderOwnerReviews() {
     </article>
   `).join('');
   return `${heading('تقييمات قاعاتك', 'التقييمات', 'تقرأ تقييمات العملاء وتفاصيلها لكل حجز.')}<section class="market-summary"><div class="market-stat"><span>متوسط التقييمات</span><strong>${number(average)} / ٥</strong><small>من ${number(reviews.length)} تقييمًا</small></div>${venueAverages}</section>${cards || '<article class="panel empty-state"><span>☆</span><strong>لا توجد تقييمات بعد</strong><p>ستظهر تقييمات الحجوزات المؤكدة والمدفوعة هنا.</p></article>'}`;
+}
+
+const PACKAGE_PLACEMENTS = { search_top: 'أعلى نتائج البحث', search_inline: 'ضمن نتائج البحث', offers: 'قسم العروض' };
+const PACKAGE_ORDER_STATES = {
+  awaiting_payment: 'بانتظار الدفع', active: 'مفعّلة', cancelled: 'ملغاة', rejected: 'مرفوضة',
+};
+
+function packageOrderState(order) {
+  if (order.status === 'awaiting_payment' && order.payment_status === 'pending_review') return 'الإيصال قيد مراجعة الإدارة';
+  if (order.status === 'active' && order.kind !== 'registration') {
+    const today = state.data.packageSettings?.today || localFutureDate(0);
+    if (order.ends_on < today) return 'انتهت';
+    if (order.starts_on > today) return `تبدأ ${order.starts_on}`;
+    return 'تعمل الآن';
+  }
+  return PACKAGE_ORDER_STATES[order.status] || order.status;
+}
+
+/** Ads, subscriptions and the registration fee, bought from the owner's or provider's own workspace. */
+function renderPartnerPackages() {
+  const settings = state.data.packageSettings || {};
+  const catalog = state.data.ownerPackages || [];
+  const orders = state.data.packageOrders || [];
+  const registration = settings.registration_due
+    ? `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>رسوم التسجيل</h2><p>تُدفع مرة واحدة قبل ${state.user.role === 'owner' ? 'نشر أول قاعة' : 'تفعيل أول خدمة'}: <strong>${money(settings.registration_fee)}</strong></p></div>
+      <button class="button button-primary" type="button" data-action="pay-registration">دفع رسوم التسجيل</button></div></article>` : '';
+  const offer = (item) => `<article class="panel package-card"><div class="panel-heading"><h2>${h(item.name)}</h2>
+      <p>${item.kind === 'ad' ? `إعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || item.placement)}` : 'اشتراك: تظهر قاعتك ضمن «قاعات مميزة» وتتقدم في نتائج البحث'}</p>
+      ${item.description ? `<p class="help-text">${h(item.description)}</p>` : ''}</div>
+      <p><strong>${money(item.price)}</strong> · ${number(item.duration_days)} يوم</p>
+      <button class="button button-primary button-small" type="button" data-action="order-package" data-id="${h(item.id)}">اطلب الباقة</button></article>`;
+  const ads = catalog.filter((item) => item.kind === 'ad');
+  const subscriptions = catalog.filter((item) => item.kind === 'subscription');
+  const orderRow = (order) => {
+    const payable = order.status === 'awaiting_payment' && order.payment_status === 'unpaid';
+    return `<div class="activity-item"><span class="activity-text"><strong>${h(order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name)}${order.venue_name ? ` · ${h(order.venue_name)}` : ''}</strong>
+      <small>${money(order.price, order.currency)} · ${h(packageOrderState(order))}${order.kind !== 'registration' && order.starts_on ? ` · ${h(order.starts_on)} → ${h(order.ends_on)}` : ''}</small>
+      ${order.review_reason ? `<small>${h(order.review_reason)}</small>` : ''}</span>
+      ${payable ? `<button class="button button-primary button-small" type="button" data-action="pay-package-order" data-id="${h(order.id)}">ادفع</button>
+        <button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء</button>` : ''}</div>`;
+  };
+  return `${registration}
+    ${state.user.role === 'owner' ? `
+      <article class="panel"><div class="panel-heading"><h2>الإعلانات المدفوعة</h2><p>اعرض قاعتك في مكان بارز للعملاء طوال مدة الباقة.</p></div>
+        <section class="dashboard-grid">${ads.map(offer).join('') || '<p class="help-text">لا توجد باقات إعلانات متاحة حاليًا.</p>'}</section></article>
+      <article class="panel"><div class="panel-heading"><h2>الاشتراكات</h2><p>تمييز قاعتك وترتيب أعلى في نتائج البحث.</p></div>
+        <section class="dashboard-grid">${subscriptions.map(offer).join('') || '<p class="help-text">لا توجد اشتراكات متاحة حاليًا.</p>'}</section></article>` : ''}
+    <article class="panel"><div class="panel-heading"><h2>طلباتي</h2><p>الدفع بالبطاقة يفعّل الباقة فورًا، والتحويل البنكي بعد مراجعة الإدارة للإيصال.</p></div>
+      <div class="activity-list">${orders.map(orderRow).join('') || '<p class="help-text">لم تطلب أي باقة بعد.</p>'}</div></article>`;
+}
+
+function openPackageOrder(packageId) {
+  const item = (state.data.ownerPackages || []).find((entry) => entry.id === packageId);
+  if (!item) return toast('الباقة لم تعد متاحة.', true);
+  const venues = state.data.venues.filter((venue) => venue.owner_id === state.user.id && venue.status === 'active');
+  if (!venues.length) return toast('يمكن طلب الباقات لقاعة منشورة فقط.', true);
+  openDialog({
+    title: item.name,
+    eyebrow: `${money(item.price)} · ${number(item.duration_days)} يوم`,
+    body: `<label class="form-field"><span>القاعة <b>*</b></span><select name="venue_id" required>${venues.map((venue) => `<option value="${h(venue.id)}">${h(venue.name)}</option>`).join('')}</select></label>
+      ${renderFormField('تاريخ البداية', 'starts_on', localFutureDate(0), { type: 'date', min: localFutureDate(0) })}
+      ${item.kind === 'ad' ? renderFormField('عنوان الإعلان', 'title', venues[0].name, { placeholder: 'مثال: خصم 20% لحجوزات الشتاء' }) : ''}
+      <p class="help-text">${item.kind === 'ad' ? `يظهر الإعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || '')} من تاريخ البداية لمدة ${number(item.duration_days)} يوم.` : `تبقى قاعتك مميزة ومتقدمة في البحث من تاريخ البداية لمدة ${number(item.duration_days)} يوم.`} إذا دفعت بعد تاريخ البداية تبدأ المدة من يوم الدفع.</p>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'متابعة للدفع', className: 'button-primary', submit: true }],
+    onSubmit: async (form) => {
+      const { order } = await api('/api/package-orders', {
+        method: 'POST',
+        body: { package_id: item.id, venue_id: form.get('venue_id'), starts_on: form.get('starts_on'), ...(item.kind === 'ad' ? { title: form.get('title') } : {}) },
+      });
+      await refresh();
+      if (order.status === 'active') {
+        closeDialog();
+        toast('تم تفعيل الباقة.');
+        return;
+      }
+      openPackagePayment(order.id);
+    },
+  });
+}
+
+function openPackagePayment(orderId) {
+  const order = (state.data.packageOrders || []).find((entry) => entry.id === orderId);
+  if (!order) return toast('الطلب غير موجود.', true);
+  const settings = state.data.packageSettings || {};
+  const card = settings.card_payments;
+  const bank = Boolean(settings.bank_iban);
+  if (!card && !bank) return toast('الدفع غير متاح حاليًا. تواصل مع الإدارة.', true);
+  openDialog({
+    title: `دفع ${order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name}`,
+    eyebrow: money(order.price, order.currency),
+    body: `<fieldset class="form-field"><span>طريقة الدفع</span>
+        ${card ? `<label><input type="radio" name="method" value="card" checked /> بطاقة عبر ثواني (تفعيل فوري)</label>` : ''}
+        ${bank ? `<label><input type="radio" name="method" value="bank_transfer" ${card ? '' : 'checked'} /> تحويل بنكي (بعد مراجعة الإيصال)</label>` : ''}</fieldset>
+      ${bank ? `<div class="package-bank" ${card ? 'hidden' : ''}><p>حوّل <strong>${money(order.price, order.currency)}</strong> إلى:<br>${h(settings.bank_account_name)} · ${h(settings.bank_name)}<br><bdi>${h(settings.bank_iban)}</bdi></p>
+        <label class="form-field"><span>صورة إيصال التحويل</span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" /></label></div>` : ''}`,
+    buttons: [{ label: 'إغلاق', action: 'close' }, { label: 'ادفع', className: 'button-primary', submit: true }],
+    onSubmit: async (form) => {
+      if (form.get('method') !== 'bank_transfer') {
+        const result = await api(`/api/package-orders/${encodeURIComponent(order.id)}/thawani-checkout`, { method: 'POST', body: {} });
+        if (result.paid) {
+          closeDialog();
+          await refresh({ message: 'تم الدفع وتفعيل الباقة.' });
+          return;
+        }
+        window.location.assign(result.url);
+        return;
+      }
+      const receipt = form.get('receipt');
+      if (!(receipt instanceof File) || !receipt.size) return toast('أرفق صورة إيصال التحويل.', true);
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(receipt.type)) return toast('صيغة الإيصال يجب أن تكون JPEG أو PNG أو WebP.', true);
+      if (receipt.size > 10 * 1024 * 1024) return toast('يجب ألا يتجاوز حجم الإيصال ١٠ ميغابايت.', true);
+      await api(`/api/package-orders/${encodeURIComponent(order.id)}/receipt`, { method: 'POST', body: { receipt_data_url: await fileToDataUrl(receipt) } });
+      closeDialog();
+      await refresh({ message: 'أُرسل الإيصال وينتظر مراجعة الإدارة.' });
+    },
+  });
+  document.querySelectorAll('input[name="method"]').forEach((input) => input.addEventListener('change', () => {
+    const box = document.querySelector('.package-bank');
+    if (box) box.hidden = document.querySelector('input[name="method"]:checked')?.value !== 'bank_transfer';
+  }));
 }
 
 function renderOwnerPayments() {
@@ -3728,6 +3851,23 @@ async function handleVenueAction(button) {
     case 'provider-application':
       await openProviderApplication();
       break;
+    case 'order-package':
+      if (state.user.role !== 'owner') return toast('الباقات متاحة لأصحاب القاعات.', true);
+      openPackageOrder(button.dataset.id);
+      break;
+    case 'pay-package-order':
+      openPackagePayment(button.dataset.id);
+      break;
+    case 'pay-registration': {
+      const { order } = await api('/api/package-orders', { method: 'POST', body: { kind: 'registration' } });
+      await refresh();
+      openPackagePayment(order.id);
+      break;
+    }
+    case 'cancel-package-order':
+      await api(`/api/package-orders/${encodeURIComponent(button.dataset.id)}/cancel`, { method: 'POST', body: {} });
+      await refresh({ message: 'أُلغي الطلب.' });
+      break;
     case 'edit-provider-categories':
       if (state.user.role !== 'provider') return toast('هذه الصفحة متاحة لمقدمي الخدمات فقط.', true);
       openProviderCategories();
@@ -4304,6 +4444,7 @@ async function bootstrap() {
   if (!state.data) return;
   if (venueId) openLinkedVenue(venueId);
   else if (paymentId) await finishReturnedPayment(paymentId);
+  else openReviewLink();
 }
 
 async function openSession(allowGuest) {

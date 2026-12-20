@@ -1,0 +1,309 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart' hide Text;
+import 'package:url_launcher/url_launcher.dart';
+
+import 'i18n.dart';
+
+import 'api.dart';
+import 'app_state.dart';
+import 'customer_pages.dart';
+import 'format.dart';
+import 'widgets.dart';
+
+const _placements = {'search_top': 'أعلى نتائج البحث', 'search_inline': 'ضمن نتائج البحث', 'offers': 'قسم العروض'};
+
+/// Ads, subscriptions and the registration fee for venue owners and service providers, as on the website.
+class PartnerPackagesTab extends StatelessWidget {
+  const PartnerPackagesTab({super.key, required this.state});
+
+  final AppState state;
+
+  Map<String, dynamic> get _settings => Map<String, dynamic>.from(state.data['packageSettings'] as Map? ?? {});
+
+  String _stateLabel(Map<String, dynamic> order) {
+    if (order['status'] == 'awaiting_payment' && order['payment_status'] == 'pending_review') return 'الإيصال قيد مراجعة الإدارة';
+    if (order['status'] == 'active' && order['kind'] != 'registration') {
+      final today = text(_settings['today']);
+      if (text(order['ends_on']).compareTo(today) < 0) return 'انتهت';
+      if (text(order['starts_on']).compareTo(today) > 0) return 'تبدأ ${order['starts_on']}';
+      return 'تعمل الآن';
+    }
+    return const {'awaiting_payment': 'بانتظار الدفع', 'active': 'مفعّلة', 'cancelled': 'ملغاة', 'rejected': 'مرفوضة'}[order['status']] ??
+        text(order['status']);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = _settings;
+    final owner = state.role == 'owner';
+    final catalog = listOf(state.data['ownerPackages']);
+    final orders = listOf(state.data['packageOrders']);
+    return RefreshIndicator(
+      onRefresh: state.reload,
+      child: ListView(padding: const EdgeInsets.all(16), children: [
+        PageHeading(
+          eyebrow: owner ? 'لأصحاب القاعات' : 'لمقدمي الخدمات',
+          title: owner ? 'الباقات والإعلانات' : 'الباقات والرسوم',
+          detail: 'الدفع بالبطاقة يفعّل الباقة فورًا، والتحويل البنكي بعد مراجعة الإدارة للإيصال.',
+        ),
+        if (settings['registration_due'] == true)
+          Card(
+            color: const Color(0xFFFFF7E6),
+            child: ListTile(
+              leading: const Icon(Icons.verified_user_outlined, color: gold),
+              title: const Text('رسوم التسجيل', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text('تُدفع مرة واحدة قبل ${owner ? 'نشر أول قاعة' : 'تفعيل أول خدمة'}: ${money(settings['registration_fee'])}'),
+              trailing: FilledButton(onPressed: () => _payRegistration(context), child: const Text('ادفع')),
+            ),
+          ),
+        if (owner) ...[
+          const SizedBox(height: 8),
+          const Text('الإعلانات المدفوعة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          ..._offers(context, catalog.where((item) => item['kind'] == 'ad').toList(), 'لا توجد باقات إعلانات متاحة حاليًا.'),
+          const SizedBox(height: 12),
+          const Text('الاشتراكات', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          ..._offers(context, catalog.where((item) => item['kind'] == 'subscription').toList(), 'لا توجد اشتراكات متاحة حاليًا.'),
+        ],
+        const SizedBox(height: 12),
+        const Text('طلباتي', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        if (orders.isEmpty) const EmptyState('لم تطلب أي باقة بعد', icon: Icons.local_offer_outlined),
+        for (final order in orders)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                  '${order['kind'] == 'registration' ? tr('رسوم التسجيل') : text(order['package_name'])}'
+                  '${text(order['venue_name']).isEmpty ? '' : ' · ${order['venue_name']}'}',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text('${money(order['price'], order['currency'])} · ${tr(_stateLabel(order))}', style: const TextStyle(color: muted)),
+                if (order['kind'] != 'registration' && text(order['starts_on']).isNotEmpty)
+                  Text('${order['starts_on']} → ${order['ends_on']}', style: const TextStyle(color: muted)),
+                if (text(order['review_reason']).isNotEmpty) Text(text(order['review_reason']), style: const TextStyle(color: bad)),
+                if (order['status'] == 'awaiting_payment' && order['payment_status'] == 'unpaid')
+                  Wrap(spacing: 8, children: [
+                    FilledButton(onPressed: () => _pay(context, order), child: const Text('ادفع')),
+                    TextButton(
+                      onPressed: () => state.act(
+                        () => state.api.post('/api/package-orders/${Uri.encodeComponent(text(order['id']))}/cancel'),
+                        success: 'أُلغي الطلب.',
+                      ),
+                      child: const Text('إلغاء'),
+                    ),
+                  ]),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  List<Widget> _offers(BuildContext context, List<Map<String, dynamic>> items, String empty) {
+    if (items.isEmpty) return [Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(empty, style: const TextStyle(color: muted)))];
+    return [
+      for (final item in items)
+        Card(
+          child: ListTile(
+            title: Text(text(item['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text([
+              item['kind'] == 'ad'
+                  ? '${tr('إعلان في')} ${tr(_placements[item['placement']] ?? '')}'
+                  : tr('تظهر قاعتك ضمن المميزة وتتقدم في نتائج البحث'),
+              if (text(item['description']).isNotEmpty) text(item['description']),
+              '${money(item['price'])} · ${item['duration_days']} ${tr('يوم')}',
+            ].join('\n')),
+            isThreeLine: true,
+            trailing: FilledButton(onPressed: () => _order(context, item), child: const Text('اطلب')),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _order(BuildContext context, Map<String, dynamic> item) async {
+    final venues = state.venues.where((venue) => venue['owner_id'] == state.user?['id'] && venue['status'] == 'active').toList();
+    if (venues.isEmpty) {
+      state.onMessage?.call('يمكن طلب الباقات لقاعة منشورة فقط.', error: true);
+      return;
+    }
+    final result = await showDialog<Map<String, String>>(context: context, builder: (_) => _OrderDialog(item: item, venues: venues));
+    if (result == null || !context.mounted) return;
+    try {
+      final created = await state.api.post('/api/package-orders', {'package_id': item['id'], ...result});
+      await state.reload();
+      final order = Map<String, dynamic>.from(created['order'] as Map);
+      if (order['status'] == 'active') {
+        state.onMessage?.call('تم تفعيل الباقة.');
+      } else if (context.mounted) {
+        await _pay(context, order);
+      }
+    } on ApiError catch (failure) {
+      state.onMessage?.call(failure.message, error: true);
+    }
+  }
+
+  Future<void> _payRegistration(BuildContext context) async {
+    try {
+      final created = await state.api.post('/api/package-orders', {'kind': 'registration'});
+      await state.reload();
+      if (context.mounted) await _pay(context, Map<String, dynamic>.from(created['order'] as Map));
+    } on ApiError catch (failure) {
+      state.onMessage?.call(failure.message, error: true);
+    }
+  }
+
+  Future<void> _pay(BuildContext context, Map<String, dynamic> order) async {
+    final settings = _settings;
+    final card = settings['card_payments'] == true;
+    final bank = text(settings['bank_iban']).isNotEmpty;
+    if (!card && !bank) {
+      state.onMessage?.call('الدفع غير متاح حاليًا. تواصل مع الإدارة.', error: true);
+      return;
+    }
+    final method = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('${tr('ادفع')} ${money(order['price'], order['currency'])}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          ),
+          if (card)
+            ListTile(
+              leading: const Icon(Icons.credit_card, color: brand),
+              title: const Text('بطاقة عبر ثواني'),
+              subtitle: const Text('تفعيل فوري'),
+              onTap: () => Navigator.pop(context, 'card'),
+            ),
+          if (bank)
+            ListTile(
+              leading: const Icon(Icons.account_balance_outlined, color: brand),
+              title: const Text('تحويل بنكي'),
+              subtitle: Text('${settings['bank_account_name']} · ${settings['bank_name']}\n${settings['bank_iban']}'),
+              isThreeLine: true,
+              onTap: () => Navigator.pop(context, 'bank'),
+            ),
+          const SizedBox(height: 12),
+        ]),
+      ),
+    );
+    if (method == null) return;
+    final id = Uri.encodeComponent(text(order['id']));
+    if (method == 'card') {
+      try {
+        final result = await state.api.post('/api/package-orders/$id/thawani-checkout');
+        if (result['paid'] == true) {
+          await state.reload();
+          state.onMessage?.call('تم الدفع وتفعيل الباقة.');
+          return;
+        }
+        state.pendingPayments.add('package:${order['id']}');
+        final opened = await launchUrl(Uri.parse(text(result['url'])), mode: LaunchMode.inAppBrowserView);
+        if (!opened) {
+          state.pendingPayments.clear();
+          state.onMessage?.call('تعذر فتح صفحة الدفع.', error: true);
+        }
+      } on ApiError catch (failure) {
+        state.onMessage?.call(failure.message, error: true);
+      }
+      return;
+    }
+    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp']);
+    if (picked.isEmpty) return;
+    final file = picked.first;
+    final extension = (file.extension ?? '').toLowerCase();
+    final mime = const {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}[extension];
+    if (mime == null) {
+      state.onMessage?.call('صيغة الإيصال يجب أن تكون JPEG أو PNG أو WebP.', error: true);
+      return;
+    }
+    final bytes = await file.xFile.readAsBytes();
+    if (bytes.length > 10 * 1024 * 1024) {
+      state.onMessage?.call('يجب ألا يتجاوز حجم الإيصال 10 ميغابايت.', error: true);
+      return;
+    }
+    await state.act(
+      () => state.api.post('/api/package-orders/$id/receipt', {'receipt_data_url': 'data:$mime;base64,${base64Encode(bytes)}'}),
+      success: 'أُرسل الإيصال وينتظر مراجعة الإدارة.',
+    );
+  }
+}
+
+class _OrderDialog extends StatefulWidget {
+  const _OrderDialog({required this.item, required this.venues});
+
+  final Map<String, dynamic> item;
+  final List<Map<String, dynamic>> venues;
+
+  @override
+  State<_OrderDialog> createState() => _OrderDialogState();
+}
+
+class _OrderDialogState extends State<_OrderDialog> {
+  late String _venue = text(widget.venues.first['id']);
+  DateTime _start = DateTime.now();
+  late final _title = TextEditingController(text: text(widget.venues.first['name']));
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ad = widget.item['kind'] == 'ad';
+    return AlertDialog(
+      title: Text(text(widget.item['name'])),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          DropdownButtonFormField<String>(
+            initialValue: _venue,
+            decoration: InputDecoration(labelText: tr('القاعة')),
+            items: [for (final venue in widget.venues) DropdownMenuItem(value: text(venue['id']), child: Text(text(venue['name'])))],
+            onChanged: (value) => setState(() => _venue = value ?? _venue),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.event_outlined),
+            label: Text('${tr('تاريخ البداية')}: ${isoDate(_start)}'),
+            onPressed: () async {
+              final now = DateTime.now();
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _start,
+                firstDate: DateTime(now.year, now.month, now.day),
+                lastDate: now.add(const Duration(days: 180)),
+              );
+              if (picked != null) setState(() => _start = picked);
+            },
+          ),
+          if (ad) ...[
+            const SizedBox(height: 12),
+            TextField(controller: _title, maxLength: 120, decoration: InputDecoration(labelText: tr('عنوان الإعلان'))),
+          ],
+          Text(
+            '${money(widget.item['price'])} · ${widget.item['duration_days']} ${tr('يوم')}. '
+            '${tr('إذا دفعت بعد تاريخ البداية تبدأ المدة من يوم الدفع.')}',
+            style: const TextStyle(color: muted, fontSize: 12),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, {
+            'venue_id': _venue,
+            'starts_on': isoDate(_start),
+            if (ad) 'title': _title.text.trim(),
+          }),
+          child: const Text('متابعة للدفع'),
+        ),
+      ],
+    );
+  }
+}

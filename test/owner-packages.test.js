@@ -1,0 +1,326 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRiwaqApp } from '../server.js';
+
+const PASSWORD = 'correct-horse-battery-2026';
+const HOUR = 60 * 60 * 1000;
+
+async function setup(t, options = {}) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ons-release-'));
+  const time = { now: new Date('2030-01-01T06:00:00Z') };
+  const codes = [];
+  const app = await createRiwaqApp({
+    dbPath: path.join(directory, 'test.sqlite3'), uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: 'admin@example.test', adminPassword: PASSWORD, log: () => {}, clock: () => new Date(time.now),
+    verificationCodeSender: async (message) => { codes.push(message); }, ...options,
+  });
+  await new Promise((resolve) => { app.server.listen(0, '127.0.0.1', resolve); });
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  t.after(async () => {
+    await new Promise((resolve) => { app.server.close(resolve); });
+    app.db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const client = () => {
+    const cookies = new Map();
+    let csrf = '';
+    let admin = false;
+    return async (route, body, method = body === undefined ? 'GET' : 'POST') => {
+      if (route === '/api/admin/login') admin = true;
+      const response = await fetch(`${baseUrl}${route}`, {
+        method,
+        headers: {
+          origin: baseUrl, 'content-type': 'application/json', 'x-csrf-token': csrf,
+          cookie: [...cookies].map(([key, value]) => `${key}=${value}`).join('; '),
+          ...(admin ? { 'x-ons-panel': 'admin' } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      for (const cookie of response.headers.getSetCookie()) {
+        const [pair] = cookie.split(';');
+        cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
+      }
+      const data = await response.json();
+      if (data.csrf) csrf = data.csrf;
+      return { status: response.status, body: data };
+    };
+  };
+  const register = async (email, role) => {
+    const request = client();
+    const result = await request('/api/auth/register', { name: 'حساب اختبار', email, password: PASSWORD, role });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    return { request, id: result.body.user.id };
+  };
+  const admin = client();
+  assert.equal((await admin('/api/admin/login', { email: 'admin@example.test', password: PASSWORD })).status, 200);
+  return { app, time, codes, baseUrl, client, register, admin };
+}
+
+function fakeThawani(time = {}) {
+  const sessions = new Map();
+  const payments = new Map();
+  const requests = [];
+  const fetchImpl = async (url, { method, headers, body }) => {
+    requests.push({ url, method, headers });
+    const reply = (status, data) => ({ ok: status < 400, status, json: async () => ({ success: status < 400, data }) });
+    if (fetchImpl.down) throw new Error('offline');
+    const path = new URL(url).pathname;
+    if (method === 'POST' && path.endsWith('/refunds')) {
+      const request = JSON.parse(body);
+      const payment = payments.get(request.payment_id);
+      fetchImpl.refundRequests.push(request);
+      if (fetchImpl.refuseRefund) return { ok: false, status: 400, json: async () => ({ success: false, code: 4300 }) };
+      if (fetchImpl.loseRefund === 'before') throw new Error('timeout');
+      if (payment.refunded) return { ok: false, status: 400, json: async () => ({ success: false, code: 4301 }) };
+      // On the day of the payment Thawani voids it: the whole amount goes back whatever was asked for.
+      const sameDay = payment.paid_at.toISOString().slice(0, 10) === time.now.toISOString().slice(0, 10);
+      const refund = { refund_id: `refund-${payment.payment_id}`, amount: sameDay ? payment.amount : request.amount, status: 'successful' };
+      Object.assign(payment, { refunded: true, refunds: [refund] });
+      if (fetchImpl.loseRefund === 'after') throw new Error('timeout');
+      return reply(200, refund);
+    }
+    if (path.endsWith('/payments')) {
+      const invoice = new URL(url).searchParams.get('checkout_invoice');
+      return reply(200, [...payments.values()].filter((payment) => payment.checkout_invoice === invoice));
+    }
+    if (path.includes('/payments/')) return reply(200, payments.get(path.split('/').at(-1)));
+    if (method === 'POST') {
+      const request = JSON.parse(body);
+      const id = `checkout_${sessions.size + 1}_abcdef`;
+      sessions.set(id, { session_id: id, client_reference_id: request.client_reference_id, payment_status: 'unpaid', invoice: `invoice-${id}`, total_amount: request.products[0].unit_amount, request });
+      return reply(200, sessions.get(id));
+    }
+    if (url.includes('session?')) return reply(200, []);
+    const session = sessions.get(url.split('/').at(-1));
+    return session ? reply(200, session) : reply(404, null);
+  };
+  fetchImpl.refundRequests = [];
+  const pay = (id) => {
+    const session = sessions.get(id);
+    session.payment_status = 'paid';
+    const payment = { payment_id: `payment-${id}`, checkout_invoice: session.invoice, amount: session.total_amount, status: 'Successful', refunded: false, refunds: [], paid_at: new Date(time.now) };
+    payments.set(payment.payment_id, payment);
+    return payment;
+  };
+  return { sessions, payments, requests, fetchImpl, pay };
+}
+
+
+const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+
+/** Thawani in test mode, an owner with a published venue, a customer and a provider. */
+async function packagesSetup(t, options = {}) {
+  const time = {};
+  const thawani = fakeThawani(time);
+  const f = await setup(t, { thawaniFetch: thawani.fetchImpl, thawaniEncryptionKey: ENCRYPTION_KEY, ...options });
+  Object.defineProperty(time, 'now', { get: () => f.time.now });
+  const keys = { public_key: 'public-test-key-123456', secret_key: 'secret-test-key-123456' };
+  assert.equal((await f.admin('/api/admin/thawani/credentials', keys, 'PUT')).status, 200);
+  assert.equal((await f.admin('/api/admin/settings', { thawani_checkout: true }, 'PUT')).status, 200);
+  const owner = await f.register('owner@example.test', 'owner');
+  const customer = await f.register('customer@example.test', 'customer');
+  const venue = f.app.db.prepare("SELECT id,name FROM venues WHERE status='active' LIMIT 1").get();
+  f.app.db.prepare('UPDATE venues SET owner_id=?,deposit=0,packages=? WHERE id=?')
+    .run(owner.id, JSON.stringify([{ name: 'أساسية', price: 100.5, includes: ['القاعة'] }]), venue.id);
+  const order = (id) => f.app.db.prepare('SELECT * FROM package_orders WHERE id=?').get(id);
+  const payByCard = async (who, id) => {
+    const started = await who.request(`/api/package-orders/${id}/thawani-checkout`, {});
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const session = new URL(started.body.url).pathname.split('/').at(-1);
+    assert.match(thawani.sessions.get(session).request.success_url, /\?package_payment=/);
+    thawani.pay(session);
+    await f.app.runDueWork();
+    return session;
+  };
+  return { ...f, thawani, owner, customer, venue, order, payByCard };
+}
+
+const PNG = `data:image/png;base64,${Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).toString('base64')}`;
+
+test('the admin sets ad packages, an owner buys one by card and the ad runs for the paid period', async (t) => {
+  const f = await packagesSetup(t);
+  assert.equal((await f.owner.request('/api/admin/packages', { kind: 'ad', name: 'x', placement: 'search_top', duration_days: 7, price: 5 })).status, 403);
+  assert.equal((await f.admin('/api/admin/packages', { kind: 'ad', name: 'أعلى البحث', placement: 'nowhere', duration_days: 7, price: 5 })).body.code, 'invalid_ad_placement');
+  const created = await f.admin('/api/admin/packages', { kind: 'ad', name: 'أعلى البحث أسبوع', placement: 'search_top', duration_days: 7, price: 12.5 });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const hidden = (await f.admin('/api/admin/packages', { kind: 'ad', name: 'باقة موقوفة', placement: 'offers', duration_days: 3, price: 2, active: false })).body.package;
+
+  const ownerView = (await f.owner.request('/api/bootstrap')).body;
+  assert.deepEqual(ownerView.ownerPackages.map((item) => item.name), ['أعلى البحث أسبوع']);
+  assert.equal(ownerView.packageSettings.card_payments, true);
+  assert.equal((await f.customer.request('/api/bootstrap')).body.ownerPackages, undefined);
+  assert.equal((await f.owner.request('/api/package-orders', { package_id: hidden.id, venue_id: f.venue.id })).status, 404);
+  assert.equal((await f.customer.request('/api/package-orders', { package_id: created.body.package.id, venue_id: f.venue.id })).status, 403);
+
+  const other = f.app.db.prepare("SELECT id FROM venues WHERE status='active' AND id<>? LIMIT 1").get(f.venue.id);
+  assert.equal((await f.owner.request('/api/package-orders', { package_id: created.body.package.id, venue_id: other.id })).status, 403);
+  const ordered = await f.owner.request('/api/package-orders', { package_id: created.body.package.id, venue_id: f.venue.id, title: 'خصم الشتاء' });
+  assert.equal(ordered.status, 201, JSON.stringify(ordered.body));
+  const { id } = ordered.body.order;
+  assert.equal(ordered.body.order.price, 12.5);
+  assert.equal(ordered.body.order.status, 'awaiting_payment');
+
+  // Paid two days later: the owner still gets the whole week from the day of payment.
+  f.time.now = new Date('2030-01-03T06:00:00Z');
+  const session = await f.payByCard(f.owner, id);
+  assert.equal(f.thawani.sessions.get(session).total_amount, 12500);
+  const paid = f.order(id);
+  assert.equal(paid.status, 'active');
+  assert.equal(paid.payment_status, 'paid');
+  assert.deepEqual([paid.starts_on, paid.ends_on], ['2030-01-03', '2030-01-09']);
+  const ad = f.app.db.prepare('SELECT * FROM ads WHERE id=?').get(paid.ad_id);
+  assert.deepEqual([ad.venue_id, ad.placement, ad.title, ad.status], [f.venue.id, 'search_top', 'خصم الشتاء', 'active']);
+  assert.ok((await f.customer.request('/api/bootstrap')).body.ads.some((item) => item.id === ad.id));
+  assert.equal((await f.owner.request(`/api/package-orders/${id}/thawani-verify`, {})).body.paid, true);
+  assert.equal((await f.owner.request(`/api/package-orders/${id}/cancel`, {})).body.code, 'invalid_order_state');
+
+  // The admin can stop it; the ad disappears at once.
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/stop`, { reason: 'محتوى مخالف' })).status, 200);
+  assert.equal(f.app.db.prepare('SELECT 1 FROM ads WHERE id=?').get(ad.id), undefined);
+  assert.equal(f.order(id).status, 'cancelled');
+
+  // A package that was ordered is only switched off; an unused one is deleted.
+  assert.deepEqual((await f.admin(`/api/admin/packages/${created.body.package.id}`, undefined, 'DELETE')).body, { deleted: false });
+  assert.deepEqual((await f.admin(`/api/admin/packages/${hidden.id}`, undefined, 'DELETE')).body, { deleted: true });
+});
+
+test('a subscription paid by bank transfer features the venue and ranks it first, and its receipt stays private', async (t) => {
+  const f = await packagesSetup(t);
+  const plan = (await f.admin('/api/admin/packages', { kind: 'subscription', name: 'اشتراك شهري', duration_days: 30, price: 20 })).body.package;
+  const ordered = await f.owner.request('/api/package-orders', { package_id: plan.id, venue_id: f.venue.id });
+  const { id } = ordered.body.order;
+  assert.equal((await f.owner.request(`/api/package-orders/${id}/receipt`, { receipt_data_url: PNG })).body.code, 'bank_details_missing');
+  const saved = await f.admin('/api/admin/package-settings', { registration_fee: 0, bank_name: 'بنك مسقط', bank_account_name: 'Ons LLC', bank_iban: 'OM810180000001299123456' }, 'PUT');
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal((await f.owner.request('/api/bootstrap')).body.packageSettings.bank_iban, 'OM810180000001299123456');
+  assert.equal((await f.owner.request(`/api/package-orders/${id}/receipt`, { receipt_data_url: 'data:image/png;base64,AAAA' })).body.code, 'invalid_receipt');
+  const uploaded = await f.owner.request(`/api/package-orders/${id}/receipt`, { receipt_data_url: PNG });
+  assert.equal(uploaded.status, 200, JSON.stringify(uploaded.body));
+  assert.equal(uploaded.body.order.payment_status, 'pending_review');
+  const receipt = uploaded.body.order.receipt_path;
+  assert.equal((await fetch(`${f.baseUrl}${receipt}`)).status, 404);
+
+  const customerView = async () => (await f.customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === f.venue.id);
+  assert.equal((await customerView()).promoted, undefined);
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/reject`, { reason: 'المبلغ لم يصل' })).status, 200);
+  assert.equal(f.order(id).payment_status, 'unpaid');
+  await f.owner.request(`/api/package-orders/${id}/receipt`, { receipt_data_url: PNG });
+  assert.equal((await f.admin(`/api/admin/package-orders/${id}/approve`, {})).status, 200);
+  assert.deepEqual([f.order(id).status, f.order(id).payment_method, f.order(id).ends_on], ['active', 'bank_transfer', '2030-01-30']);
+  const featured = await customerView();
+  assert.equal(featured.promoted, true);
+  assert.equal(featured.is_featured, true);
+
+  // Another subscription cannot overlap the running one.
+  assert.equal((await f.owner.request('/api/package-orders', { package_id: plan.id, venue_id: f.venue.id, starts_on: '2030-01-15' })).body.code, 'subscription_overlap');
+  assert.equal((await f.owner.request('/api/package-orders', { package_id: plan.id, venue_id: f.venue.id, starts_on: '2030-01-31' })).status, 201);
+
+  // After the period it ends by itself.
+  f.time.now = new Date('2030-01-31T06:00:00Z');
+  assert.equal((await customerView()).promoted, undefined);
+});
+
+test('the registration fee is paid before the first publication, and the admin can waive it', async (t) => {
+  const f = await packagesSetup(t);
+  assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: -1 }, 'PUT')).body.code, 'invalid_registration_fee');
+  assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: 15, registration_roles: ['provider'] }, 'PUT')).status, 200);
+  // Owners are not charged in this setting, and an owner with a published venue never is.
+  assert.equal((await f.owner.request('/api/bootstrap')).body.packageSettings.registration_due, false);
+
+  const provider = await f.register('provider@example.test', 'provider');
+  await provider.request('/api/provider/categories', { categories: ['photography'] }, 'PUT');
+  const definition = { category: 'photography', name: 'تصوير', description: '', price: 50, start: '17:00', end: '20:00', cancellation_policy: 'non_refundable', cancellation_days: 1 };
+  assert.equal((await provider.request('/api/bootstrap')).body.packageSettings.registration_due, true);
+  const blocked = await provider.request('/api/provider/services', { ...definition, active: true });
+  assert.equal(blocked.status, 402);
+  assert.equal(blocked.body.code, 'registration_fee_required');
+  // A draft service can still be prepared.
+  assert.equal((await provider.request('/api/provider/services', { ...definition, active: false })).status, 201);
+
+  const fee = await provider.request('/api/package-orders', { kind: 'registration' });
+  assert.equal(fee.status, 201, JSON.stringify(fee.body));
+  assert.equal(fee.body.order.price, 15);
+  assert.equal((await provider.request('/api/package-orders', { kind: 'registration' })).body.order.id, fee.body.order.id);
+  await f.payByCard(provider, fee.body.order.id);
+  assert.equal(f.order(fee.body.order.id).payment_status, 'paid');
+  assert.equal((await provider.request('/api/provider/services', { ...definition, active: true })).status, 201);
+  assert.equal((await provider.request('/api/package-orders', { kind: 'registration' })).body.code, 'registration_already_paid');
+
+  const second = await f.register('provider2@example.test', 'provider');
+  await second.request('/api/provider/categories', { categories: ['photography'] }, 'PUT');
+  assert.equal((await f.admin(`/api/admin/users/${second.id}/registration-waiver`, {})).status, 200);
+  assert.equal((await second.request('/api/provider/services', { ...definition, active: true })).status, 201);
+  assert.equal((await f.admin(`/api/admin/users/${second.id}/registration-waiver`, {})).body.code, 'registration_already_paid');
+});
+
+function fakeGraph() {
+  const requests = [];
+  const fetchImpl = async (url, { method, headers, body }) => {
+    requests.push({ url, method, headers, body: body ? JSON.parse(body) : null });
+    const reply = (status, data) => ({ ok: status < 400, status, json: async () => data });
+    if (fetchImpl.reject) return reply(401, { error: { message: 'Invalid OAuth access token.' } });
+    if (method === 'GET') return reply(200, { display_phone_number: '+968 7170 0000', verified_name: 'Ons', id: '1234567890' });
+    return reply(200, { messages: [{ id: 'wamid.test' }] });
+  };
+  return { requests, fetchImpl };
+}
+
+test('only the admin connects WhatsApp, and customers get one review request the day after their event', async (t) => {
+  const graph = fakeGraph();
+  const emails = [];
+  const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl, emailSender: async (message) => { emails.push(message); } });
+  const connection = { phone_number_id: '1234567890', access_token: 'EAAG-test-token-1234567890', template_name: 'ons_review_request', language: 'ar' };
+  assert.equal((await f.owner.request('/api/admin/whatsapp', connection, 'PUT')).status, 403);
+  graph.fetchImpl.reject = true;
+  assert.equal((await f.admin('/api/admin/whatsapp', connection, 'PUT')).body.code, 'whatsapp_rejected');
+  graph.fetchImpl.reject = false;
+  const connected = await f.admin('/api/admin/whatsapp', connection, 'PUT');
+  assert.equal(connected.status, 200, JSON.stringify(connected.body));
+  assert.equal(connected.body.display_phone, '+968 7170 0000');
+  assert.equal(JSON.stringify(connected.body).includes(connection.access_token), false);
+  assert.equal(JSON.stringify((await f.admin('/api/bootstrap')).body.whatsapp).includes(connection.access_token), false);
+  assert.equal(f.app.db.prepare('SELECT ciphertext FROM whatsapp_settings').get().ciphertext.includes('EAAG'), false);
+  // Saving again without the token keeps the stored one.
+  assert.equal((await f.admin('/api/admin/whatsapp', { ...connection, access_token: '' }, 'PUT')).status, 200);
+  assert.equal(graph.requests.at(-1).headers.Authorization, `Bearer ${connection.access_token}`);
+  assert.equal((await f.admin('/api/admin/whatsapp/test', { phone: '91234567' })).status, 200);
+  assert.equal(graph.requests.at(-1).body.to, '96891234567');
+
+  // A paid booking on 3 January: the request goes out on the 4th, from 10:00 Oman time.
+  f.app.db.prepare("UPDATE users SET phone='+96891234567' WHERE email='customer@example.test'").run();
+  const created = await f.customer.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-03', guests: 10, package: 'أساسية' });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const bookingId = created.body.booking.id;
+  assert.equal((await f.owner.request(`/api/bookings/${bookingId}/approve`, {})).status, 200);
+  const started = await f.customer.request(`/api/bookings/${bookingId}/thawani-checkout`, {});
+  f.thawani.pay(new URL(started.body.url).pathname.split('/').at(-1));
+  await f.app.runDueWork();
+  const messages = () => graph.requests.filter((item) => item.body?.type === 'template' && item.body.to === '96891234567' && item.body.template.components[0].parameters[2].text.includes('review='));
+  assert.equal(messages().length, 0);
+  f.time.now = new Date('2030-01-04T05:00:00Z');
+  await f.app.runDueWork();
+  assert.equal(messages().length, 0);
+  f.time.now = new Date('2030-01-04T07:00:00Z');
+  await f.app.runDueWork();
+  assert.equal(messages().length, 1);
+  const [name, venueName, link] = messages()[0].body.template.components[0].parameters.map((item) => item.text);
+  assert.equal(name, 'حساب اختبار');
+  assert.equal(venueName, f.venue.name);
+  assert.match(link, new RegExp(`\\?review=${bookingId}$`));
+  assert.equal(messages()[0].body.template.name, 'ons_review_request');
+  await f.app.runDueWork();
+  assert.equal(messages().length, 1);
+  assert.equal(f.app.db.prepare("SELECT status FROM review_requests WHERE booking_id=?").get(bookingId).status, 'sent');
+
+  // Switched off, the request falls back to email.
+  assert.equal((await f.admin('/api/admin/whatsapp/enabled', { enabled: false }, 'PUT')).status, 200);
+  f.app.db.prepare('DELETE FROM review_requests').run();
+  await f.app.runDueWork();
+  assert.equal(messages().length, 1);
+  assert.ok(emails.some((message) => message.to === 'customer@example.test' && message.text.includes(`review=${bookingId}`)));
+
+  assert.equal((await f.admin('/api/admin/whatsapp', undefined, 'DELETE')).body.connected, false);
+});
