@@ -3938,3 +3938,46 @@ test('owners turn on instant confirmation, sort data is exposed and closed days 
   const closed = await customer.request('/api/bookings', { method: 'POST', body: { venue_id: venue.id, date: day, guests: 10, package: venue.packages[0].name } });
   assert.equal(closed.status, 409);
 });
+
+test('administrators reply to support requests and the customer is notified', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const owner = fixture.client();
+  const customer = fixture.client();
+  const admin = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } })).status, 200);
+  await registerBookingCustomer(customer);
+  assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+
+  const contact = await customer.request('/api/contact', { method: 'POST', body: { message: 'هل يمكن تغيير موعد الحجز بعد الدفع؟' } });
+  assert.equal(contact.status, 201);
+  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
+  const booking = await customer.request('/api/bookings', { method: 'POST', body: { venue_id: venue.id, date: futureDate(15), guests: 10, package: venue.packages[0].name } });
+  assert.equal(booking.status, 201);
+  const ticket = await customer.request(`/api/bookings/${booking.body.booking.id}/support`, { method: 'POST', body: { message: 'أريد معرفة تفاصيل الضيافة المشمولة.' } });
+  assert.equal(ticket.status, 201);
+
+  assert.equal((await customer.request(`/api/support/${contact.body.id}/reply`, { method: 'POST', body: { reply: 'نعم' } })).status, 403);
+  assert.equal((await admin.request(`/api/support/${contact.body.id}/reply`, { method: 'POST', body: { reply: '' } })).status, 400);
+  assert.equal((await admin.request('/api/support/missing/reply', { method: 'POST', body: { reply: 'مرحبًا بك' } })).status, 404);
+
+  // A reply that keeps the message open, then an edited reply that resolves it.
+  const kept = await admin.request(`/api/support/${contact.body.id}/reply`, { method: 'POST', body: { reply: 'نعم، قبل ٧ أيام من الموعد.', resolve: false } });
+  assert.equal(kept.status, 200);
+  assert.equal(kept.body.status, 'open');
+  const edited = await admin.request(`/api/support/${contact.body.id}/reply`, { method: 'POST', body: { reply: 'نعم، قبل ٧ أيام من الموعد عبر الدعم.' } });
+  assert.equal(edited.body.status, 'resolved');
+  const answered = await admin.request(`/api/support/${ticket.body.id}/reply`, { method: 'POST', body: { reply: 'تشمل الباقة الضيافة الأساسية.' } });
+  assert.equal(answered.status, 200);
+
+  const data = (await customer.request('/api/bootstrap')).body;
+  const contactRow = data.supportTickets.find((item) => item.id === contact.body.id);
+  assert.equal(contactRow.reply, 'نعم، قبل ٧ أيام من الموعد عبر الدعم.');
+  assert.equal(contactRow.status, 'resolved');
+  assert.ok(contactRow.replied_at);
+  assert.equal(data.supportTickets.find((item) => item.id === ticket.body.id).reply, 'تشمل الباقة الضيافة الأساسية.');
+  assert.ok(data.notifications.some((item) => item.title === 'ردّ فريق الدعم على رسالتك' && item.detail === 'نعم، قبل ٧ أيام من الموعد عبر الدعم.'));
+  assert.ok(data.notifications.some((item) => item.title === `ردّ فريق الدعم بخصوص الحجز ${booking.body.booking.id}`));
+  const adminRow = (await admin.request('/api/bootstrap')).body.supportTickets.find((item) => item.id === ticket.body.id);
+  assert.equal(adminRow.reply, 'تشمل الباقة الضيافة الأساسية.');
+});

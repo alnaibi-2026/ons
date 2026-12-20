@@ -660,6 +660,12 @@ export function createSchema(db) {
   const blockedDateColumns = new Set(db.prepare('PRAGMA table_info(venue_unavailable_dates)').all().map((column) => column.name));
   if (!blockedDateColumns.has('reason')) db.exec("ALTER TABLE venue_unavailable_dates ADD COLUMN reason TEXT NOT NULL DEFAULT ''");
   if (!blockedDateColumns.has('note')) db.exec("ALTER TABLE venue_unavailable_dates ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+  // The administration's written reply to a support request or contact message.
+  for (const table of ['support_tickets', 'contact_messages']) {
+    const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name));
+    if (!columns.has('reply')) db.exec(`ALTER TABLE ${table} ADD COLUMN reply TEXT NOT NULL DEFAULT ''`);
+    if (!columns.has('replied_at')) db.exec(`ALTER TABLE ${table} ADD COLUMN replied_at TEXT`);
+  }
   let venueNumber = Number(db.prepare(`SELECT MAX(CAST(SUBSTR(venue_number,5) AS INTEGER)) AS number
     FROM venues WHERE venue_number GLOB 'ONS-[0-9]*'`).get().number) || 0;
   const assignVenueNumber = db.prepare('UPDATE venues SET venue_number=? WHERE id=?');

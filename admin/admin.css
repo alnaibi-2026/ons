@@ -287,3 +287,12 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .people-row small { display: block; color: var(--muted); font-size: var(--fs-xs); }
 .people-row input:disabled + span { opacity: .55; }
 .ad-thumb { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; vertical-align: middle; }
+
+/* Support replies */
+.support-reply-row td { border-top: 0; padding-top: 0; }
+.support-reply { padding: 10px 12px; border-inline-start: 3px solid var(--ok, #2f7d4f); border-radius: 8px; background: #f3faf6; white-space: normal; }
+.support-reply strong { margin-inline-end: 8px; font-size: 12px; }
+.support-reply small { color: var(--muted, #83777a); }
+.support-reply p { margin: 4px 0 0; }
+.support-original { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; background: #f7f2f1; }
+.support-original p { margin: 4px 0 0; white-space: pre-wrap; }

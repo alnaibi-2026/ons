@@ -1489,10 +1489,10 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
       ? db.prepare(`SELECT t.*,u.name AS customer FROM support_tickets t JOIN users u ON u.id=t.customer_id WHERE t.customer_id=? ORDER BY t.created_at DESC`).all(user.id)
       : [];
   const contactMessages = user.role === 'admin'
-    ? db.prepare(`SELECT m.id,NULL AS booking_id,m.customer_id,m.message,m.status,m.created_at,m.resolved_at,u.name AS customer
+    ? db.prepare(`SELECT m.id,NULL AS booking_id,m.customer_id,m.message,m.status,m.created_at,m.resolved_at,m.reply,m.replied_at,u.name AS customer
         FROM contact_messages m JOIN users u ON u.id=m.customer_id ORDER BY m.created_at DESC LIMIT 300`).all()
     : user.role === 'customer'
-      ? db.prepare(`SELECT id,NULL AS booking_id,customer_id,message,status,created_at,resolved_at,? AS customer
+      ? db.prepare(`SELECT id,NULL AS booking_id,customer_id,message,status,created_at,resolved_at,reply,replied_at,? AS customer
           FROM contact_messages WHERE customer_id=? ORDER BY created_at DESC`).all(user.name, user.id)
       : [];
   const users = user.role === 'admin'
@@ -5080,6 +5080,28 @@ export async function createRiwaqApp({
         saveAudit(db, user.id, `طلب دعم ${id} للحجز ${booking.id}`);
         return jsonResponse(res, 201, { id });
       }
+    }
+
+    match = pathname.match(/^\/api\/support\/([A-Za-z0-9_-]+)\/reply$/);
+    if (method === 'POST' && match) {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const reply = validateText(body.reply, 'الرد', { min: 2, max: 2000 });
+      const table = db.prepare('SELECT 1 FROM support_tickets WHERE id=?').get(match[1]) ? 'support_tickets'
+        : db.prepare('SELECT 1 FROM contact_messages WHERE id=?').get(match[1]) ? 'contact_messages' : '';
+      httpErrorIf(!table, 404, 'الرسالة غير موجودة.', 'not_found');
+      const now = getNow().toISOString();
+      const resolve = body.resolve !== false;
+      let ticket;
+      dbTransaction(db, () => {
+        db.prepare(`UPDATE ${table} SET reply=?,replied_at=?${resolve ? ",status='resolved',resolved_at=COALESCE(resolved_at,?)" : ''} WHERE id=?`)
+          .run(...(resolve ? [reply, now, now, match[1]] : [reply, now, match[1]]));
+        ticket = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(match[1]);
+        const about = ticket.booking_id ? `بخصوص الحجز ${ticket.booking_id}` : 'على رسالتك';
+        createNotification(db, ticket.customer_id, `ردّ فريق الدعم ${about}`, reply, '', { email: true });
+        saveAudit(db, user.id, `الرد على رسالة الدعم ${match[1]}`);
+      });
+      return jsonResponse(res, 200, { id: ticket.id, reply: ticket.reply, replied_at: ticket.replied_at, status: ticket.status });
     }
 
     match = pathname.match(/^\/api\/support\/([A-Za-z0-9_-]+)\/resolve$/);

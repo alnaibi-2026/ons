@@ -2491,7 +2491,7 @@ function renderSupport() {
 }
 
 function renderCustomerSupport() {
-  return state.data.supportTickets.map((ticket) => `<div class="activity-item"><span class="activity-icon">؟</span><span class="activity-text"><strong>${h(ticket.id)} · ${ticket.booking_id ? `الحجز ${h(ticket.booking_id)}` : 'تواصل عام'}</strong><small>${h(ticket.message)}</small></span><span class="activity-time">${pill(ticket.status)}</span></div>`).join('');
+  return state.data.supportTickets.map((ticket) => `<div class="activity-item"><span class="activity-icon">؟</span><span class="activity-text"><strong>${h(ticket.id)} · ${ticket.booking_id ? `الحجز ${h(ticket.booking_id)}` : 'تواصل عام'}</strong><small>${h(ticket.message)}</small>${ticket.reply ? `<span class="support-answer"><b>ردّ فريق الدعم:</b> ${h(ticket.reply)}</span>` : ''}</span><span class="activity-time">${pill(ticket.status)}</span></div>`).join('');
 }
 
 function renderCustomerBookingsWithSupport() {

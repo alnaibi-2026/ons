@@ -215,6 +215,10 @@ const ENGLISH = {
   'الاسم': 'Name', 'البريد': 'Email', 'الدور': 'Role', 'التسجيل': 'Registered', 'نشط': 'Active',
   'غير نشط': 'Inactive', 'إعادة تعيين كلمة المرور': 'Reset password', 'المعرّف': 'ID',
   'الرسالة': 'Message', 'مفتوحة': 'Open', 'مُعالَجة': 'Resolved', 'تمت المعالجة': 'Resolve',
+  'رد': 'Reply', 'تعديل الرد': 'Edit reply', 'تم الرد': 'Replied', 'ردّ الإدارة': 'Admin reply', 'إرسال الرد': 'Send reply', 'ردّك': 'Your reply',
+  'تواصل عام': 'General enquiry', 'اعتبر الرسالة مُعالَجة بعد الرد': 'Mark the message as resolved after replying',
+  'أُرسل الرد إلى العميل.': 'The reply was sent to the customer.',
+  'يصل الرد للعميل في إشعارات التطبيق وعلى بريده الإلكتروني.': 'The customer gets the reply in app notifications and by email.',
   'لا توجد رسائل.': 'No messages.', 'إعلان جديد': 'New ad', 'العنوان': 'Title', 'الموضع': 'Placement',
   'الفترة': 'Period', 'متوقف': 'Paused', 'متوقفة': 'Paused', 'لا توجد إعلانات.': 'No ads.',
   'تسجيل تحويل': 'Record payout', 'أرصدة أصحاب القاعات': 'Venue owner balances',
@@ -1277,7 +1281,25 @@ function support() {
   const d = state.data;
   return `${head('الدعم والرسائل')}${panel('', table(['المعرّف', 'العميل', 'الرسالة', 'الحالة', ''], d.supportTickets.map((t) =>
     `<tr><td>${h(t.id)}${t.booking_id ? `<small>الحجز ${h(t.booking_id)}</small>` : ''}</td><td>${h(t.customer)}</td><td style="white-space:normal">${h(t.message)}</td>
-     <td>${t.status === 'open' ? pill('مفتوحة', 'warn') : pill('مُعالَجة', 'ok')}</td><td>${t.status === 'open' ? btn('تمت المعالجة', 'resolve-support', { id: t.id }, 'primary') : ''}</td></tr>`), 'لا توجد رسائل.'))}`;
+     <td>${t.status === 'open' ? pill('مفتوحة', 'warn') : pill('مُعالَجة', 'ok')}${t.reply ? pill('تم الرد', 'ok') : ''}</td>
+     <td class="actions">${btn(t.reply ? 'تعديل الرد' : 'رد', 'reply-support', { id: t.id }, t.reply ? '' : 'primary')}${t.status === 'open' ? btn('تمت المعالجة', 'resolve-support', { id: t.id }) : ''}</td></tr>${t.reply
+      ? `<tr class="support-reply-row"><td></td><td colspan="4"><div class="support-reply"><strong>ردّ الإدارة</strong>${t.replied_at ? `<small>${h(String(t.replied_at).slice(0, 16).replace('T', ' '))}</small>` : ''}<p>${h(t.reply)}</p></div></td></tr>` : ''}`), 'لا توجد رسائل.'))}`;
+}
+
+function supportReplyDialog(id) {
+  const t = (state.data.supportTickets || []).find((item) => item.id === id);
+  if (!t) return;
+  openDialog({
+    title: `الرد على ${t.customer}`,
+    submit: 'إرسال الرد',
+    body: `<div class="support-original"><small>${t.booking_id ? `الحجز ${h(t.booking_id)}` : 'تواصل عام'} · ${h(String(t.created_at).slice(0, 10))}</small><p>${h(t.message)}</p></div>
+      ${field({ name: 'reply', label: 'ردّك', type: 'textarea', rows: 6, value: t.reply || '', required: true, placeholder: 'يصل الرد للعميل في إشعارات التطبيق وعلى بريده الإلكتروني.' })}
+      <label class="check"><input type="checkbox" name="resolve" ${t.status === 'open' ? 'checked' : 'checked disabled'} /> <span>اعتبر الرسالة مُعالَجة بعد الرد</span></label>`,
+    onSubmit: async (form) => {
+      await post(`/api/support/${id}/reply`, { reply: String(form.get('reply') || '').trim(), resolve: t.status !== 'open' || form.get('resolve') === 'on' });
+      toast('أُرسل الرد إلى العميل.');
+    },
+  });
 }
 
 function ads() {
@@ -2845,6 +2867,7 @@ const handlers = {
   'b-record-refund': ({ id }) => simpleDialog(thawaniPayment(id) ? 'تسجيل إرجاع يدوي' : 'تسجيل الإرجاع التجريبي', [{ name: 'reference', label: 'مرجع التسجيل', required: true }], (v) => post(`/api/bookings/${id}/record-refund`, { reference: v.reference })),
   'reset-password': ({ id, name }) => simpleDialog(`إعادة تعيين كلمة مرور ${name}`, [{ name: 'password', label: `كلمة المرور الجديدة (${state.data.platformSettings.password_min_length} حرفًا على الأقل)`, type: 'password', required: true }], (v) => post(`/api/admin/users/${id}/password`, { new_password: v.password })),
   'resolve-support': ({ id }) => act(() => post(`/api/support/${id}/resolve`), 'تمت المعالجة.'),
+  'reply-support': ({ id }) => supportReplyDialog(id),
   'new-ad': () => adDialog(null),
   'new-package': () => packageDialog(null),
   'edit-package': ({ id }) => packageDialog(id),

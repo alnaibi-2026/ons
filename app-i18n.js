@@ -353,6 +353,7 @@
     'السعر إلى': 'Max price',
     'ترتيب السعر': 'Sort by price',
     'الترتيب': 'Sort',
+    'ردّ فريق الدعم:': 'Support team reply:',
     'سجّل الدخول بحسابك لإكمال طلب الانضمام.': 'Sign in to your account to finish the application.',
     'انتقل إلى حساب العميل من القائمة لتقديم طلب الانضمام.': 'Switch to your customer account from the menu to apply.',
     'سجّل الدخول بحسابك في أنس، وسيُفتح طلب الانضمام مباشرة.': 'Sign in to your Ons account and the application form will open.',

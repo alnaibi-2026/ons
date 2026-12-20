@@ -1053,3 +1053,4 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .blocked-reason { display: block; color: var(--muted, #6f6a61); font-size: 12px; font-weight: 400; }
 .calendar-event.blocked.reason-external { background: #eef2fb; color: #2c4a8a; }
 .calendar-event.blocked.reason-maintenance { background: #fdf3e3; color: #8a5a12; }
+.support-answer { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #f3faf6; color: var(--ink, #38252d); font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
