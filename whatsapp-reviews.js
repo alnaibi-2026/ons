@@ -3,14 +3,63 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:cr
 import { HttpError } from './http-error.js';
 
 /**
- * WhatsApp review requests through Meta's WhatsApp Cloud API. Only the administrator connects the number; the access token
- * is stored encrypted. The day after an event the customer gets the approved template with three values:
- * {{1}} the customer's name, {{2}} the venue or service, {{3}} the link to rate it. Without WhatsApp the request goes by email.
+ * WhatsApp messages through Meta's WhatsApp Cloud API. Only the administrator connects the number; the access token is
+ * stored encrypted. The administrator edits a library of message templates here, sends each to Meta for approval and
+ * chooses which run automatically: review requests, thanks for a booking, event reminders, package renewal reminders,
+ * and offers sent by hand to the people who agreed to receive them. Review requests go by email when WhatsApp is off.
  */
 
 const GRAPH = 'https://graph.facebook.com/v21.0';
 const SEND_FROM_HOUR = '10:00';
+const SEND_UNTIL_HOUR = '21:00';
 const REVIEW_DAYS = 5;
+const BATCH = 30;
+
+/** What each kind of message is for, and the values it is sent with, in order: {{1}}, {{2}}, ... */
+export const TEMPLATE_PURPOSES = {
+  review: {
+    label: 'طلب تقييم', category: 'UTILITY', automatic: true,
+    when: 'في اليوم التالي للمناسبة، من الساعة 10 صباحًا، مرة واحدة لكل حجز لم يُقيَّم.',
+    variables: ['اسم العميل', 'القاعة أو الخدمة', 'رابط التقييم'],
+    sample: ['سارة', 'قاعة اللؤلؤة', 'https://alaq.site/?review=B-1001'],
+    name: 'ons_review_request',
+    body: 'مرحبًا {{1}}، شكرًا لاختيارك {{2}} عبر أنس.\nيسعدنا تقييمك لتجربتك، ويستغرق دقيقة واحدة من هذا الرابط:\n{{3}}\nرأيك يساعد غيرك على الاختيار.',
+  },
+  thanks: {
+    label: 'شكر بعد تأكيد الحجز', category: 'UTILITY', automatic: true,
+    when: 'بعد تأكيد الحجز ودفعه مباشرة.',
+    variables: ['اسم العميل', 'القاعة أو الخدمة', 'تاريخ المناسبة'],
+    sample: ['سارة', 'قاعة اللؤلؤة', '2027-01-15'],
+    name: 'ons_booking_thanks',
+    body: 'مرحبًا {{1}}، شكرًا لحجزك {{2}} عبر أنس.\nتأكد حجزك ليوم {{3}}، وتجد تفاصيله كاملة في حسابك.\nنتمنى لك مناسبة سعيدة.',
+  },
+  booking_reminder: {
+    label: 'تذكير بموعد المناسبة', category: 'UTILITY', automatic: true,
+    when: 'قبل المناسبة بيوم، من الساعة 10 صباحًا.',
+    variables: ['اسم العميل', 'القاعة أو الخدمة', 'تاريخ المناسبة', 'وقت البداية'],
+    sample: ['سارة', 'قاعة اللؤلؤة', '2027-01-15', '18:00'],
+    name: 'ons_booking_reminder',
+    body: 'مرحبًا {{1}}، نذكّرك بموعد حجزك في {{2}} يوم {{3}} الساعة {{4}}.\nللاستفسار تواصل معنا من حسابك في أنس.',
+  },
+  renewal_reminder: {
+    label: 'تذكير الشريك بتجديد الباقة', category: 'UTILITY', automatic: true,
+    when: 'قبل انتهاء الإعلان أو الاشتراك أو رسوم التسجيل بالمدة المحددة في «الباقات والاشتراكات».',
+    variables: ['اسم الشريك', 'اسم الباقة', 'تاريخ الانتهاء', 'رابط التجديد'],
+    sample: ['أحمد', 'اشتراك شهري', '2027-01-31', 'https://alaq.site/?renew=PO-1'],
+    name: 'ons_renewal_reminder',
+    body: 'مرحبًا {{1}}، تنتهي «{{2}}» في أنس يوم {{3}}.\nجدّدها من هذا الرابط حتى لا يتوقف ظهورك:\n{{4}}\nشكرًا لشراكتك معنا.',
+  },
+  promotion: {
+    label: 'إعلان وعروض', category: 'MARKETING', automatic: false,
+    when: 'يدويًا من هذه الصفحة، فقط لمن وافق على استلام العروض.',
+    variables: ['اسم المستلم'],
+    sample: ['سارة'],
+    name: 'ons_offer',
+    body: 'مرحبًا {{1}}، لدينا في أنس عروض جديدة على القاعات وخدمات المناسبات لهذا الموسم.\nتصفحها الآن من موقع أنس أو تطبيقه.\nلإيقاف هذه الرسائل عدّل إعدادات حسابك.',
+  },
+};
+const AUTOMATIC = Object.keys(TEMPLATE_PURPOSES).filter((purpose) => TEMPLATE_PURPOSES[purpose].automatic);
+const AUDIENCES = { customers: ['customer'], owners: ['owner'], providers: ['provider'], partners: ['owner', 'provider'], all: ['customer', 'owner', 'provider'] };
 
 export function ensureWhatsAppSchema(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_settings (
@@ -31,6 +80,48 @@ export function ensureWhatsAppSchema(db) {
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     PRIMARY KEY (booking_id, kind)
+  );
+  CREATE TABLE IF NOT EXISTS whatsapp_templates (
+    id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    name TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'ar',
+    body TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    enabled_at TEXT NOT NULL DEFAULT '',
+    meta_id TEXT NOT NULL DEFAULT '',
+    meta_status TEXT NOT NULL DEFAULT 'draft',
+    meta_reason TEXT NOT NULL DEFAULT '',
+    submitted_body TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (name, language)
+  );
+  CREATE TABLE IF NOT EXISTS whatsapp_sends (
+    purpose TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    user_id TEXT,
+    template_id TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('queued','sent','failed','skipped')),
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (purpose, ref_id)
+  );
+  CREATE INDEX IF NOT EXISTS whatsapp_sends_queue ON whatsapp_sends(status, created_at) WHERE status='queued';
+  CREATE TABLE IF NOT EXISTS whatsapp_broadcasts (
+    id TEXT PRIMARY KEY,
+    template_id TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    recipients INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS whatsapp_optins (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    opted_in INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
   );`);
 }
 
@@ -41,12 +132,48 @@ const failIf = (condition, status, message, code) => { if (condition) fail(statu
 export function whatsappNumber(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (/^[79]\d{7}$/.test(digits)) return `968${digits}`;
+  if (/^00\d{10,15}$/.test(digits)) return digits.slice(2);
   return /^\d{10,15}$/.test(digits) ? digits : '';
+}
+
+/**
+ * Checks a template body against Meta's rules for the values this purpose is sent with:
+ * {{1}} to {{n}} each used, none missing or extra, no value at the very start or end, and no two values side by side.
+ */
+export function templateProblem(purpose, body) {
+  const definition = TEMPLATE_PURPOSES[purpose];
+  const text = String(body || '');
+  if (text.trim().length < 10) return 'اكتب نص الرسالة.';
+  if (text.length > 1024) return 'نص الرسالة أطول من 1024 حرفًا.';
+  const used = [...text.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((match) => Number(match[1]));
+  const expected = definition.variables.length;
+  for (let number = 1; number <= expected; number += 1) {
+    if (!used.includes(number)) return `أضف {{${number}}} (${definition.variables[number - 1]}) في النص.`;
+  }
+  const extra = used.find((number) => number < 1 || number > expected);
+  if (extra) return `هذا القالب يقبل من {{1}} إلى {{${expected}}} فقط.`;
+  if (/^\s*\{\{/.test(text) || /\}\}\s*$/.test(text)) return 'لا تبدأ الرسالة أو تنتهي بمتغير؛ تشترط Meta وجود نص قبله وبعده.';
+  if (/\}\}\s*\{\{/.test(text)) return 'افصل بين المتغيرات بكلمات؛ لا تضعها متجاورة.';
+  if (/\n{3,}/.test(text)) return 'لا تترك أكثر من سطر فارغ متتالٍ.';
+  return '';
 }
 
 export function createWhatsAppReviews({
   db, getNow, masterKey, fetchImpl = globalThis.fetch, sendEmail, publicUrl, localDateTime, audit, log,
 }) {
+  const newId = (prefix) => `${prefix}-${randomBytes(6).toString('hex').toUpperCase()}`;
+  const stamp = () => getNow().toISOString();
+  const muscat = (now = getNow()) => localDateTime('Asia/Muscat', now);
+  const dayAfter = (isoDate, days) => new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+  // The ready-made templates, added once and then edited by the administrator.
+  for (const [purpose, definition] of Object.entries(TEMPLATE_PURPOSES)) {
+    const id = purpose === 'promotion' ? 'promotion-default' : purpose;
+    db.prepare(`INSERT OR IGNORE INTO whatsapp_templates(id,purpose,name,language,body,enabled,enabled_at,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(id, purpose, definition.name, 'ar', definition.body, purpose === 'review' ? 1 : 0,
+      purpose === 'review' ? stamp() : '', stamp(), stamp());
+  }
+
   function encryptionKey() {
     const key = typeof masterKey === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(masterKey) ? Buffer.from(masterKey, 'base64') : null;
     failIf(!key || key.length !== 32, 503, 'يجب إعداد مفتاح التشفير على الخادم أولًا (نفس مفتاح ثواني).', 'encryption_key_missing');
@@ -68,31 +195,53 @@ export function createWhatsAppReviews({
       fail(503, 'تعذر فتح إعدادات واتساب؛ تحقق من مفتاح التشفير على الخادم.', 'whatsapp_credentials_unavailable');
     }
   }
+  const readQuietly = () => { try { return read(); } catch { return null; } };
+
+  const templateRow = (id) => db.prepare('SELECT * FROM whatsapp_templates WHERE id=?').get(id);
+  const presentTemplate = (row) => ({
+    ...row,
+    enabled: Boolean(row.enabled),
+    label: TEMPLATE_PURPOSES[row.purpose]?.label || row.purpose,
+    category: TEMPLATE_PURPOSES[row.purpose]?.category || 'UTILITY',
+    automatic: Boolean(TEMPLATE_PURPOSES[row.purpose]?.automatic),
+    when: TEMPLATE_PURPOSES[row.purpose]?.when || '',
+    variables: TEMPLATE_PURPOSES[row.purpose]?.variables || [],
+    edited: row.meta_status !== 'draft' && row.submitted_body !== '' && row.submitted_body !== row.body,
+  });
 
   function status() {
     const row = db.prepare('SELECT enabled,display_phone,verified_name,updated_at FROM whatsapp_settings WHERE id=1').get();
-    let settings = null;
-    try { settings = row ? read() : null; } catch { settings = null; }
-    const counts = db.prepare(`SELECT channel,status,COUNT(*) AS count FROM review_requests GROUP BY channel,status`).all();
+    const settings = row ? readQuietly() : null;
+    const counts = db.prepare('SELECT channel,status,COUNT(*) AS count FROM review_requests GROUP BY channel,status').all();
+    const sends = db.prepare('SELECT purpose,status,COUNT(*) AS count FROM whatsapp_sends GROUP BY purpose,status').all();
+    const broadcasts = db.prepare(`SELECT b.*,t.name AS template_name,
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.purpose='promotion' AND s.ref_id LIKE b.id || ':%' AND s.status='sent') AS sent,
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.purpose='promotion' AND s.ref_id LIKE b.id || ':%' AND s.status='failed') AS failed,
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.purpose='promotion' AND s.ref_id LIKE b.id || ':%' AND s.status='queued') AS queued
+      FROM whatsapp_broadcasts b LEFT JOIN whatsapp_templates t ON t.id=b.template_id ORDER BY b.created_at DESC LIMIT 20`).all();
+    const audiences = Object.fromEntries(Object.entries(AUDIENCES).map(([key, roles]) => [key, audience(roles).length]));
     return {
       connected: Boolean(settings),
       enabled: Boolean(row?.enabled),
       display_phone: row?.display_phone || '',
       verified_name: row?.verified_name || '',
-      template_name: settings?.template_name || '',
-      language: settings?.language || 'ar',
       phone_number_id: settings?.phone_number_id || '',
+      waba_id: settings?.waba_id || '',
       updated_at: row?.updated_at || null,
       email_fallback: Boolean(sendEmail),
       sent: counts,
+      sends,
+      broadcasts,
+      audiences,
+      templates: db.prepare('SELECT * FROM whatsapp_templates ORDER BY purpose=\'promotion\', created_at, id').all().map(presentTemplate),
     };
   }
 
-  async function graph(pathname, token, body) {
+  async function graph(pathname, token, body, method = body ? 'POST' : 'GET') {
     let response;
     try {
       response = await fetchImpl(`${GRAPH}/${pathname}`, {
-        method: body ? 'POST' : 'GET',
+        method,
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(10_000),
@@ -102,43 +251,43 @@ export function createWhatsAppReviews({
     }
     const result = await response.json().catch(() => null);
     if (!response.ok) {
-      const reason = String(result?.error?.message || '').replace(/\s+/g, ' ').slice(0, 200);
-      log(`WhatsApp refused ${body ? 'POST' : 'GET'}: HTTP ${response.status}${reason ? `, ${reason}` : ''}`);
+      const reason = String(result?.error?.error_user_msg || result?.error?.message || '').replace(/\s+/g, ' ').slice(0, 200);
+      log(`WhatsApp refused ${method}: HTTP ${response.status}${reason ? `, ${reason}` : ''}`);
       fail(502, `رفضت Meta الطلب${reason ? `: ${reason}` : '.'}`, 'whatsapp_rejected');
     }
     return result;
   }
 
-  /** Checks the number with Meta before saving, so a wrong token or id is caught at once. */
+  /** Checks the number (and the business account, when given) with Meta before saving, so a wrong token or id is caught at once. */
   async function connect(body, actorId) {
-    const current = (() => { try { return read(); } catch { return null; } })();
+    const current = readQuietly();
     const phoneNumberId = String(body.phone_number_id ?? '').trim();
     failIf(!/^\d{5,30}$/.test(phoneNumberId), 400, 'معرّف رقم الهاتف (Phone number ID) أرقام فقط.', 'invalid_phone_number_id');
+    const wabaId = String(body.waba_id ?? current?.waba_id ?? '').trim();
+    failIf(wabaId && !/^\d{5,30}$/.test(wabaId), 400, 'معرّف حساب واتساب للأعمال (WhatsApp Business Account ID) أرقام فقط.', 'invalid_waba_id');
     const token = String(body.access_token ?? '').trim() || current?.access_token || '';
     failIf(!/^[A-Za-z0-9_\-.|]{20,1000}$/.test(token), 400, 'أدخل رمز الوصول الدائم (Access token).', 'invalid_access_token');
-    const templateName = String(body.template_name ?? '').trim();
-    failIf(!/^[a-z0-9_]{1,512}$/.test(templateName), 400, 'اسم القالب بأحرف إنجليزية صغيرة وأرقام وشرطة سفلية فقط.', 'invalid_template_name');
-    const language = String(body.language ?? 'ar').trim();
-    failIf(!/^[a-z]{2}(?:_[A-Z]{2})?$/.test(language), 400, 'رمز لغة القالب غير صالح (مثل ar أو en_US).', 'invalid_template_language');
     const info = await graph(`${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name`, token);
+    if (wabaId) await graph(`${encodeURIComponent(wabaId)}?fields=id,name`, token);
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify({
-      phone_number_id: phoneNumberId, access_token: token, template_name: templateName, language,
-    }), 'utf8'), cipher.final()]);
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ phone_number_id: phoneNumberId, waba_id: wabaId, access_token: token }), 'utf8'),
+      cipher.final()]);
     db.prepare(`INSERT INTO whatsapp_settings(id,iv,tag,ciphertext,enabled,display_phone,verified_name,updated_at)
       VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET iv=excluded.iv,tag=excluded.tag,ciphertext=excluded.ciphertext,
       enabled=excluded.enabled,display_phone=excluded.display_phone,verified_name=excluded.verified_name,updated_at=excluded.updated_at`)
       .run(iv.toString('base64'), cipher.getAuthTag().toString('base64'), ciphertext.toString('base64'), body.enabled === false ? 0 : 1,
-        String(info?.display_phone_number || '').slice(0, 40), String(info?.verified_name || '').slice(0, 120), getNow().toISOString());
+        String(info?.display_phone_number || '').slice(0, 40), String(info?.verified_name || '').slice(0, 120), stamp());
     audit(db, actorId, `ربط رقم واتساب ${info?.display_phone_number || phoneNumberId}`);
+    // Templates the administrator already made in WhatsApp Manager with the same names are picked up at once.
+    if (wabaId) await syncTemplates().catch((error) => log(`WhatsApp template sync failed: ${error.code || error.message}`));
     return status();
   }
 
   function setEnabled(enabled, actorId) {
-    const changed = db.prepare('UPDATE whatsapp_settings SET enabled=?,updated_at=? WHERE id=1').run(enabled ? 1 : 0, getNow().toISOString());
+    const changed = db.prepare('UPDATE whatsapp_settings SET enabled=?,updated_at=? WHERE id=1').run(enabled ? 1 : 0, stamp());
     failIf(!changed.changes, 409, 'اربط رقم واتساب أولًا.', 'whatsapp_not_connected');
-    audit(db, actorId, `${enabled ? 'تشغيل' : 'إيقاف'} رسائل التقييم عبر واتساب`);
+    audit(db, actorId, `${enabled ? 'تشغيل' : 'إيقاف'} رسائل واتساب`);
     return status();
   }
 
@@ -148,35 +297,211 @@ export function createWhatsAppReviews({
     return status();
   }
 
-  async function sendTemplate(settings, to, values) {
+  // ---------- templates ----------
+
+  function requireConnection({ business = false } = {}) {
+    const settings = read();
+    failIf(!settings, 409, 'اربط رقم واتساب أولًا.', 'whatsapp_not_connected');
+    failIf(business && !settings.waba_id, 409, 'أضف معرّف حساب واتساب للأعمال (WABA ID) في «تعديل الربط» أولًا.', 'waba_id_missing');
+    return settings;
+  }
+
+  function saveTemplate(id, body, actorId) {
+    const existing = id ? templateRow(id) : null;
+    failIf(id && !existing, 404, 'القالب غير موجود.', 'not_found');
+    const purpose = existing?.purpose || 'promotion';
+    const name = String(body.name ?? existing?.name ?? '').trim();
+    failIf(!/^[a-z][a-z0-9_]{0,511}$/.test(name), 400, 'اسم القالب بأحرف إنجليزية صغيرة وأرقام وشرطة سفلية فقط، ويبدأ بحرف.', 'invalid_template_name');
+    const language = String(body.language ?? existing?.language ?? 'ar').trim();
+    failIf(!/^[a-z]{2}(?:_[A-Z]{2})?$/.test(language), 400, 'رمز لغة القالب غير صالح (مثل ar أو en_US).', 'invalid_template_language');
+    const text = String(body.body ?? existing?.body ?? '').replace(/\r\n/g, '\n').trim();
+    const problem = templateProblem(purpose, text);
+    failIf(problem, 400, problem, 'invalid_template_body');
+    const clash = db.prepare('SELECT id FROM whatsapp_templates WHERE name=? AND language=? AND id<>?').get(name, language, existing?.id || '');
+    failIf(clash, 409, 'يوجد قالب آخر بالاسم واللغة نفسيهما.', 'template_name_taken');
+    const enabled = TEMPLATE_PURPOSES[purpose].automatic && typeof body.enabled === 'boolean' ? body.enabled : Boolean(existing?.enabled);
+    const now = stamp();
+    if (!existing) {
+      const newTemplateId = newId('TPL');
+      db.prepare(`INSERT INTO whatsapp_templates(id,purpose,name,language,body,enabled,created_at,updated_at) VALUES(?,?,?,?,?,0,?,?)`)
+        .run(newTemplateId, purpose, name, language, text, now, now);
+      audit(db, actorId, `إنشاء قالب واتساب ${name}`);
+      return presentTemplate(templateRow(newTemplateId));
+    }
+    // Meta never renames a template: a new name or language is a new template there.
+    const renamed = name !== existing.name || language !== existing.language;
+    db.prepare(`UPDATE whatsapp_templates SET name=?,language=?,body=?,enabled=?,enabled_at=?,
+      meta_id=?,meta_status=?,meta_reason=?,submitted_body=?,updated_at=? WHERE id=?`)
+      .run(name, language, text, enabled ? 1 : 0, enabled && !existing.enabled ? now : existing.enabled_at,
+        renamed ? '' : existing.meta_id, renamed ? 'draft' : existing.meta_status, renamed ? '' : existing.meta_reason,
+        renamed ? '' : existing.submitted_body, now, existing.id);
+    audit(db, actorId, `تعديل قالب واتساب ${name}`);
+    return presentTemplate(templateRow(existing.id));
+  }
+
+  function setTemplateEnabled(id, enabled, actorId) {
+    const existing = templateRow(id);
+    failIf(!existing, 404, 'القالب غير موجود.', 'not_found');
+    failIf(!TEMPLATE_PURPOSES[existing.purpose].automatic, 400, 'قوالب الإعلانات تُرسل يدويًا فقط.', 'manual_template');
+    db.prepare('UPDATE whatsapp_templates SET enabled=?,enabled_at=?,updated_at=? WHERE id=?')
+      .run(enabled ? 1 : 0, enabled && !existing.enabled ? stamp() : existing.enabled_at, stamp(), id);
+    audit(db, actorId, `${enabled ? 'تشغيل' : 'إيقاف'} الإرسال التلقائي لقالب ${existing.name}`);
+    return presentTemplate(templateRow(id));
+  }
+
+  function deleteTemplate(id, actorId) {
+    const existing = templateRow(id);
+    failIf(!existing, 404, 'القالب غير موجود.', 'not_found');
+    failIf(existing.purpose !== 'promotion', 400, 'القوالب الأساسية تُعدَّل أو تُوقف ولا تُحذف.', 'template_required');
+    failIf(db.prepare('SELECT COUNT(*) AS count FROM whatsapp_templates WHERE purpose=\'promotion\'').get().count <= 1, 409,
+      'أبقِ قالب إعلان واحدًا على الأقل.', 'template_required');
+    db.prepare('DELETE FROM whatsapp_templates WHERE id=?').run(id);
+    audit(db, actorId, `حذف قالب واتساب ${existing.name}`);
+    return { deleted: true };
+  }
+
+  /** Sends the template to Meta for approval, or its new text when Meta already has it. */
+  async function submitTemplate(id, actorId) {
+    const settings = requireConnection({ business: true });
+    const existing = templateRow(id);
+    failIf(!existing, 404, 'القالب غير موجود.', 'not_found');
+    const definition = TEMPLATE_PURPOSES[existing.purpose];
+    const components = [{ type: 'BODY', text: existing.body, example: { body_text: [definition.sample] } }];
+    let metaId = existing.meta_id;
+    let metaStatus = 'PENDING';
+    if (metaId) {
+      await graph(encodeURIComponent(metaId), settings.access_token, { components });
+    } else {
+      const created = await graph(`${encodeURIComponent(settings.waba_id)}/message_templates`, settings.access_token, {
+        name: existing.name, language: existing.language, category: definition.category, components,
+      });
+      metaId = String(created?.id || '');
+      metaStatus = String(created?.status || 'PENDING').toUpperCase();
+    }
+    db.prepare(`UPDATE whatsapp_templates SET meta_id=?,meta_status=?,meta_reason='',submitted_body=body,updated_at=? WHERE id=?`)
+      .run(metaId, metaStatus, stamp(), id);
+    audit(db, actorId, `إرسال قالب واتساب ${existing.name} لاعتماد Meta`);
+    return presentTemplate(templateRow(id));
+  }
+
+  /** Reads every template's approval state from Meta. */
+  async function syncTemplates() {
+    const settings = requireConnection({ business: true });
+    const found = [];
+    let next = `${encodeURIComponent(settings.waba_id)}/message_templates?fields=id,name,status,language,rejected_reason&limit=200`;
+    for (let page = 0; next && page < 5; page += 1) {
+      const result = await graph(next, settings.access_token);
+      found.push(...(Array.isArray(result?.data) ? result.data : []));
+      const after = result?.paging?.cursors?.after;
+      next = result?.paging?.next && after
+        ? `${encodeURIComponent(settings.waba_id)}/message_templates?fields=id,name,status,language,rejected_reason&limit=200&after=${encodeURIComponent(after)}` : '';
+    }
+    for (const row of db.prepare('SELECT * FROM whatsapp_templates').all()) {
+      const match = found.find((item) => item.name === row.name && item.language === row.language);
+      if (!match) {
+        if (row.meta_status !== 'draft') db.prepare("UPDATE whatsapp_templates SET meta_status='missing',meta_id='',updated_at=? WHERE id=?").run(stamp(), row.id);
+        continue;
+      }
+      const reason = match.rejected_reason && match.rejected_reason !== 'NONE' ? String(match.rejected_reason).slice(0, 200) : '';
+      db.prepare(`UPDATE whatsapp_templates SET meta_id=?,meta_status=?,meta_reason=?,
+        submitted_body=CASE WHEN submitted_body='' THEN body ELSE submitted_body END,updated_at=? WHERE id=?`)
+        .run(String(match.id || ''), String(match.status || '').toUpperCase().slice(0, 30), reason, stamp(), row.id);
+    }
+    return status();
+  }
+
+  async function sendTemplate(settings, template, to, values) {
     return graph(`${encodeURIComponent(settings.phone_number_id)}/messages`, settings.access_token, {
       messaging_product: 'whatsapp',
       to,
       type: 'template',
       template: {
-        name: settings.template_name,
-        language: { code: settings.language },
-        components: [{ type: 'body', parameters: values.map((value) => ({ type: 'text', text: String(value).slice(0, 300) })) }],
+        name: template.name,
+        language: { code: template.language },
+        components: [{ type: 'body', parameters: values.map((value) => ({ type: 'text', text: String(value ?? '').slice(0, 300) || '-' })) }],
       },
     });
   }
 
-  async function sendTest(phone, actorId) {
-    const settings = read();
-    failIf(!settings, 409, 'اربط رقم واتساب أولًا.', 'whatsapp_not_connected');
+  async function sendTest(phone, templateId, actorId) {
+    const settings = requireConnection();
+    const template = templateRow(templateId || 'review');
+    failIf(!template, 404, 'القالب غير موجود.', 'not_found');
     const to = whatsappNumber(phone);
     failIf(!to, 400, 'أدخل رقم هاتف صحيحًا للتجربة.', 'invalid_phone');
-    await sendTemplate(settings, to, ['عميل أنس', 'قاعة تجريبية', `${publicUrl()}/`]);
-    audit(db, actorId, 'إرسال رسالة واتساب تجريبية');
+    await sendTemplate(settings, template, to, TEMPLATE_PURPOSES[template.purpose].sample);
+    audit(db, actorId, `إرسال رسالة واتساب تجريبية (${template.name})`);
     return { ok: true };
   }
 
+  // ---------- offers ----------
+
+  function audience(roles) {
+    return db.prepare(`SELECT u.id,u.name,u.phone FROM users u JOIN whatsapp_optins o ON o.user_id=u.id AND o.opted_in=1
+      WHERE u.active=1 AND u.role IN (${roles.map(() => '?').join(',')}) AND u.phone<>''`).all(...roles)
+      .filter((user) => whatsappNumber(user.phone));
+  }
+
+  function broadcast(id, body, actorId) {
+    requireConnection();
+    const template = templateRow(id);
+    failIf(!template || template.purpose !== 'promotion', 404, 'اختر قالب إعلان.', 'not_found');
+    failIf(template.meta_status !== 'APPROVED', 409, 'لم تعتمد Meta هذا القالب بعد. أرسله للاعتماد ثم حدّث الحالة.', 'template_not_approved');
+    const roles = AUDIENCES[body.audience];
+    failIf(!roles, 400, 'اختر من تصلهم الرسالة.', 'invalid_audience');
+    const recipients = audience(roles);
+    failIf(!recipients.length, 409, 'لا يوجد في هذه الفئة من وافق على استلام العروض ولديه رقم هاتف.', 'empty_audience');
+    const broadcastId = newId('WB');
+    const now = stamp();
+    const queue = db.prepare(`INSERT INTO whatsapp_sends(purpose,ref_id,user_id,template_id,phone,status,created_at,updated_at)
+      VALUES('promotion',?,?,?,?,'queued',?,?)`);
+    db.exec('BEGIN');
+    try {
+      db.prepare('INSERT INTO whatsapp_broadcasts(id,template_id,audience,recipients,created_by,created_at) VALUES(?,?,?,?,?,?)')
+        .run(broadcastId, template.id, body.audience, recipients.length, actorId, now);
+      for (const user of recipients) queue.run(`${broadcastId}:${user.id}`, user.id, template.id, whatsappNumber(user.phone), now, now);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    audit(db, actorId, `حملة واتساب ${template.name} إلى ${recipients.length} مستلم`);
+    return { id: broadcastId, recipients: recipients.length };
+  }
+
+  function setOptIn(user, enabled) {
+    failIf(!user || user.is_guest, 401, 'سجّل الدخول أولًا.', 'registration_required');
+    db.prepare(`INSERT INTO whatsapp_optins(user_id,opted_in,updated_at) VALUES(?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET opted_in=excluded.opted_in,updated_at=excluded.updated_at`).run(user.id, enabled ? 1 : 0, stamp());
+    if (!enabled) {
+      db.prepare("UPDATE whatsapp_sends SET status='skipped',detail='opted out',updated_at=? WHERE user_id=? AND status='queued'").run(stamp(), user.id);
+    }
+    audit(db, user.id, `${enabled ? 'الموافقة على' : 'إيقاف'} عروض واتساب`);
+    return { whatsapp_offers: Boolean(enabled) };
+  }
+
+  const optedIn = (userId) => Boolean(db.prepare('SELECT opted_in FROM whatsapp_optins WHERE user_id=?').get(userId)?.opted_in);
+
+  // ---------- automatic messages ----------
+
   const reviewLink = (kind, id) => `${publicUrl()}/?review=${kind === 'service' ? 'service:' : ''}${encodeURIComponent(id)}`;
 
+  /** A template that may go out by itself: switched on and approved by Meta. */
+  const automaticTemplate = (purpose) => {
+    const row = templateRow(purpose);
+    return row?.enabled && row.meta_status === 'APPROVED' ? row : null;
+  };
+
+  const bookingQuery = (where) => `SELECT b.id,b.date,b.start,b.updated_at,'venue' AS kind,u.id AS user_id,u.name AS customer_name,u.email,u.phone,
+      v.name AS item_name FROM bookings b JOIN users u ON u.id=b.customer_id JOIN venues v ON v.id=b.venue_id
+      WHERE b.status='confirmed' AND b.payment_status='paid' AND u.active=1 AND ${where}
+    UNION ALL SELECT b.id,b.date,b.start,b.updated_at,'service' AS kind,u.id AS user_id,u.name AS customer_name,u.email,u.phone,
+      s.name AS item_name FROM service_bookings b JOIN users u ON u.id=b.customer_id JOIN provider_services s ON s.id=b.service_id
+      WHERE b.status='confirmed' AND b.payment_status='paid' AND u.active=1 AND ${where}`;
+
   /** Bookings that ended yesterday or earlier, still inside the review window, with no review and no request yet. */
-  function dueRequests(now) {
-    const today = localDateTime('Asia/Muscat', now).slice(0, 10);
-    const earliest = new Date(Date.parse(`${today}T00:00:00Z`) - (REVIEW_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
+  function dueReviews(today) {
+    const earliest = dayAfter(today, -(REVIEW_DAYS - 1));
     const venues = db.prepare(`SELECT b.id,b.date,'venue' AS kind,u.name AS customer_name,u.email,u.phone,v.name AS item_name
       FROM bookings b JOIN users u ON u.id=b.customer_id JOIN venues v ON v.id=b.venue_id
       LEFT JOIN reviews r ON r.booking_id=b.id
@@ -192,48 +517,142 @@ export function createWhatsAppReviews({
     return [...venues, ...services];
   }
 
+  async function sendReviews(whatsapp, today) {
+    const template = templateRow('review');
+    if (!template?.enabled) return;
+    const usable = whatsapp && template.meta_status === 'APPROVED' ? template : null;
+    const record = db.prepare('INSERT OR IGNORE INTO review_requests(booking_id,kind,channel,status,detail,created_at) VALUES(?,?,?,?,?,?)');
+    for (const item of dueReviews(today)) {
+      const link = reviewLink(item.kind, item.id);
+      const to = whatsappNumber(item.phone);
+      // Claimed first, so a restart or a parallel run never sends twice.
+      if (!record.run(item.id, item.kind, usable && to ? 'whatsapp' : 'email', 'sent', '', stamp()).changes) continue;
+      try {
+        if (usable && to) {
+          await sendTemplate(whatsapp, usable, to, [item.customer_name || 'عميلنا', item.item_name, link]);
+        } else if (sendEmail && item.email) {
+          await sendEmail({
+            to: item.email,
+            subject: `كيف كانت تجربتك مع ${item.item_name}؟`,
+            text: `مرحبًا ${item.customer_name || ''}،\n\nشكرًا لحجزك ${item.item_name} عبر أنس. رأيك يساعد غيرك على الاختيار، ويستغرق دقيقة واحدة:\n${link}\n\nيمكنك التقييم خلال خمسة أيام من موعد المناسبة.\n\nفريق أنس`,
+          });
+        } else {
+          db.prepare("UPDATE review_requests SET status='skipped',channel='',detail='no channel' WHERE booking_id=? AND kind=?").run(item.id, item.kind);
+        }
+      } catch (error) {
+        db.prepare("UPDATE review_requests SET status='failed',detail=? WHERE booking_id=? AND kind=?")
+          .run(String(error.code || error.message).slice(0, 200), item.id, item.kind);
+        log(`Review request for ${item.kind} ${item.id} failed: ${error.code || error.message}`);
+      }
+    }
+  }
+
+  /** Claims one message, sends it and records the outcome. A message already claimed is never sent again. */
+  async function deliver(settings, template, purpose, refId, userId, phone, values) {
+    const to = whatsappNumber(phone);
+    const now = stamp();
+    const claimed = db.prepare(`INSERT OR IGNORE INTO whatsapp_sends(purpose,ref_id,user_id,template_id,phone,status,detail,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(purpose, refId, userId, template.id, to, to ? 'sent' : 'skipped', to ? '' : 'no phone', now, now);
+    if (!claimed.changes || !to) return;
+    try {
+      await sendTemplate(settings, template, to, values);
+    } catch (error) {
+      db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose=? AND ref_id=?")
+        .run(String(error.code || error.message).slice(0, 200), stamp(), purpose, refId);
+      log(`WhatsApp ${purpose} for ${refId} failed: ${error.code || error.message}`);
+    }
+  }
+
+  const unsent = (purpose, refId) => !db.prepare('SELECT 1 FROM whatsapp_sends WHERE purpose=? AND ref_id=?').get(purpose, refId);
+
+  async function sendThanks(settings) {
+    const template = automaticTemplate('thanks');
+    if (!template) return;
+    const today = muscat().slice(0, 10);
+    // Only bookings confirmed after the template was switched on, so turning it on never thanks old bookings.
+    const rows = db.prepare(`${bookingQuery('b.date>=? AND b.updated_at>=?')} LIMIT 60`).all(today, template.enabled_at, today, template.enabled_at);
+    for (const item of rows.filter((row) => unsent('thanks', `${row.kind}:${row.id}`)).slice(0, BATCH)) {
+      await deliver(settings, template, 'thanks', `${item.kind}:${item.id}`, item.user_id, item.phone, [item.customer_name || 'عميلنا', item.item_name, item.date]);
+    }
+  }
+
+  async function sendBookingReminders(settings, today) {
+    const template = automaticTemplate('booking_reminder');
+    if (!template) return;
+    const tomorrow = dayAfter(today, 1);
+    const rows = db.prepare(`${bookingQuery('b.date=?')} LIMIT 200`).all(tomorrow, tomorrow);
+    for (const item of rows.filter((row) => unsent('booking_reminder', `${row.kind}:${row.id}`)).slice(0, BATCH)) {
+      await deliver(settings, template, 'booking_reminder', `${item.kind}:${item.id}`, item.user_id, item.phone,
+        [item.customer_name || 'عميلنا', item.item_name, item.date, item.start || '-']);
+    }
+  }
+
+  async function sendRenewalReminders(settings, today) {
+    const template = automaticTemplate('renewal_reminder');
+    if (!template) return;
+    const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='package_orders'").get();
+    if (!exists) return;
+    const reminderDays = Number(JSON.parse(db.prepare("SELECT value FROM platform_settings WHERE key='owner_packages'").get()?.value || '{}')
+      .renewal_reminder_days) || 7;
+    const rows = db.prepare(`SELECT o.id,o.kind,o.package_name,o.ends_on,u.id AS user_id,u.name,u.phone FROM package_orders o
+      JOIN users u ON u.id=o.owner_id WHERE o.status='active' AND o.ends_on<>'' AND o.ends_on>=? AND o.ends_on<=? AND u.active=1
+      AND NOT EXISTS (SELECT 1 FROM package_orders r WHERE r.renews_order_id=o.id AND r.status='active') LIMIT 100`)
+      .all(today, dayAfter(today, reminderDays));
+    for (const item of rows.filter((row) => unsent('renewal_reminder', row.id)).slice(0, BATCH)) {
+      await deliver(settings, template, 'renewal_reminder', item.id, item.user_id, item.phone,
+        [item.name || 'شريكنا', item.kind === 'registration' ? 'رسوم التسجيل' : item.package_name, item.ends_on, `${publicUrl()}/?renew=${encodeURIComponent(item.id)}`]);
+    }
+  }
+
+  async function sendQueuedOffers(settings) {
+    const rows = db.prepare(`SELECT s.*,u.name,u.active,o.opted_in,t.name AS template_name,t.language,t.meta_status FROM whatsapp_sends s
+      JOIN users u ON u.id=s.user_id LEFT JOIN whatsapp_optins o ON o.user_id=s.user_id LEFT JOIN whatsapp_templates t ON t.id=s.template_id
+      WHERE s.purpose='promotion' AND s.status='queued' ORDER BY s.created_at LIMIT ?`).all(BATCH);
+    for (const item of rows) {
+      const mark = (state, detail = '') => db.prepare('UPDATE whatsapp_sends SET status=?,detail=?,updated_at=? WHERE purpose=? AND ref_id=? AND status=\'queued\'')
+        .run(state, detail, stamp(), 'promotion', item.ref_id);
+      if (!item.active || !item.opted_in) { mark('skipped', 'opted out'); continue; }
+      if (item.meta_status !== 'APPROVED') { mark('skipped', 'template not approved'); continue; }
+      // Claimed before sending, so a restart never sends the same offer twice.
+      if (!mark('sent').changes) continue;
+      try {
+        await sendTemplate(settings, { name: item.template_name, language: item.language }, item.phone, [item.name || 'عميلنا']);
+      } catch (error) {
+        db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose='promotion' AND ref_id=?")
+          .run(String(error.code || error.message).slice(0, 200), stamp(), item.ref_id);
+      }
+    }
+  }
+
   let running = false;
   async function run() {
     if (running) return;
-    const now = getNow();
-    // Never at night: requests go out from ten in the morning, Oman time.
-    if (localDateTime('Asia/Muscat', now).slice(11, 16) < SEND_FROM_HOUR) return;
+    const local = muscat();
+    // Never at night: messages go out between ten in the morning and nine in the evening, Oman time.
+    const clock = local.slice(11, 16);
+    if (clock < SEND_FROM_HOUR || clock >= SEND_UNTIL_HOUR) return;
+    const today = local.slice(0, 10);
     running = true;
     try {
       let settings = null;
       try { settings = read(); } catch (error) { log(`WhatsApp settings unavailable: ${error.code || error.message}`); }
       const whatsapp = settings?.enabled ? settings : null;
-      const record = db.prepare(`INSERT OR IGNORE INTO review_requests(booking_id,kind,channel,status,detail,created_at) VALUES(?,?,?,?,?,?)`);
-      for (const item of dueRequests(now)) {
-        const link = reviewLink(item.kind, item.id);
-        const to = whatsappNumber(item.phone);
-        const stamp = getNow().toISOString();
-        // Claimed first, so a restart or a parallel run never sends twice.
-        if (!record.run(item.id, item.kind, whatsapp && to ? 'whatsapp' : 'email', 'sent', '', stamp).changes) continue;
-        try {
-          if (whatsapp && to) {
-            await sendTemplate(whatsapp, to, [item.customer_name || 'عميلنا', item.item_name, link]);
-          } else if (sendEmail && item.email) {
-            await sendEmail({
-              to: item.email,
-              subject: `كيف كانت تجربتك مع ${item.item_name}؟`,
-              text: `مرحبًا ${item.customer_name || ''}،\n\nشكرًا لحجزك ${item.item_name} عبر أنس. رأيك يساعد غيرك على الاختيار، ويستغرق دقيقة واحدة:\n${link}\n\nيمكنك التقييم خلال خمسة أيام من موعد المناسبة.\n\nفريق أنس`,
-            });
-          } else {
-            db.prepare("UPDATE review_requests SET status='skipped',channel='',detail='no channel' WHERE booking_id=? AND kind=?").run(item.id, item.kind);
-          }
-        } catch (error) {
-          db.prepare("UPDATE review_requests SET status='failed',detail=? WHERE booking_id=? AND kind=?")
-            .run(String(error.code || error.message).slice(0, 200), item.id, item.kind);
-          log(`Review request for ${item.kind} ${item.id} failed: ${error.code || error.message}`);
-        }
-      }
+      await sendReviews(whatsapp, today);
+      if (!whatsapp) return;
+      await sendThanks(whatsapp);
+      await sendBookingReminders(whatsapp, today);
+      await sendRenewalReminders(whatsapp, today);
+      await sendQueuedOffers(whatsapp);
     } finally {
       running = false;
     }
   }
 
   async function handle({ method, pathname, user, readBody }) {
+    if (pathname === '/api/account/whatsapp-offers' && method === 'PUT') {
+      const body = await readBody();
+      return { status: 200, body: setOptIn(user, body.enabled === true) };
+    }
     if (!pathname.startsWith('/api/admin/whatsapp')) return null;
     failIf(!user || user.role !== 'admin', 403, 'لا تملك صلاحية تنفيذ هذا الإجراء.', 'forbidden');
     if (pathname === '/api/admin/whatsapp' && method === 'GET') return { status: 200, body: status() };
@@ -245,10 +664,24 @@ export function createWhatsAppReviews({
     }
     if (pathname === '/api/admin/whatsapp/test' && method === 'POST') {
       const body = await readBody();
-      return { status: 200, body: await sendTest(body.phone, user.id) };
+      return { status: 200, body: await sendTest(body.phone, body.template_id, user.id) };
     }
+    if (pathname === '/api/admin/whatsapp/templates/sync' && method === 'POST') return { status: 200, body: await syncTemplates() };
+    if (pathname === '/api/admin/whatsapp/templates' && method === 'POST') {
+      return { status: 201, body: { template: saveTemplate(null, await readBody(), user.id) } };
+    }
+    let match = pathname.match(/^\/api\/admin\/whatsapp\/templates\/([A-Za-z0-9_-]+)$/);
+    if (match && method === 'PATCH') return { status: 200, body: { template: saveTemplate(match[1], await readBody(), user.id) } };
+    if (match && method === 'DELETE') return { status: 200, body: deleteTemplate(match[1], user.id) };
+    match = pathname.match(/^\/api\/admin\/whatsapp\/templates\/([A-Za-z0-9_-]+)\/(enabled|submit|broadcast)$/);
+    if (match && method === 'PUT' && match[2] === 'enabled') {
+      const body = await readBody();
+      return { status: 200, body: { template: setTemplateEnabled(match[1], body.enabled === true, user.id) } };
+    }
+    if (match && method === 'POST' && match[2] === 'submit') return { status: 200, body: { template: await submitTemplate(match[1], user.id) } };
+    if (match && method === 'POST' && match[2] === 'broadcast') return { status: 201, body: broadcast(match[1], await readBody(), user.id) };
     return null;
   }
 
-  return { handle, run, status };
+  return { handle, run, status, optedIn };
 }

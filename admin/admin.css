@@ -273,3 +273,10 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 }
 .venue-edit-diff pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .venue-edit-image .attachment-file { display: grid; place-items: center; width: 130px; height: 100px; border-radius: 6px; background: var(--gold-soft); color: var(--brand, #59172e); font-weight: 700; }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.template-card { display: grid; gap: 6px; align-content: start; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.template-card header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.template-card header small, .template-card > small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+.template-body { margin: 4px 0; padding: 10px 12px; border-radius: 8px; background: #e7f6e9; line-height: 1.8; white-space: normal; }
+.template-card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
+.template-card .danger-text { color: #a1281f; }

@@ -1829,6 +1829,7 @@ function renderCustomerSettings() {
     </article><article class="panel settings-panel"><h2>التطبيق</h2>
       ${state.user.is_guest ? '<button class="settings-row" data-action="quick-login"><span><strong>تسجيل الدخول</strong><small>الانتقال إلى صفحة الدخول</small></span><b>←</b></button>' : ''}
       <div class="settings-row settings-row-static"><span><strong>الإشعارات داخل التطبيق</strong><small>إظهار التنبيهات عند استخدام أنس</small></span><label class="switch-control"><input type="checkbox" id="customer-notifications" ${preferences.notifications ? 'checked' : ''}><span></span></label></div>
+      ${state.user.is_guest ? '' : `<div class="settings-row settings-row-static"><span><strong>استلام العروض عبر واتساب</strong><small>عروض وإعلانات أنس على رقم هاتفك. يمكنك إيقافها في أي وقت.</small></span><label class="switch-control"><input type="checkbox" id="whatsapp-offers" ${state.user.whatsapp_offers ? 'checked' : ''}><span></span></label></div>`}
       <button class="settings-row" data-action="notifications"><span><strong>عرض الإشعارات</strong><small>${number(state.data.notifications.filter((item) => !item.read).length)} غير مقروءة</small></span><b>←</b></button>
       <label class="settings-row settings-row-select"><span><strong>اللغة</strong><small>اختر لغة التطبيق</small></span><select id="customer-language"><option value="ar" ${preferences.language === 'ar' ? 'selected' : ''}>العربية</option><option value="en" ${preferences.language === 'en' ? 'selected' : ''}>English</option></select></label>
       <label class="settings-row settings-row-select"><span><strong>الدولة</strong><small>السوق المفعّل حاليًا: عُمان</small></span><select id="customer-country">${marketOptions}</select></label>
@@ -2228,7 +2229,7 @@ function renderPartnerPackages() {
   const catalog = state.data.ownerPackages || [];
   const orders = state.data.packageOrders || [];
   const registration = settings.registration_due
-    ? `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>رسوم التسجيل</h2><p>تُدفع مرة واحدة قبل ${state.user.role === 'owner' ? 'نشر أول قاعة' : 'تفعيل أول خدمة'}: <strong>${money(settings.registration_fee)}</strong></p></div>
+    ? `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>رسوم التسجيل</h2><p>${settings.registration_days > 0 ? `صالحة ${number(settings.registration_days)} يومًا، وتلزم قبل` : 'تُدفع مرة واحدة قبل'} ${state.user.role === 'owner' ? 'نشر قاعة' : 'تفعيل خدمة'}: <strong>${money(settings.registration_fee)}</strong></p></div>
       <button class="button button-primary" type="button" data-action="pay-registration">دفع رسوم التسجيل</button></div></article>` : '';
   const offer = (item) => `<article class="panel package-card"><div class="panel-heading"><h2>${h(item.name)}</h2>
       <p>${item.kind === 'ad' ? `إعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || item.placement)}` : 'اشتراك: تظهر قاعتك ضمن «قاعات مميزة» وتتقدم في نتائج البحث'}</p>
@@ -2240,10 +2241,11 @@ function renderPartnerPackages() {
   const orderRow = (order) => {
     const payable = order.status === 'awaiting_payment' && order.payment_status === 'unpaid';
     return `<div class="activity-item"><span class="activity-text"><strong>${h(order.kind === 'registration' ? 'رسوم التسجيل' : order.package_name)}${order.venue_name ? ` · ${h(order.venue_name)}` : ''}</strong>
-      <small>${money(order.price, order.currency)} · ${h(packageOrderState(order))}${order.kind !== 'registration' && order.starts_on ? ` · ${h(order.starts_on)} → ${h(order.ends_on)}` : ''}</small>
+      <small>${money(order.price, order.currency)} · ${h(packageOrderState(order))}${order.starts_on && order.ends_on ? ` · ${h(order.starts_on)} → ${h(order.ends_on)}` : ''}${order.renews_order_id ? ' · تجديد' : ''}</small>
       ${order.review_reason ? `<small>${h(order.review_reason)}</small>` : ''}</span>
       ${payable ? `<button class="button button-primary button-small" type="button" data-action="pay-package-order" data-id="${h(order.id)}">ادفع</button>
-        <button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء</button>` : ''}</div>`;
+        <button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء</button>` : ''}
+      ${order.can_renew ? `<button class="button button-primary button-small" type="button" data-action="renew-package-order" data-id="${h(order.id)}">جدّد</button>` : ''}</div>`;
   };
   return `${registration}
     ${state.user.role === 'owner' ? `
@@ -2252,7 +2254,9 @@ function renderPartnerPackages() {
       <article class="panel"><div class="panel-heading"><h2>الاشتراكات</h2><p>تمييز قاعتك وترتيب أعلى في نتائج البحث.</p></div>
         <section class="dashboard-grid">${subscriptions.map(offer).join('') || '<p class="help-text">لا توجد اشتراكات متاحة حاليًا.</p>'}</section></article>` : ''}
     <article class="panel"><div class="panel-heading"><h2>طلباتي</h2><p>الدفع بالبطاقة يفعّل الباقة فورًا، والتحويل البنكي بعد مراجعة الإدارة للإيصال.</p></div>
-      <div class="activity-list">${orders.map(orderRow).join('') || '<p class="help-text">لم تطلب أي باقة بعد.</p>'}</div></article>`;
+      <div class="activity-list">${orders.map(orderRow).join('') || '<p class="help-text">لم تطلب أي باقة بعد.</p>'}</div>
+      <p class="help-text">يظهر زر «جدّد» خلال آخر 30 يومًا من المدة، ويبدأ التجديد في اليوم التالي لانتهائها.</p></article>
+    <article class="panel settings-panel"><div class="settings-row settings-row-static"><span><strong>استلام العروض عبر واتساب</strong><small>عروض وإعلانات أنس على رقم هاتفك. يمكنك إيقافها في أي وقت.</small></span><label class="switch-control"><input type="checkbox" id="whatsapp-offers" ${state.user.whatsapp_offers ? 'checked' : ''}><span></span></label></div></article>`;
 }
 
 function openPackageOrder(packageId) {
@@ -3864,6 +3868,13 @@ async function handleVenueAction(button) {
       openPackagePayment(order.id);
       break;
     }
+    case 'renew-package-order': {
+      const { order } = await api(`/api/package-orders/${encodeURIComponent(button.dataset.id)}/renew`, { method: 'POST', body: {} });
+      await refresh();
+      if (order.status === 'active') toast('تم التجديد.');
+      else openPackagePayment(order.id);
+      break;
+    }
     case 'cancel-package-order':
       await api(`/api/package-orders/${encodeURIComponent(button.dataset.id)}/cancel`, { method: 'POST', body: {} });
       await refresh({ message: 'أُلغي الطلب.' });
@@ -4832,6 +4843,18 @@ document.addEventListener('change', (event) => {
   }
   if (event.target.matches('#venue-governorate')) {
     updateWilayaSelect(document.getElementById('venue-city'), document.getElementById('venue-market').value, event.target.value);
+  }
+  if (event.target.matches('#whatsapp-offers')) {
+    const input = event.target;
+    const enabled = input.checked;
+    input.disabled = true;
+    void api('/api/account/whatsapp-offers', { method: 'PUT', body: { enabled } })
+      .then(() => {
+        state.user.whatsapp_offers = enabled;
+        toast(enabled ? 'ستصلك عروض أنس عبر واتساب.' : 'أُوقفت عروض واتساب.');
+      })
+      .catch((error) => { input.checked = !enabled; toast(error.message, true); })
+      .finally(() => { input.disabled = false; });
   }
   if (event.target.matches('#customer-notifications')) {
     saveCustomerPreference('notifications', event.target.checked);

@@ -262,17 +262,27 @@ function fakeGraph() {
     requests.push({ url, method, headers, body: body ? JSON.parse(body) : null });
     const reply = (status, data) => ({ ok: status < 400, status, json: async () => data });
     if (fetchImpl.reject) return reply(401, { error: { message: 'Invalid OAuth access token.' } });
+    if (url.includes('/message_templates') && method === 'GET') {
+      return reply(200, { data: [...templates.entries()].map(([name, status]) => ({ id: `tpl-${name}`, name, language: 'ar', status })) });
+    }
+    if (url.includes('/message_templates')) {
+      const created = JSON.parse(body);
+      templates.set(created.name, 'PENDING');
+      return reply(200, { id: `tpl-${created.name}`, status: 'PENDING', category: created.category });
+    }
     if (method === 'GET') return reply(200, { display_phone_number: '+968 7170 0000', verified_name: 'Ons', id: '1234567890' });
     return reply(200, { messages: [{ id: 'wamid.test' }] });
   };
-  return { requests, fetchImpl };
+  // Templates Meta knows, by name: the review request was approved in WhatsApp Manager beforehand.
+  const templates = new Map([['ons_review_request', 'APPROVED']]);
+  return { requests, fetchImpl, templates };
 }
 
 test('only the admin connects WhatsApp, and customers get one review request the day after their event', async (t) => {
   const graph = fakeGraph();
   const emails = [];
   const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl, emailSender: async (message) => { emails.push(message); } });
-  const connection = { phone_number_id: '1234567890', access_token: 'EAAG-test-token-1234567890', template_name: 'ons_review_request', language: 'ar' };
+  const connection = { phone_number_id: '1234567890', waba_id: '9876543210', access_token: 'EAAG-test-token-1234567890' };
   assert.equal((await f.owner.request('/api/admin/whatsapp', connection, 'PUT')).status, 403);
   graph.fetchImpl.reject = true;
   assert.equal((await f.admin('/api/admin/whatsapp', connection, 'PUT')).body.code, 'whatsapp_rejected');
@@ -280,6 +290,10 @@ test('only the admin connects WhatsApp, and customers get one review request the
   const connected = await f.admin('/api/admin/whatsapp', connection, 'PUT');
   assert.equal(connected.status, 200, JSON.stringify(connected.body));
   assert.equal(connected.body.display_phone, '+968 7170 0000');
+  // Connecting reads the templates' approval from Meta.
+  const templateState = (id) => connected.body.templates.find((item) => item.id === id);
+  assert.equal(templateState('review').meta_status, 'APPROVED');
+  assert.equal(templateState('thanks').meta_status, 'draft');
   assert.equal(JSON.stringify(connected.body).includes(connection.access_token), false);
   assert.equal(JSON.stringify((await f.admin('/api/bootstrap')).body.whatsapp).includes(connection.access_token), false);
   assert.equal(f.app.db.prepare('SELECT ciphertext FROM whatsapp_settings').get().ciphertext.includes('EAAG'), false);
@@ -298,7 +312,7 @@ test('only the admin connects WhatsApp, and customers get one review request the
   const started = await f.customer.request(`/api/bookings/${bookingId}/thawani-checkout`, {});
   f.thawani.pay(new URL(started.body.url).pathname.split('/').at(-1));
   await f.app.runDueWork();
-  const messages = () => graph.requests.filter((item) => item.body?.type === 'template' && item.body.to === '96891234567' && item.body.template.components[0].parameters[2].text.includes('review='));
+  const messages = () => graph.requests.filter((item) => item.body?.type === 'template' && item.body.to === '96891234567' && item.body.template.components[0].parameters[2].text.includes(`review=${bookingId}`));
   assert.equal(messages().length, 0);
   f.time.now = new Date('2030-01-04T05:00:00Z');
   await f.app.runDueWork();
@@ -323,4 +337,136 @@ test('only the admin connects WhatsApp, and customers get one review request the
   assert.ok(emails.some((message) => message.to === 'customer@example.test' && message.text.includes(`review=${bookingId}`)));
 
   assert.equal((await f.admin('/api/admin/whatsapp', undefined, 'DELETE')).body.connected, false);
+});
+
+test('owners renew a package in its last days, are reminded before it ends, and a yearly registration fee is renewed', async (t) => {
+  const f = await packagesSetup(t);
+  assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: 0, renewal_reminder_days: 40 }, 'PUT')).body.code, 'invalid_reminder_days');
+  assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: 0, renewal_reminder_days: 5 }, 'PUT')).status, 200);
+  const plan = (await f.admin('/api/admin/packages', { kind: 'subscription', name: 'اشتراك شهرين', duration_days: 60, price: 20 })).body.package;
+  const first = (await f.owner.request('/api/package-orders', { package_id: plan.id, venue_id: f.venue.id })).body.order;
+  await f.payByCard(f.owner, first.id);
+  assert.equal(f.order(first.id).ends_on, '2030-03-01');
+  const ownerOrder = async (id) => (await f.owner.request('/api/bootstrap')).body.packageOrders.find((order) => order.id === id);
+  // Too early: renewal opens 30 days before the end.
+  assert.equal((await ownerOrder(first.id)).can_renew, false);
+  assert.equal((await f.owner.request(`/api/package-orders/${first.id}/renew`, {})).body.code, 'not_renewable');
+
+  // Five days before the end the owner is reminded once.
+  const reminders = () => f.app.db.prepare("SELECT title FROM notifications WHERE user_id=? AND title LIKE 'تنتهي%'").all(f.owner.id);
+  f.time.now = new Date('2030-02-20T06:00:00Z');
+  await f.app.runDueWork();
+  assert.equal(reminders().length, 0);
+  f.time.now = new Date('2030-02-25T06:00:00Z');
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  assert.deepEqual(reminders().map((row) => row.title), ['تنتهي باقة «اشتراك شهرين» قريبًا']);
+
+  // The renewal starts the day after the current period, at the package's price of today.
+  assert.equal((await f.admin(`/api/admin/packages/${plan.id}`, { price: 25 }, 'PATCH')).status, 200);
+  assert.equal((await ownerOrder(first.id)).can_renew, true);
+  const renewed = await f.owner.request(`/api/package-orders/${first.id}/renew`, {});
+  assert.equal(renewed.status, 201, JSON.stringify(renewed.body));
+  assert.deepEqual([renewed.body.order.starts_on, renewed.body.order.ends_on, renewed.body.order.price, renewed.body.order.renews_order_id],
+    ['2030-03-02', '2030-04-30', 25, first.id]);
+  assert.equal((await f.owner.request(`/api/package-orders/${first.id}/renew`, {})).body.order.id, renewed.body.order.id);
+  await f.payByCard(f.owner, renewed.body.order.id);
+  assert.deepEqual([f.order(renewed.body.order.id).status, f.order(renewed.body.order.id).starts_on], ['active', '2030-03-02']);
+  assert.equal((await ownerOrder(first.id)).can_renew, false);
+  assert.equal((await f.owner.request(`/api/package-orders/${first.id}/renew`, {})).body.code, 'already_renewed');
+
+  // A registration fee valid for a year has to be renewed when it ends.
+  assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: 15, registration_roles: ['provider'], registration_days: 365 }, 'PUT')).status, 200);
+  const provider = await f.register('provider@example.test', 'provider');
+  await provider.request('/api/provider/categories', { categories: ['photography'] }, 'PUT');
+  const service = { category: 'photography', name: 'تصوير', description: '', price: 50, start: '17:00', end: '20:00', cancellation_policy: 'non_refundable', cancellation_days: 1 };
+  const fee = (await provider.request('/api/package-orders', { kind: 'registration' })).body.order;
+  await f.payByCard(provider, fee.id);
+  assert.deepEqual([f.order(fee.id).starts_on, f.order(fee.id).ends_on], ['2030-02-25', '2031-02-24']);
+  assert.equal((await provider.request('/api/provider/services', { ...service, active: true })).status, 201);
+  f.time.now = new Date('2031-02-26T06:00:00Z');
+  const settings = (await provider.request('/api/bootstrap')).body.packageSettings;
+  assert.equal(settings.registration_due, true);
+  assert.equal((await provider.request('/api/provider/services', { ...service, name: 'تصوير فيديو', active: true })).body.code, 'registration_fee_required');
+  const again = await provider.request(`/api/package-orders/${fee.id}/renew`, {});
+  assert.equal(again.status, 201, JSON.stringify(again.body));
+  await f.payByCard(provider, again.body.order.id);
+  assert.deepEqual([f.order(again.body.order.id).starts_on, f.order(again.body.order.id).ends_on], ['2031-02-26', '2032-02-25']);
+  assert.equal((await provider.request('/api/bootstrap')).body.packageSettings.registration_due, false);
+});
+
+test('the admin edits WhatsApp templates, sends them to Meta, and only approved ones go out by themselves', async (t) => {
+  const graph = fakeGraph();
+  const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl });
+  assert.equal((await f.admin('/api/admin/whatsapp', { phone_number_id: '1234567890', waba_id: '9876543210', access_token: 'EAAG-test-token-1234567890' }, 'PUT')).status, 200);
+  f.app.db.prepare("UPDATE users SET phone='91234567' WHERE email='customer@example.test'").run();
+  const edit = (id, body) => f.admin(`/api/admin/whatsapp/templates/${id}`, body, 'PATCH');
+
+  // Meta's rules are checked here first.
+  assert.equal((await edit('thanks', { body: 'شكرًا {{1}} على حجز {{2}} معنا.' })).body.code, 'invalid_template_body');
+  assert.equal((await edit('thanks', { body: '{{1}} شكرًا لحجزك {{2}} يوم {{3}} معنا.' })).body.code, 'invalid_template_body');
+  assert.equal((await edit('thanks', { body: 'شكرًا لحجزك {{2}} يوم {{3}} يا {{1}}' })).body.code, 'invalid_template_body');
+  assert.equal((await edit('thanks', { name: 'Bad Name' })).body.code, 'invalid_template_name');
+  const edited = await edit('thanks', { body: 'أهلًا {{1}}، تأكد حجزك في {{2}} ليوم {{3}}. شكرًا لثقتك بأنس.', enabled: true });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  const submitted = await f.admin('/api/admin/whatsapp/templates/thanks/submit', {});
+  assert.equal(submitted.body.template.meta_status, 'PENDING');
+  const request = graph.requests.at(-1);
+  assert.match(request.url, /9876543210\/message_templates$/);
+  assert.deepEqual([request.body.name, request.body.category, request.body.components[0].example.body_text[0].length], ['ons_booking_thanks', 'UTILITY', 3]);
+
+  // A paid booking: no thanks while Meta has not approved the template.
+  const created = await f.customer.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-03', guests: 10, package: 'أساسية' });
+  const bookingId = created.body.booking.id;
+  await f.owner.request(`/api/bookings/${bookingId}/approve`, {});
+  const started = await f.customer.request(`/api/bookings/${bookingId}/thawani-checkout`, {});
+  f.thawani.pay(new URL(started.body.url).pathname.split('/').at(-1));
+  await f.app.runDueWork();
+  const sentWith = (name) => graph.requests.filter((item) => item.body?.type === 'template' && item.body.template.name === name);
+  assert.equal(sentWith('ons_booking_thanks').length, 0);
+  graph.templates.set('ons_booking_thanks', 'APPROVED');
+  const synced = await f.admin('/api/admin/whatsapp/templates/sync', {});
+  assert.equal(synced.body.templates.find((item) => item.id === 'thanks').meta_status, 'APPROVED');
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  assert.equal(sentWith('ons_booking_thanks').length, 1);
+  assert.deepEqual(sentWith('ons_booking_thanks')[0].body.template.components[0].parameters.map((item) => item.text), ['حساب اختبار', f.venue.name, '2030-01-03']);
+  assert.equal(sentWith('ons_booking_thanks')[0].body.to, '96891234567');
+
+  // The reminder goes the day before the event.
+  assert.equal((await f.admin('/api/admin/whatsapp/templates/booking_reminder/enabled', { enabled: true }, 'PUT')).status, 200);
+  await f.admin('/api/admin/whatsapp/templates/booking_reminder/submit', {});
+  graph.templates.set('ons_booking_reminder', 'APPROVED');
+  await f.admin('/api/admin/whatsapp/templates/sync', {});
+  await f.app.runDueWork();
+  assert.equal(sentWith('ons_booking_reminder').length, 0);
+  f.time.now = new Date('2030-01-02T06:00:00Z');
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  assert.equal(sentWith('ons_booking_reminder').length, 1);
+  assert.equal(sentWith('ons_booking_reminder')[0].body.template.components[0].parameters.length, 4);
+
+  // Offers reach only the people who agreed to receive them.
+  assert.equal((await f.admin('/api/admin/whatsapp/templates/promotion-default/broadcast', { audience: 'customers' })).body.code, 'template_not_approved');
+  await f.admin('/api/admin/whatsapp/templates/promotion-default/submit', {});
+  assert.equal(graph.requests.at(-1).body.category, 'MARKETING');
+  graph.templates.set('ons_offer', 'APPROVED');
+  await f.admin('/api/admin/whatsapp/templates/sync', {});
+  assert.equal((await f.admin('/api/admin/whatsapp/templates/promotion-default/broadcast', { audience: 'customers' })).body.code, 'empty_audience');
+  assert.equal((await f.customer.request('/api/account/whatsapp-offers', { enabled: true }, 'PUT')).status, 200);
+  assert.equal((await f.customer.request('/api/bootstrap')).body.user.whatsapp_offers, true);
+  const campaign = await f.admin('/api/admin/whatsapp/templates/promotion-default/broadcast', { audience: 'customers' });
+  assert.equal(campaign.status, 201, JSON.stringify(campaign.body));
+  assert.equal(campaign.body.recipients, 1);
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  assert.equal(sentWith('ons_offer').length, 1);
+  assert.equal((await f.admin('/api/admin/whatsapp')).body.broadcasts[0].sent, 1);
+
+  // Offer templates can be added and removed; the basic ones cannot be removed.
+  const extra = await f.admin('/api/admin/whatsapp/templates', { name: 'ons_eid_offer', body: 'مرحبًا {{1}}، بدأت عروض العيد في أنس. احجز الآن.' });
+  assert.equal(extra.status, 201, JSON.stringify(extra.body));
+  assert.equal((await f.admin(`/api/admin/whatsapp/templates/${extra.body.template.id}`, undefined, 'DELETE')).body.deleted, true);
+  assert.equal((await f.admin('/api/admin/whatsapp/templates/review', undefined, 'DELETE')).body.code, 'template_required');
+  assert.equal((await f.owner.request('/api/admin/whatsapp/templates/sync', {})).status, 403);
 });

@@ -13,7 +13,13 @@ import { HttpError } from './http-error.js';
 export const AD_PLACEMENTS = ['search_top', 'search_inline', 'offers'];
 const PACKAGE_KINDS = ['ad', 'subscription'];
 const SETTINGS_KEY = 'owner_packages';
-const DEFAULT_SETTINGS = { registration_fee: 0, registration_roles: ['owner', 'provider'], bank_name: '', bank_account_name: '', bank_iban: '' };
+const DEFAULT_SETTINGS = {
+  registration_fee: 0, registration_roles: ['owner', 'provider'], registration_days: 0, renewal_reminder_days: 7,
+  bank_name: '', bank_account_name: '', bank_iban: '',
+};
+/** An order can be renewed from this many days before it ends until this many days after. */
+const RENEW_BEFORE_DAYS = 30;
+const RENEW_AFTER_DAYS = 60;
 const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -60,6 +66,11 @@ export function ensureOwnerPackagesSchema(db) {
   CREATE INDEX IF NOT EXISTS package_orders_owner ON package_orders(owner_id, created_at);
   CREATE INDEX IF NOT EXISTS package_orders_venue ON package_orders(venue_id, kind, status);
   CREATE INDEX IF NOT EXISTS package_orders_receipt ON package_orders(receipt_path) WHERE receipt_path<>'';`);
+  const columns = new Set(db.prepare('PRAGMA table_info(package_orders)').all().map((column) => column.name));
+  // renews_order_id: the order this one continues. reminded_at: when the owner was told it is about to end.
+  if (!columns.has('renews_order_id')) db.exec("ALTER TABLE package_orders ADD COLUMN renews_order_id TEXT NOT NULL DEFAULT ''");
+  if (!columns.has('reminded_at')) db.exec("ALTER TABLE package_orders ADD COLUMN reminded_at TEXT NOT NULL DEFAULT ''");
+  db.exec("CREATE INDEX IF NOT EXISTS package_orders_renews ON package_orders(renews_order_id) WHERE renews_order_id<>''");
 }
 
 const fail = (status, message, code) => { throw new HttpError(status, message, code); };
@@ -94,11 +105,19 @@ export function createOwnerPackages({
       400, 'أدخل رسوم تسجيل صحيحة (صفر لإيقافها).', 'invalid_registration_fee');
     const roles = Array.isArray(body.registration_roles) ? [...new Set(body.registration_roles)] : DEFAULT_SETTINGS.registration_roles;
     failIf(roles.some((role) => !['owner', 'provider'].includes(role)), 400, 'اختر من يدفع رسوم التسجيل.', 'invalid_registration_roles');
+    const registrationDays = Number(body.registration_days ?? 0);
+    failIf(!Number.isInteger(registrationDays) || registrationDays < 0 || registrationDays > 730, 400,
+      'مدة رسوم التسجيل بالأيام بين 0 (مرة واحدة) و730.', 'invalid_registration_days');
+    const reminderDays = Number(body.renewal_reminder_days ?? DEFAULT_SETTINGS.renewal_reminder_days);
+    failIf(!Number.isInteger(reminderDays) || reminderDays < 1 || reminderDays > 30, 400,
+      'التذكير بالتجديد بين يوم و30 يومًا قبل الانتهاء.', 'invalid_reminder_days');
     const iban = String(body.bank_iban ?? '').replace(/\s+/g, '').toUpperCase();
     failIf(iban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(iban) && !/^\d{6,30}$/.test(iban), 400, 'رقم الحساب أو الآيبان غير صالح.', 'invalid_iban');
     const settings = {
       registration_fee: money(fee),
       registration_roles: roles,
+      registration_days: registrationDays,
+      renewal_reminder_days: reminderDays,
       bank_name: text(body.bank_name ?? '', 'اسم البنك', { min: 0, max: 120 }),
       bank_account_name: text(body.bank_account_name ?? '', 'اسم صاحب الحساب', { min: 0, max: 120 }),
       bank_iban: iban,
@@ -166,13 +185,22 @@ export function createOwnerPackages({
 
   // ---------- registration fee ----------
 
-  const registrationPaid = (userId) => Boolean(db.prepare(`SELECT 1 FROM package_orders WHERE owner_id=? AND kind='registration'
-    AND payment_status IN ('paid','waived') LIMIT 1`).get(userId));
+  /** The registration that is valid today, the one that lasts longest. A waived or one-time fee has no end date. */
+  const currentRegistration = (userId) => db.prepare(`SELECT * FROM package_orders WHERE owner_id=? AND kind='registration'
+    AND status='active' AND payment_status IN ('paid','waived') AND starts_on<=? AND (ends_on='' OR ends_on>=?)
+    ORDER BY ends_on='' DESC, ends_on DESC LIMIT 1`).get(userId, today(), today());
+  const registrationPaid = (userId) => Boolean(currentRegistration(userId));
+  const registeredBefore = (userId) => Boolean(db.prepare(`SELECT 1 FROM package_orders WHERE owner_id=? AND kind='registration'
+    AND status='active' AND payment_status IN ('paid','waived') LIMIT 1`).get(userId));
 
-  /** Partners who were already working before the fee was switched on are not charged. */
+  /**
+   * Partners who were already working before the fee was switched on are not charged. Once a partner has paid,
+   * a fee with a validity period has to be renewed when it ends.
+   */
   function registrationDue(userId, role) {
     const settings = loadSettings();
     if (!(settings.registration_fee > 0) || !settings.registration_roles.includes(role) || registrationPaid(userId)) return false;
+    if (registeredBefore(userId)) return true;
     if (role === 'owner') return !db.prepare("SELECT 1 FROM venues WHERE owner_id=? AND status='active' LIMIT 1").get(userId);
     return !db.prepare('SELECT 1 FROM provider_services WHERE provider_id=? AND active=1 LIMIT 1').get(userId);
   }
@@ -199,19 +227,23 @@ export function createOwnerPackages({
 
   const orderRow = (id) => db.prepare('SELECT * FROM package_orders WHERE id=?').get(id);
 
-  function createOrder(user, body) {
+  function createOrder(user, body, renews = null) {
     failIf(!['owner', 'provider'].includes(user.role), 403, 'الباقات متاحة لأصحاب القاعات ومقدمي الخدمات.', 'forbidden');
     const now = getNow().toISOString();
     if (body.kind === 'registration') {
       const settings = loadSettings();
       failIf(!(settings.registration_fee > 0) || !settings.registration_roles.includes(user.role), 409, 'لا توجد رسوم تسجيل مطلوبة.', 'registration_not_required');
-      failIf(registrationPaid(user.id), 409, 'رسوم التسجيل مدفوعة مسبقًا.', 'registration_already_paid');
+      const current = currentRegistration(user.id);
+      // A fee with a validity period can be renewed in its last days; the renewal starts the day after it ends.
+      failIf(current && (!current.ends_on || current.ends_on > addDays(today(), RENEW_BEFORE_DAYS)), 409,
+        'رسوم التسجيل مدفوعة وسارية.', 'registration_already_paid');
       const open = db.prepare(`SELECT * FROM package_orders WHERE owner_id=? AND kind='registration' AND status='awaiting_payment'`).get(user.id);
       if (open) return open;
       const id = newId('PO');
-      db.prepare(`INSERT INTO package_orders(id,kind,package_name,owner_id,owner_role,price,created_at,updated_at)
-        VALUES(?,'registration','رسوم التسجيل',?,?,?,?,?)`).run(id, user.id, user.role, settings.registration_fee, now, now);
-      audit(db, user.id, `طلب دفع رسوم التسجيل ${id}`);
+      db.prepare(`INSERT INTO package_orders(id,kind,package_name,owner_id,owner_role,price,duration_days,renews_order_id,created_at,updated_at)
+        VALUES(?,'registration','رسوم التسجيل',?,?,?,?,?,?,?)`).run(id, user.id, user.role, settings.registration_fee,
+        settings.registration_days, current?.id || '', now, now);
+      audit(db, user.id, `طلب ${current ? 'تجديد' : 'دفع'} رسوم التسجيل ${id}`);
       return orderRow(id);
     }
     failIf(user.role !== 'owner', 403, 'باقات الإعلانات والاشتراكات متاحة لأصحاب القاعات.', 'forbidden');
@@ -232,10 +264,10 @@ export function createOwnerPackages({
     const title = text(body.title ?? venue.name, 'عنوان الإعلان', { min: 2, max: 120 });
     const id = newId('PO');
     db.prepare(`INSERT INTO package_orders(id,kind,package_id,package_name,placement,owner_id,owner_role,venue_id,title,price,duration_days,
-      starts_on,ends_on,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      starts_on,ends_on,renews_order_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, pack.kind, pack.id, pack.name, pack.placement, user.id, user.role, venue.id, title, pack.price, pack.duration_days,
-        startsOn, endsOn, now, now);
-    audit(db, user.id, `طلب باقة «${pack.name}» لقاعة «${venue.name}» (${id})`);
+        startsOn, endsOn, renews?.id || '', now, now);
+    audit(db, user.id, `${renews ? 'تجديد' : 'طلب'} باقة «${pack.name}» لقاعة «${venue.name}» (${id})`);
     if (!(pack.price > 0)) {
       transaction(db, () => activate(id, { method: 'free', reference: '', actorId: user.id }));
     }
@@ -248,8 +280,13 @@ export function createOwnerPackages({
     if (!order || order.status !== 'awaiting_payment') return false;
     const now = getNow().toISOString();
     let { starts_on: startsOn, ends_on: endsOn } = order;
-    // Paid after its planned start: the owner still gets the whole period.
-    if (order.kind !== 'registration' && startsOn < today()) {
+    if (order.kind === 'registration') {
+      // A fee with a validity period runs from today, or from the day after the registration it renews.
+      const renewed = order.renews_order_id ? orderRow(order.renews_order_id) : null;
+      startsOn = renewed?.ends_on && renewed.ends_on >= today() ? addDays(renewed.ends_on, 1) : today();
+      endsOn = order.duration_days > 0 ? addDays(startsOn, order.duration_days - 1) : '';
+    } else if (startsOn < today()) {
+      // Paid after its planned start: the owner still gets the whole period.
       startsOn = today();
       endsOn = addDays(startsOn, order.duration_days - 1);
     }
@@ -268,6 +305,66 @@ export function createOwnerPackages({
     if (method !== 'free') notifyAdmins(db, 'دفعة باقة جديدة', `${order.package_name} · ${order.price} OMR · ${id}`);
     audit(db, actorId, `تفعيل ${label} (${id}) · ${method}`);
     return true;
+  }
+
+  /** The order that continues this one, if the owner already asked for it. */
+  const renewalOf = (id) => db.prepare(`SELECT * FROM package_orders WHERE renews_order_id=? AND status IN ('awaiting_payment','active')
+    ORDER BY created_at DESC LIMIT 1`).get(id);
+
+  /** Why an order cannot be renewed, or '' when it can. */
+  function renewBlock(order) {
+    if (order.status !== 'active' || !order.ends_on) return 'not_renewable';
+    if (order.ends_on > addDays(today(), RENEW_BEFORE_DAYS) || order.ends_on < addDays(today(), -RENEW_AFTER_DAYS)) return 'not_in_window';
+    if (renewalOf(order.id)) return 'already_renewed';
+    if (order.kind === 'registration') {
+      const settings = loadSettings();
+      if (!(settings.registration_fee > 0) || !(settings.registration_days > 0) || !settings.registration_roles.includes(order.owner_role)) return 'not_renewable';
+      const latest = db.prepare(`SELECT id FROM package_orders WHERE owner_id=? AND kind='registration' AND status='active'
+        ORDER BY ends_on='' DESC, ends_on DESC LIMIT 1`).get(order.owner_id);
+      return latest?.id === order.id ? '' : 'not_renewable';
+    }
+    const pack = db.prepare('SELECT active FROM owner_packages WHERE id=?').get(order.package_id);
+    if (!pack?.active) return 'package_unavailable';
+    // Only the newest order of this package for this venue offers renewal.
+    const newer = db.prepare(`SELECT 1 FROM package_orders WHERE venue_id=? AND package_id=? AND status IN ('awaiting_payment','active')
+      AND id<>? AND created_at>? LIMIT 1`).get(order.venue_id, order.package_id, order.id, order.created_at);
+    return newer ? 'already_renewed' : '';
+  }
+
+  /** Orders the same package again for the same venue, starting the day after this one ends. */
+  function renewOrder(user, id) {
+    const order = ownOrder(user, id);
+    const open = renewalOf(order.id);
+    if (open?.status === 'awaiting_payment') return open;
+    const block = renewBlock(order);
+    failIf(block === 'package_unavailable', 409, 'هذه الباقة لم تعد متاحة. اختر باقة أخرى.', 'package_unavailable');
+    failIf(block === 'already_renewed', 409, 'جدّدت هذه الباقة مسبقًا.', 'already_renewed');
+    failIf(block, 409, `يمكن التجديد خلال ${RENEW_BEFORE_DAYS} يومًا قبل الانتهاء.`, 'not_renewable');
+    if (order.kind === 'registration') return createOrder(user, { kind: 'registration' });
+    const startsOn = order.ends_on >= today() ? addDays(order.ends_on, 1) : today();
+    return createOrder(user, { package_id: order.package_id, venue_id: order.venue_id, starts_on: startsOn, title: order.title }, order);
+  }
+
+  /** Tells owners, in the app and by email, that a package or a registration fee ends soon. */
+  function remindRenewals() {
+    const settings = loadSettings();
+    const until = addDays(today(), settings.renewal_reminder_days);
+    const due = db.prepare(`SELECT * FROM package_orders o WHERE status='active' AND ends_on<>'' AND ends_on>=? AND ends_on<=?
+      AND reminded_at='' AND NOT EXISTS (SELECT 1 FROM package_orders r WHERE r.renews_order_id=o.id AND r.status='active')
+      ORDER BY ends_on LIMIT 50`).all(today(), until);
+    let sent = 0;
+    for (const order of due) {
+      if (renewBlock(order) && renewBlock(order) !== 'already_renewed') {
+        db.prepare('UPDATE package_orders SET reminded_at=? WHERE id=?').run(getNow().toISOString(), order.id);
+        continue;
+      }
+      const label = order.kind === 'registration' ? 'رسوم التسجيل' : `باقة «${order.package_name}»`;
+      notify(db, order.owner_id, `تنتهي ${label} قريبًا`, `تنتهي يوم ${order.ends_on}. جدّدها من «الباقات» حتى لا يتوقف ظهورك.`,
+        'notify_owner_booking', { email: true });
+      db.prepare('UPDATE package_orders SET reminded_at=? WHERE id=?').run(getNow().toISOString(), order.id);
+      sent += 1;
+    }
+    return sent;
   }
 
   function ownOrder(user, id) {
@@ -383,13 +480,14 @@ export function createOwnerPackages({
       ? db.prepare(`SELECT o.*,u.name AS owner_name,u.email AS owner_email,v.name AS venue_name FROM package_orders o
           JOIN users u ON u.id=o.owner_id LEFT JOIN venues v ON v.id=o.venue_id ORDER BY o.created_at DESC LIMIT 500`).all()
       : db.prepare(`SELECT o.*,v.name AS venue_name FROM package_orders o LEFT JOIN venues v ON v.id=o.venue_id
-          WHERE o.owner_id=? ORDER BY o.created_at DESC`).all(user.id);
+          WHERE o.owner_id=? ORDER BY o.created_at DESC`).all(user.id)
+        .map((order) => ({ ...order, can_renew: !renewBlock(order) }));
     return {
       ownerPackages: user.role === 'provider' ? [] : catalog,
       packageOrders: orders,
       packageSettings: {
         ...(user.role === 'admin' ? settings : {
-          registration_fee: settings.registration_fee, bank_name: settings.bank_name,
+          registration_fee: settings.registration_fee, registration_days: settings.registration_days, bank_name: settings.bank_name,
           bank_account_name: settings.bank_account_name, bank_iban: settings.bank_iban,
         }),
         registration_due: user.role === 'admin' ? false : registrationDue(user.id, user.role),
@@ -436,6 +534,11 @@ export function createOwnerPackages({
       requirePartner(user);
       return { status: 201, body: { order: createOrder(user, await readBody()) } };
     }
+    match = pathname.match(/^\/api\/package-orders\/([A-Za-z0-9_-]+)\/renew$/);
+    if (match && method === 'POST') {
+      requirePartner(user);
+      return { status: 201, body: { order: renewOrder(user, match[1]) } };
+    }
     match = pathname.match(/^\/api\/package-orders\/([A-Za-z0-9_-]+)\/(thawani-checkout|thawani-verify|receipt|cancel)$/);
     if (match && method === 'POST') {
       requirePartner(user);
@@ -458,7 +561,7 @@ export function createOwnerPackages({
   }
 
   return {
-    handle, bootstrap, decorateVenues, activate, requireRegistration, registrationDue, receiptOwner, loadSettings,
+    handle, bootstrap, decorateVenues, activate, remindRenewals, requireRegistration, registrationDue, receiptOwner, loadSettings,
     confirmPayment: (orderId, reference) => activate(orderId, { method: 'bank_card', reference }),
   };
 }

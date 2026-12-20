@@ -131,6 +131,18 @@ async function finishReturnedPayment(id) {
 function openReviewLink() {
   const parameters = new URLSearchParams(window.location?.search || '');
   const review = parameters.get('review') || '';
+  if (parameters.get('renew')) {
+    // A renewal reminder links here: the packages page of the partner's workspace.
+    window.history.replaceState(null, '', '/');
+    if (['owner', 'provider'].includes(state.user?.role)) {
+      state.page = 'partner-packages';
+      render();
+      toast('اضغط «جدّد» على الباقة التي تريد تجديدها.');
+    } else if (state.user && !state.user.is_guest) {
+      toast('انتقل إلى مساحة صاحب القاعة أو مقدم الخدمة لتجديد الباقة.');
+    }
+    return;
+  }
   if (!review) return;
   window.history.replaceState(null, '', '/');
   if (state.user?.is_guest || state.user?.role !== 'customer') return;

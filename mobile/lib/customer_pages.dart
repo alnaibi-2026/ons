@@ -10,6 +10,7 @@ import 'booking_actions.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'legal_screen.dart';
+import 'partner_packages.dart';
 import 'venue_detail.dart';
 import 'widgets.dart';
 
@@ -710,6 +711,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
             value: state.notificationAlerts,
             onChanged: state.setNotificationAlerts,
           ),
+          if (!guest) WhatsAppOffersSwitch(state: state),
           _SettingsRow('عرض الإشعارات', '${state.unreadNotifications} غير مقروءة', icon: Icons.notifications_outlined,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state)))),
           _SettingsRow('اللغة', 'لغة التطبيق', icon: Icons.translate, onTap: _chooseLanguage,

@@ -2665,7 +2665,7 @@ export async function createRiwaqApp({
         ...packages.bootstrap(user),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         version: loadDataVersion(db, user),
-        user: { ...user, roles },
+        user: { ...user, roles, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
         paymentMode: livePayments ? 'live' : 'sandbox',
         thawaniCheckout: settings[thawaniSetting],
         thawaniPayments: user.role === 'admin' ? thawani.payments() : undefined,
@@ -5151,6 +5151,7 @@ export async function createRiwaqApp({
     await thawani.reconcile();
     await lifecycle.runDueWork();
     await sendAutomaticRefunds();
+    packages.remindRenewals();
     await whatsapp.run();
   };
   const runDueWork = () => processDueWork().catch((error) => console.error('Scheduled booking work failed:', error));

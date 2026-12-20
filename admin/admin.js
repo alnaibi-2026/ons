@@ -388,7 +388,7 @@ const PAGE_GROUPS = [
   ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
-  ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب وطلبات التقييم'], ['settings', 'إعدادات النظام']]],
+  ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب والقوالب'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
 
@@ -1247,7 +1247,7 @@ function packages() {
     <td>${money(o.price, o.currency)}</td><td>${receipt(o)}</td>
     <td class="actions">${btn('قبول وتفعيل', 'approve-package-order', { id: o.id }, 'primary')}${btn('رفض', 'reject-package-order', { id: o.id }, 'danger')}</td></tr>`);
   const orderRows = items.map((o) => `<tr><td><bdi>${h(o.id)}</bdi><small>${h(String(o.created_at).slice(0, 10))}</small></td><td>${h(o.owner_name)}<small>${h(o.owner_email)}</small></td>
-    <td>${h(PACKAGE_KINDS[o.kind])} · ${h(o.package_name)}<small>${h(o.venue_name || '')}${o.title && o.kind === 'ad' ? ` · ${h(o.title)}` : ''}</small></td>
+    <td>${h(PACKAGE_KINDS[o.kind])} · ${h(o.package_name)}${o.renews_order_id ? ` ${pill('تجديد', '')}` : ''}<small>${h(o.venue_name || '')}${o.title && o.kind === 'ad' ? ` · ${h(o.title)}` : ''}</small></td>
     <td>${orderPeriod(o)}</td><td>${money(o.price, o.currency)}<small>${h(PAYMENT_STATUS[o.payment_status] || o.payment_status)}${o.payment_method ? ` · ${h(PAYMENT_METHOD[o.payment_method] || o.payment_method)}` : ''}</small></td>
     <td>${statusPill(ORDER_STATUS, o.status)}${o.review_reason ? `<small>${h(o.review_reason)}</small>` : ''}</td>
     <td class="actions">${receipt(o)}${o.kind !== 'registration' && o.status === 'active' && o.ends_on >= today() ? btn('إيقاف', 'stop-package-order', { id: o.id }, 'danger') : ''}</td></tr>`);
@@ -1258,7 +1258,8 @@ function packages() {
   return `${head('الباقات والاشتراكات', '<button class="btn primary" type="button" data-action="new-package">باقة جديدة</button>')}
     <p class="list-note"><span>الإعلان يظهر في الموضع المختار طوال مدته. الاشتراك يجعل القاعة «مميزة» ويقدّمها في نتائج البحث طوال مدته. يدفع المالك بالبطاقة عبر ثواني فتتفعّل فورًا، أو بالتحويل البنكي فتتفعّل بعد قبولك الإيصال.</span></p>
     ${panel('رسوم التسجيل وحساب التحويل', `<div class="table-wrap"><table><tbody>
-      <tr><th>رسوم التسجيل</th><td>${settings.registration_fee > 0 ? `${money(settings.registration_fee, 'OMR')} · ${h(who)}` : pill('متوقفة', '')}<small>تُدفع مرة واحدة قبل نشر أول قاعة أو تفعيل أول خدمة. الشركاء الذين لهم قاعة منشورة أو خدمة مفعّلة معفون تلقائيًا.</small></td></tr>
+      <tr><th>رسوم التسجيل</th><td>${settings.registration_fee > 0 ? `${money(settings.registration_fee, 'OMR')} · ${h(who)}` : pill('متوقفة', '')}<small>${settings.registration_days > 0 ? `صالحة ${h(settings.registration_days)} يومًا ثم تُجدَّد؛ بعد انتهائها لا ينشر الشريك قاعة أو خدمة جديدة حتى يجددها.` : 'تُدفع مرة واحدة.'} تُطلب قبل نشر أول قاعة أو تفعيل أول خدمة، والشركاء الذين نشروا قبل تفعيلها معفون.</small></td></tr>
+      <tr><th>التذكير بالتجديد</th><td>قبل الانتهاء بـ ${h(settings.renewal_reminder_days ?? 7)} أيام<small>إشعار في التطبيق وبريد، ورسالة واتساب إذا فعّلت قالب «تذكير الشريك بتجديد الباقة». يجدد الشريك من صفحة الباقات خلال آخر 30 يومًا من المدة.</small></td></tr>
       <tr><th>حساب استلام التحويلات</th><td>${bank}</td></tr></tbody></table></div>
       <p>${btn('تعديل الرسوم والحساب', 'edit-package-settings', {}, 'primary')} ${btn('إعفاء حساب من الرسوم', 'waive-registration')}</p>`)}
     ${pending.length ? panel(`إيصالات بانتظار المراجعة (${pending.length})`, table(['الحساب', 'الباقة', 'المبلغ', 'الإيصال', ''], pendingRows)) : ''}
@@ -1303,6 +1304,8 @@ function packageSettingsDialog() {
   openDialog({
     title: 'رسوم التسجيل وحساب التحويل',
     body: `${field({ name: 'registration_fee', label: 'رسوم التسجيل (ر.ع.) — صفر لإيقافها', type: 'number', step: '0.001', min: 0, value: s.registration_fee ?? 0, required: true })}
+      ${field({ name: 'registration_days', label: 'مدة صلاحية الرسوم بالأيام — صفر تعني مرة واحدة (365 = سنوية)', type: 'number', min: 0, max: 730, value: s.registration_days ?? 0, required: true })}
+      ${field({ name: 'renewal_reminder_days', label: 'تذكير الشريك بالتجديد قبل الانتهاء بـ (أيام)', type: 'number', min: 1, max: 30, value: s.renewal_reminder_days ?? 7, required: true })}
       <fieldset class="field"><span>من يدفع رسوم التسجيل</span>
         <label><input type="checkbox" name="role_owner" ${roles.includes('owner') ? 'checked' : ''} /> أصحاب القاعات</label>
         <label><input type="checkbox" name="role_provider" ${roles.includes('provider') ? 'checked' : ''} /> مقدمو الخدمات</label></fieldset>
@@ -1314,6 +1317,8 @@ function packageSettingsDialog() {
       method: 'PUT',
       body: {
         registration_fee: Number(data.get('registration_fee')),
+        registration_days: Number(data.get('registration_days')),
+        renewal_reminder_days: Number(data.get('renewal_reminder_days')),
         registration_roles: [data.get('role_owner') ? 'owner' : '', data.get('role_provider') ? 'provider' : ''].filter(Boolean),
         bank_name: data.get('bank_name'), bank_account_name: data.get('bank_account_name'), bank_iban: data.get('bank_iban'),
       },
@@ -1332,30 +1337,79 @@ function waiveRegistrationDialog() {
 
 // ---------- WhatsApp review requests ----------
 
-const WHATSAPP_TEMPLATE = 'مرحبًا {{1}}، شكرًا لاختيارك {{2}} عبر أنس. يسعدنا تقييمك لتجربتك، ويستغرق دقيقة واحدة: {{3}}';
+const TEMPLATE_STATUS = {
+  draft: ['لم يُرسل لـ Meta', ''], PENDING: ['بانتظار اعتماد Meta', 'warn'], APPROVED: ['معتمد', 'ok'], REJECTED: ['رفضته Meta', 'danger'],
+  PAUSED: ['أوقفته Meta مؤقتًا', 'warn'], DISABLED: ['عطّلته Meta', 'danger'], IN_APPEAL: ['قيد الاعتراض', 'warn'], missing: ['غير موجود في Meta', 'warn'],
+};
+const AUDIENCE_LABELS = { customers: 'العملاء', owners: 'أصحاب القاعات', providers: 'مقدمو الخدمات', partners: 'الملاك ومقدمو الخدمات', all: 'الجميع' };
+
+function whatsappTemplateCard(t, w) {
+  const sent = (channel, status) => (w.sent || []).filter((x) => x.channel === channel && x.status === status).reduce((sum, x) => sum + x.count, 0);
+  const sends = (status) => (w.sends || []).filter((x) => x.purpose === t.purpose && x.status === status).reduce((sum, x) => sum + x.count, 0);
+  const [statusLabel, tone] = TEMPLATE_STATUS[t.meta_status] || [t.meta_status, ''];
+  let counts = '';
+  if (t.purpose === 'review') {
+    counts = `أُرسل بالواتساب: <b>${sent('whatsapp', 'sent')}</b> · بالبريد: <b>${sent('email', 'sent')}</b> · تعذر: <b>${sent('whatsapp', 'failed') + sent('email', 'failed')}</b>`;
+  } else if (t.automatic) {
+    counts = `أُرسل: <b>${sends('sent')}</b> · تعذر: <b>${sends('failed')}</b>`;
+  }
+  let auto = pill('يُرسل يدويًا', '');
+  if (t.automatic && t.enabled) auto = t.meta_status === 'APPROVED' ? pill('يُرسل تلقائيًا', 'ok') : pill('مفعّل، ينتظر الاعتماد', 'warn');
+  else if (t.automatic) auto = pill('الإرسال التلقائي متوقف', '');
+  const variables = t.variables.map((v, i) => `<bdi>{{${i + 1}}}</bdi> ${h(v)}`).join(' · ');
+  const actions = [
+    btn('تعديل النص', 'whatsapp-template-edit', { id: t.id }, 'primary'),
+    t.automatic ? btn(t.enabled ? 'إيقاف التلقائي' : 'تشغيل التلقائي', 'whatsapp-template-toggle', { id: t.id, enable: t.enabled ? '0' : '1' }) : '',
+    w.connected ? btn(t.meta_id ? 'إرسال التعديل للاعتماد' : 'إرسال لاعتماد Meta', 'whatsapp-template-submit', { id: t.id }) : '',
+    w.connected ? btn('رسالة تجريبية', 'whatsapp-test', { id: t.id }) : '',
+    t.purpose === 'promotion' && w.connected ? btn('إرسال حملة', 'whatsapp-broadcast', { id: t.id }, t.meta_status === 'APPROVED' ? 'primary' : '') : '',
+    t.purpose === 'promotion' ? btn('حذف', 'whatsapp-template-delete', { id: t.id }, 'danger') : '',
+  ].join(' ');
+  return `<article class="template-card">
+    <header><div><b>${h(t.label)}</b><small><bdi>${h(t.name)}</bdi> · ${h(t.language)} · ${t.category === 'MARKETING' ? 'تسويقي' : 'خدمي'}</small></div>
+      <div>${pill(statusLabel, tone)} ${auto}</div></header>
+    <p class="template-body">${h(t.body).replace(/\n/g, '<br>')}</p>
+    <small>${variables}</small>
+    <small>${h(t.when)}</small>
+    ${t.meta_reason ? `<small class="danger-text">سبب Meta: ${h(t.meta_reason)}</small>` : ''}
+    ${t.edited ? '<small class="danger-text">عدّلت النص بعد إرساله؛ أرسله للاعتماد من جديد حتى يصل النص الجديد.</small>' : ''}
+    ${counts ? `<small>${counts}</small>` : ''}
+    <p class="actions">${actions}</p>
+  </article>`;
+}
 
 function whatsapp() {
   const w = state.data.whatsapp || {};
-  const sent = (channel, status) => (w.sent || []).filter((x) => x.channel === channel && x.status === status).reduce((sum, x) => sum + x.count, 0);
   const connection = w.connected
     ? `<div class="table-wrap"><table><tbody>
         <tr><th>الرقم</th><td><bdi>${h(w.display_phone || '—')}</bdi><small>${h(w.verified_name || '')}</small></td></tr>
         <tr><th>معرّف الرقم</th><td><bdi>${h(w.phone_number_id)}</bdi></td></tr>
-        <tr><th>القالب</th><td><bdi>${h(w.template_name)}</bdi> · ${h(w.language)}</td></tr>
-        <tr><th>الحالة</th><td>${w.enabled ? pill('يرسل طلبات التقييم', 'ok') : pill('متوقف', 'warn')}</td></tr></tbody></table></div>
-      <p>${btn('تعديل الربط', 'whatsapp-connect', {}, 'primary')} ${btn(w.enabled ? 'إيقاف الإرسال' : 'تشغيل الإرسال', 'whatsapp-toggle', { enable: w.enabled ? '0' : '1' })}
-        ${btn('رسالة تجريبية', 'whatsapp-test')} ${btn('إلغاء الربط', 'whatsapp-disconnect', {}, 'danger')}</p>`
+        <tr><th>حساب الأعمال (WABA)</th><td>${w.waba_id ? `<bdi>${h(w.waba_id)}</bdi>` : pill('أضفه لإرسال القوالب للاعتماد من هنا', 'warn')}</td></tr>
+        <tr><th>الحالة</th><td>${w.enabled ? pill('الإرسال يعمل', 'ok') : pill('كل الرسائل متوقفة', 'warn')}</td></tr></tbody></table></div>
+      <p>${btn('تعديل الربط', 'whatsapp-connect', {}, 'primary')} ${btn(w.enabled ? 'إيقاف كل الرسائل' : 'تشغيل الرسائل', 'whatsapp-toggle', { enable: w.enabled ? '0' : '1' })}
+        ${btn('إلغاء الربط', 'whatsapp-disconnect', {}, 'danger')}</p>`
     : `<p>${pill('غير مربوط', 'warn')} ${w.email_fallback ? 'تُرسل طلبات التقييم بالبريد الإلكتروني حتى تربط الرقم.' : ''}</p><p>${btn('ربط رقم واتساب', 'whatsapp-connect', {}, 'primary')}</p>`;
-  return `${head('واتساب وطلبات التقييم')}
+  const templates = w.templates || [];
+  const automatic = templates.filter((t) => t.automatic).map((t) => whatsappTemplateCard(t, w)).join('');
+  const offers = templates.filter((t) => !t.automatic).map((t) => whatsappTemplateCard(t, w)).join('');
+  const audiences = w.audiences || {};
+  const broadcastRows = (w.broadcasts || []).map((b) => `<tr><td>${h(String(b.created_at).slice(0, 16).replace('T', ' '))}</td><td><bdi>${h(b.template_name || b.template_id)}</bdi></td>
+    <td>${h(AUDIENCE_LABELS[b.audience] || b.audience)}</td><td>${h(b.recipients)}</td>
+    <td>${h(b.sent)}${b.queued ? `<small>بانتظار الإرسال: ${h(b.queued)}</small>` : ''}${b.failed ? `<small>تعذر: ${h(b.failed)}</small>` : ''}</td></tr>`);
+  return `${head('واتساب والقوالب', w.connected && w.waba_id ? btn('تحديث حالة القوالب من Meta', 'whatsapp-sync') : '')}
     ${panel('ربط الرقم', connection)}
-    ${panel('ما يحدث تلقائيًا', `<p>في اليوم التالي للمناسبة، من الساعة 10 صباحًا بتوقيت عُمان، يصل للعميل طلب تقييم للقاعة أو الخدمة التي حجزها ودفعها، مرة واحدة فقط، وما دام لم يقيّم بعد. يُرسل بالواتساب إذا كان الرقم مربوطًا ومسجلًا في حساب العميل، وإلا بالبريد الإلكتروني.</p>
-      <p>أُرسل بالواتساب: <b>${sent('whatsapp', 'sent')}</b> · بالبريد: <b>${sent('email', 'sent')}</b> · تعذر: <b>${sent('whatsapp', 'failed') + sent('email', 'failed')}</b></p>`)}
+    <p class="list-note"><span>كل رسالة تبدأ بها المنصة تحتاج قالبًا تعتمده Meta. عدّل النص هنا ثم اضغط «إرسال لاعتماد Meta»، وبعد الموافقة (عادة من دقائق إلى يوم) اضغط «تحديث حالة القوالب». تُرسل الرسائل من 10 صباحًا حتى 9 مساءً بتوقيت عُمان فقط.</span></p>
+    ${panel('الرسائل التلقائية', `<div class="template-grid">${automatic}</div>`)}
+    ${panel('الإعلانات والعروض', `<p class="list-note"><span>تصل العروض فقط لمن فعّل «استلام العروض عبر واتساب» من إعدادات حسابه، كما تشترط Meta. الموافقون الآن: العملاء ${h(audiences.customers ?? 0)} · الملاك ${h(audiences.owners ?? 0)} · مقدمو الخدمات ${h(audiences.providers ?? 0)}.</span></p>
+      <p>${btn('قالب إعلان جديد', 'whatsapp-template-new', {}, 'primary')}</p>
+      <div class="template-grid">${offers}</div>
+      ${broadcastRows.length ? table(['الوقت', 'القالب', 'الفئة', 'المستلمون', 'أُرسل'], broadcastRows) : ''}`)}
     ${panel('خطوات الربط من Meta (مرة واحدة)', `<ol class="steps">
       <li>أنشئ حساب أعمال في Meta Business، ثم تطبيقًا من developers.facebook.com وأضف له منتج WhatsApp.</li>
       <li>أضف رقم الهاتف الذي سترسل منه. يجب ألا يكون مستخدمًا في تطبيق واتساب على هاتف.</li>
-      <li>من WhatsApp Manager أنشئ قالب رسالة من فئة «Utility» بالعربية، واسمه مثلًا <bdi>ons_review_request</bdi>، ونصه:<br><q>${h(WHATSAPP_TEMPLATE)}</q><br>ثم انتظر موافقة Meta عليه.</li>
-      <li>من إعدادات الأعمال أنشئ «مستخدم نظام» (System user) وامنحه صلاحية whatsapp_business_messaging، ثم أنشئ له رمز وصول دائمًا (Access token).</li>
-      <li>اضغط «ربط رقم واتساب» وأدخل معرّف الرقم (Phone number ID) والرمز واسم القالب، ثم أرسل رسالة تجريبية لرقمك.</li></ol>
+      <li>من إعدادات الأعمال أنشئ «مستخدم نظام» (System user) وامنحه صلاحيتي whatsapp_business_messaging و whatsapp_business_management، ثم أنشئ له رمز وصول دائمًا (Access token).</li>
+      <li>اضغط «ربط رقم واتساب» وأدخل معرّف الرقم (Phone number ID) ومعرّف حساب واتساب للأعمال (WhatsApp Business Account ID) والرمز. تجدها كلها في صفحة API Setup.</li>
+      <li>أرسل القوالب للاعتماد من هذه الصفحة، وبعد اعتمادها جرّب كل قالب برسالة لرقمك ثم شغّل الإرسال التلقائي.</li></ol>
       <p class="list-note"><span>يُحفظ الرمز مشفرًا على الخادم ولا يظهر مرة أخرى في اللوحة.</span></p>`)}`;
 }
 
@@ -1365,20 +1419,45 @@ function whatsappDialog() {
     title: 'ربط رقم واتساب',
     body: [
       field({ name: 'phone_number_id', label: 'معرّف الرقم (Phone number ID)', value: w.phone_number_id || '', required: true }),
+      field({ name: 'waba_id', label: 'معرّف حساب واتساب للأعمال (WhatsApp Business Account ID)', value: w.waba_id || '' }),
       field({ name: 'access_token', label: w.connected ? 'رمز الوصول (اتركه فارغًا للإبقاء على الحالي)' : 'رمز الوصول الدائم (Access token)', type: 'password', required: !w.connected }),
-      field({ name: 'template_name', label: 'اسم القالب المعتمد', value: w.template_name || 'ons_review_request', required: true }),
-      field({ name: 'language', label: 'لغة القالب', value: w.language || 'ar', options: [['ar', 'العربية (ar)'], ['en', 'English (en)'], ['en_US', 'English US (en_US)']] }),
     ].join(''),
     submit: 'تحقق واحفظ',
     onSubmit: (data) => api('/api/admin/whatsapp', {
       method: 'PUT',
-      body: {
-        phone_number_id: data.get('phone_number_id'), access_token: data.get('access_token'), template_name: data.get('template_name'),
-        language: data.get('language'), enabled: w.connected ? w.enabled : true,
-      },
+      body: { phone_number_id: data.get('phone_number_id'), waba_id: data.get('waba_id'), access_token: data.get('access_token'), enabled: w.connected ? w.enabled : true },
     }),
     successMessage: 'تم ربط الرقم.',
   });
+}
+
+function whatsappTemplateDialog(id) {
+  const t = id ? (state.data.whatsapp?.templates || []).find((x) => x.id === id) : null;
+  const variables = (t ? t.variables : ['اسم المستلم']).map((v, i) => `<bdi>{{${i + 1}}}</bdi> ${h(v)}`).join(' · ');
+  openDialog({
+    title: t ? `قالب «${t.label}»` : 'قالب إعلان جديد',
+    body: [
+      field({ name: 'name', label: 'اسم القالب في Meta (أحرف إنجليزية صغيرة وأرقام و _ )', value: t?.name || 'ons_offer_', required: true }),
+      field({ name: 'language', label: 'اللغة', value: t?.language || 'ar', options: [['ar', 'العربية (ar)'], ['en', 'English (en)'], ['en_US', 'English US (en_US)']] }),
+      field({ name: 'body', label: 'نص الرسالة', type: 'textarea', rows: 6, value: t?.body || 'مرحبًا {{1}}، ', required: true }),
+      `<p class="list-note"><span>المتغيرات: ${variables}. استخدمها كلها، ولا تبدأ النص أو تنهِه بمتغير، ولا تضع متغيرين متجاورين. تغيير الاسم أو اللغة يعني قالبًا جديدًا يحتاج اعتمادًا.</span></p>`,
+    ].join(''),
+    onSubmit: async (data) => {
+      const body = { name: data.get('name'), language: data.get('language'), body: data.get('body') };
+      await (t ? api(`/api/admin/whatsapp/templates/${t.id}`, { method: 'PATCH', body }) : post('/api/admin/whatsapp/templates', body));
+    },
+    successMessage: 'حُفظ القالب. أرسله لاعتماد Meta حتى يُستخدم.',
+  });
+}
+
+function whatsappBroadcastDialog(id) {
+  const audiences = state.data.whatsapp?.audiences || {};
+  simpleDialog('إرسال حملة واتساب', [
+    { name: 'audience', label: 'من تصلهم الرسالة (الموافقون على العروض فقط)', options: Object.entries(AUDIENCE_LABELS).map(([key, label]) => [key, `${label} (${audiences[key] ?? 0})`]) },
+  ], async (v) => {
+    const result = await post(`/api/admin/whatsapp/templates/${id}/broadcast`, { audience: v.audience });
+    toast(`ستصل الرسالة إلى ${result.recipients} مستلم تدريجيًا خلال ساعات الإرسال.`);
+  }, 'إرسال');
 }
 
 const bankAccount = (b) => (b.bank_iban
@@ -2603,9 +2682,16 @@ const handlers = {
     (v) => post(`/api/admin/package-orders/${id}/stop`, { reason: v.reason }), 'إيقاف'),
   'whatsapp-connect': () => whatsappDialog(),
   'whatsapp-toggle': ({ enable }) => act(() => api('/api/admin/whatsapp/enabled', { method: 'PUT', body: { enabled: enable === '1' } }), 'تم التحديث.'),
-  'whatsapp-test': () => simpleDialog('رسالة واتساب تجريبية', [{ name: 'phone', label: 'رقم هاتفك (مثال: 91234567)', required: true }],
-    (v) => post('/api/admin/whatsapp/test', { phone: v.phone }), 'إرسال'),
-  'whatsapp-disconnect': () => confirmDialog('إلغاء ربط رقم واتساب؟ ستُرسل طلبات التقييم بالبريد فقط.', () => api('/api/admin/whatsapp', { method: 'DELETE', body: {} }), 'إلغاء الربط'),
+  'whatsapp-test': ({ id }) => simpleDialog('رسالة واتساب تجريبية', [{ name: 'phone', label: 'رقم هاتفك (مثال: 91234567)', required: true }],
+    (v) => post('/api/admin/whatsapp/test', { phone: v.phone, template_id: id || 'review' }), 'إرسال'),
+  'whatsapp-sync': () => act(() => post('/api/admin/whatsapp/templates/sync'), 'حُدّثت حالة القوالب.'),
+  'whatsapp-template-new': () => whatsappTemplateDialog(null),
+  'whatsapp-template-edit': ({ id }) => whatsappTemplateDialog(id),
+  'whatsapp-template-toggle': ({ id, enable }) => act(() => api(`/api/admin/whatsapp/templates/${id}/enabled`, { method: 'PUT', body: { enabled: enable === '1' } }), 'تم التحديث.'),
+  'whatsapp-template-submit': ({ id }) => act(() => post(`/api/admin/whatsapp/templates/${id}/submit`), 'أُرسل القالب إلى Meta. حدّث الحالة بعد اعتماده.'),
+  'whatsapp-template-delete': ({ id }) => confirmDialog('حذف قالب الإعلان؟ (لن يُحذف من حساب Meta)', () => api(`/api/admin/whatsapp/templates/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
+  'whatsapp-broadcast': ({ id }) => whatsappBroadcastDialog(id),
+  'whatsapp-disconnect': () => confirmDialog('إلغاء ربط رقم واتساب؟ تتوقف كل رسائل واتساب، وتُرسل طلبات التقييم بالبريد فقط.', () => api('/api/admin/whatsapp', { method: 'DELETE', body: {} }), 'إلغاء الربط'),
   'edit-ad': ({ id }) => adDialog(id),
   'delete-ad': ({ id }) => confirmDialog('حذف هذا الإعلان؟', () => api(`/api/ads/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
   'owner-payout': ({ id }) => {

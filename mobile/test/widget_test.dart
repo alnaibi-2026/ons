@@ -298,7 +298,7 @@ void main() {
       ]
       ..['packageOrders'] = [
         {'id': 'PO-1', 'kind': 'ad', 'package_name': 'أعلى البحث أسبوع', 'venue_name': 'قاعة اللؤلؤة', 'price': 12.5, 'currency': 'OMR',
-          'starts_on': '2026-12-20', 'ends_on': '2026-12-26', 'status': 'active', 'payment_status': 'paid', 'review_reason': ''},
+          'starts_on': '2026-12-20', 'ends_on': '2026-12-26', 'status': 'active', 'payment_status': 'paid', 'review_reason': '', 'can_renew': true},
       ]
       ..['packageSettings'] = {'registration_due': true, 'registration_fee': 15, 'card_payments': true, 'today': '2026-12-21'};
     final state = AppState(OnsApi(
@@ -322,6 +322,10 @@ void main() {
     expect(find.text('اطلب'), findsNWidgets(2));
     await tester.scrollUntilVisible(find.textContaining('تعمل الآن'), 300, scrollable: find.descendant(of: find.byType(PartnerPackagesTab), matching: find.byType(Scrollable)).first);
     expect(find.textContaining('تعمل الآن'), findsOneWidget);
+    expect(find.text('جدّد'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('استلام العروض عبر واتساب'), 300,
+        scrollable: find.descendant(of: find.byType(PartnerPackagesTab), matching: find.byType(Scrollable)).first);
+    expect(find.text('استلام العروض عبر واتساب'), findsOneWidget);
     state.dispose();
   });
 }

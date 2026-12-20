@@ -54,7 +54,10 @@ class PartnerPackagesTab extends StatelessWidget {
             child: ListTile(
               leading: const Icon(Icons.verified_user_outlined, color: gold),
               title: const Text('رسوم التسجيل', style: TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text('تُدفع مرة واحدة قبل ${owner ? 'نشر أول قاعة' : 'تفعيل أول خدمة'}: ${money(settings['registration_fee'])}'),
+              subtitle: Text(
+                '${(num.tryParse('${settings['registration_days']}') ?? 0) > 0 ? '${tr('صالحة')} ${settings['registration_days']} ${tr('يومًا')}' : tr('تُدفع مرة واحدة')}'
+                ' · ${money(settings['registration_fee'])}',
+              ),
               trailing: FilledButton(onPressed: () => _payRegistration(context), child: const Text('ادفع')),
             ),
           ),
@@ -81,8 +84,9 @@ class PartnerPackagesTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text('${money(order['price'], order['currency'])} · ${tr(_stateLabel(order))}', style: const TextStyle(color: muted)),
-                if (order['kind'] != 'registration' && text(order['starts_on']).isNotEmpty)
-                  Text('${order['starts_on']} → ${order['ends_on']}', style: const TextStyle(color: muted)),
+                if (text(order['starts_on']).isNotEmpty && text(order['ends_on']).isNotEmpty)
+                  Text('${order['starts_on']} → ${order['ends_on']}${text(order['renews_order_id']).isEmpty ? '' : ' · ${tr('تجديد')}'}',
+                      style: const TextStyle(color: muted)),
                 if (text(order['review_reason']).isNotEmpty) Text(text(order['review_reason']), style: const TextStyle(color: bad)),
                 if (order['status'] == 'awaiting_payment' && order['payment_status'] == 'unpaid')
                   Wrap(spacing: 8, children: [
@@ -95,11 +99,37 @@ class PartnerPackagesTab extends StatelessWidget {
                       child: const Text('إلغاء'),
                     ),
                   ]),
+                if (order['can_renew'] == true)
+                  FilledButton.icon(
+                    onPressed: () => _renew(context, order),
+                    icon: const Icon(Icons.autorenew, size: 18),
+                    label: const Text('جدّد'),
+                  ),
               ]),
             ),
           ),
+        const SizedBox(height: 4),
+        const Text('يظهر زر «جدّد» خلال آخر 30 يومًا من المدة، ويبدأ التجديد في اليوم التالي لانتهائها.',
+            style: TextStyle(color: muted, fontSize: 12)),
+        const SizedBox(height: 8),
+        Card(child: WhatsAppOffersSwitch(state: state)),
       ]),
     );
+  }
+
+  Future<void> _renew(BuildContext context, Map<String, dynamic> order) async {
+    try {
+      final created = await state.api.post('/api/package-orders/${Uri.encodeComponent(text(order['id']))}/renew');
+      await state.reload();
+      final renewal = Map<String, dynamic>.from(created['order'] as Map);
+      if (renewal['status'] == 'active') {
+        state.onMessage?.call('تم التجديد.');
+      } else if (context.mounted) {
+        await _pay(context, renewal);
+      }
+    } on ApiError catch (failure) {
+      state.onMessage?.call(failure.message, error: true);
+    }
   }
 
   List<Widget> _offers(BuildContext context, List<Map<String, dynamic>> items, String empty) {
@@ -304,6 +334,28 @@ class _OrderDialogState extends State<_OrderDialog> {
           child: const Text('متابعة للدفع'),
         ),
       ],
+    );
+  }
+}
+
+/// Offers by WhatsApp reach only those who switch this on, as Meta requires.
+class WhatsAppOffersSwitch extends StatelessWidget {
+  const WhatsAppOffersSwitch({super.key, required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = state.user?['whatsapp_offers'] == true;
+    return SwitchListTile(
+      secondary: const Icon(Icons.campaign_outlined, color: brand),
+      title: const Text('استلام العروض عبر واتساب', style: TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: const Text('عروض وإعلانات أنس على رقم هاتفك. يمكنك إيقافها في أي وقت.', style: TextStyle(color: muted, fontSize: 12)),
+      value: enabled,
+      onChanged: (value) => state.act(
+        () => state.api.put('/api/account/whatsapp-offers', {'enabled': value}),
+        success: value ? 'ستصلك عروض أنس عبر واتساب.' : 'أُوقفت عروض واتساب.',
+      ),
     );
   }
 }
