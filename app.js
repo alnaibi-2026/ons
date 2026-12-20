@@ -4930,7 +4930,7 @@ function updateClientPages() {
 updateClientPages();
 window.setInterval(() => void refreshIfChanged(), 20_000);
 document.addEventListener('visibilitychange', () => void refreshIfChanged());
-const splashDelay = linkedVenueId() || returnedPaymentId() ? null : new Promise((resolve) => window.setTimeout(resolve, 1500));
+const splashDelay = linkedVenueId() || returnedPaymentId() ? null : new Promise((resolve) => window.setTimeout(resolve, 5000));
 Promise.all([bootstrap(), splashDelay]).finally(() => {
   document.getElementById('splash-screen').hidden = true;
   document.querySelector('.app-shell').hidden = false;

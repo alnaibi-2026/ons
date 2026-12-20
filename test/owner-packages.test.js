@@ -463,6 +463,28 @@ test('the admin edits WhatsApp templates, sends them to Meta, and only approved 
   assert.equal(sentWith('ons_offer').length, 1);
   assert.equal((await f.admin('/api/admin/whatsapp')).body.broadcasts[0].sent, 1);
 
+  // Offers to chosen accounts still need their consent; a service notice reaches anyone with a phone number.
+  f.app.db.prepare("UPDATE users SET phone='92345678' WHERE id=?").run(f.owner.id);
+  const offerToOwner = await f.admin('/api/admin/whatsapp/templates/promotion-default/broadcast', { user_ids: [f.owner.id] });
+  assert.equal(offerToOwner.body.code, 'empty_audience');
+  const notice = 'notice-default';
+  assert.equal((await f.admin(`/api/admin/whatsapp/templates/${notice}/broadcast`, { audience: 'owners' })).body.code, 'template_not_approved');
+  await f.admin(`/api/admin/whatsapp/templates/${notice}/submit`, {});
+  assert.equal(graph.requests.at(-1).body.category, 'UTILITY');
+  graph.templates.set('ons_account_notice', 'APPROVED');
+  await f.admin('/api/admin/whatsapp/templates/sync', {});
+  const toOwners = await f.admin(`/api/admin/whatsapp/templates/${notice}/broadcast`, { audience: 'owners' });
+  assert.equal(toOwners.status, 201, JSON.stringify(toOwners.body));
+  assert.equal(toOwners.body.recipients, 1);
+  const chosen = await f.admin(`/api/admin/whatsapp/templates/${notice}/broadcast`, { user_ids: [f.customer.id, f.owner.id, 'missing-user'] });
+  assert.deepEqual([chosen.body.recipients, chosen.body.left_out], [2, 1]);
+  assert.equal((await f.admin(`/api/admin/whatsapp/templates/${notice}/broadcast`, { user_ids: [] })).body.code, 'invalid_recipients');
+  await f.app.runDueWork();
+  const notices = sentWith('ons_account_notice').map((item) => item.body.to).sort();
+  assert.deepEqual(notices, ['96891234567', '96892345678', '96892345678']);
+  // Each send is listed for the admin.
+  assert.equal((await f.admin('/api/admin/whatsapp')).body.broadcasts.length, 3);
+
   // Offer templates can be added and removed; the basic ones cannot be removed.
   const extra = await f.admin('/api/admin/whatsapp/templates', { name: 'ons_eid_offer', body: 'مرحبًا {{1}}، بدأت عروض العيد في أنس. احجز الآن.' });
   assert.equal(extra.status, 201, JSON.stringify(extra.body));

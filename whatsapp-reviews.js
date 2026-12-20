@@ -57,9 +57,26 @@ export const TEMPLATE_PURPOSES = {
     name: 'ons_offer',
     body: 'مرحبًا {{1}}، لدينا في أنس عروض جديدة على القاعات وخدمات المناسبات لهذا الموسم.\nتصفحها الآن من موقع أنس أو تطبيقه.\nلإيقاف هذه الرسائل عدّل إعدادات حسابك.',
   },
+  notice: {
+    label: 'إشعار خدمي', category: 'UTILITY', automatic: false,
+    when: 'يدويًا من هذه الصفحة، لمجموعة أو حسابات تختارها، لأمور تخص حساباتهم وخدمتهم في أنس لا للتسويق.',
+    variables: ['اسم المستلم'],
+    sample: ['أحمد'],
+    name: 'ons_account_notice',
+    body: 'مرحبًا {{1}}، نود إعلامك بتحديث يخص حسابك في أنس: أُضيفت صفحة الباقات والتجديد إلى حسابك.\nللتفاصيل افتح حسابك في موقع أنس أو تطبيقه.',
+  },
 };
-const AUTOMATIC = Object.keys(TEMPLATE_PURPOSES).filter((purpose) => TEMPLATE_PURPOSES[purpose].automatic);
-const AUDIENCES = { customers: ['customer'], owners: ['owner'], providers: ['provider'], partners: ['owner', 'provider'], all: ['customer', 'owner', 'provider'] };
+/** Templates the administrator sends by hand, to a group or to chosen accounts. */
+export const MANUAL_PURPOSES = Object.keys(TEMPLATE_PURPOSES).filter((purpose) => !TEMPLATE_PURPOSES[purpose].automatic);
+/** Who is in each group. Every account is also a customer; owners and providers count by any of their roles. */
+const AUDIENCES = {
+  customers: "u.role='customer'",
+  owners: "(u.role='owner' OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='owner'))",
+  providers: "(u.role='provider' OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='provider'))",
+  partners: "(u.role IN ('owner','provider') OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id))",
+  all: '1=1',
+};
+const MAX_CHOSEN = 500;
 
 export function ensureWhatsAppSchema(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_settings (
@@ -168,7 +185,7 @@ export function createWhatsAppReviews({
 
   // The ready-made templates, added once and then edited by the administrator.
   for (const [purpose, definition] of Object.entries(TEMPLATE_PURPOSES)) {
-    const id = purpose === 'promotion' ? 'promotion-default' : purpose;
+    const id = definition.automatic ? purpose : `${purpose}-default`;
     db.prepare(`INSERT OR IGNORE INTO whatsapp_templates(id,purpose,name,language,body,enabled,enabled_at,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?)`).run(id, purpose, definition.name, 'ar', definition.body, purpose === 'review' ? 1 : 0,
       purpose === 'review' ? stamp() : '', stamp(), stamp());
@@ -215,11 +232,15 @@ export function createWhatsAppReviews({
     const counts = db.prepare('SELECT channel,status,COUNT(*) AS count FROM review_requests GROUP BY channel,status').all();
     const sends = db.prepare('SELECT purpose,status,COUNT(*) AS count FROM whatsapp_sends GROUP BY purpose,status').all();
     const broadcasts = db.prepare(`SELECT b.*,t.name AS template_name,
-        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.purpose='promotion' AND s.ref_id LIKE b.id || ':%' AND s.status='sent') AS sent,
-        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.purpose='promotion' AND s.ref_id LIKE b.id || ':%' AND s.status='failed') AS failed,
-        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.purpose='promotion' AND s.ref_id LIKE b.id || ':%' AND s.status='queued') AS queued
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.ref_id LIKE b.id || ':%' AND s.status='sent') AS sent,
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.ref_id LIKE b.id || ':%' AND s.status='failed') AS failed,
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.ref_id LIKE b.id || ':%' AND s.status='skipped') AS skipped,
+        (SELECT COUNT(*) FROM whatsapp_sends s WHERE s.ref_id LIKE b.id || ':%' AND s.status='queued') AS queued
       FROM whatsapp_broadcasts b LEFT JOIN whatsapp_templates t ON t.id=b.template_id ORDER BY b.created_at DESC LIMIT 20`).all();
-    const audiences = Object.fromEntries(Object.entries(AUDIENCES).map(([key, roles]) => [key, audience(roles).length]));
+    // How many each group reaches: offers only those who agreed, notices everyone with a phone number.
+    const audiences = Object.fromEntries(MANUAL_PURPOSES.map((purpose) => [purpose,
+      Object.fromEntries(Object.keys(AUDIENCES).map((key) => [key, audience(key, purpose).length]))]));
+    const optedIn = db.prepare('SELECT user_id FROM whatsapp_optins WHERE opted_in=1').all().map((item) => item.user_id);
     return {
       connected: Boolean(settings),
       enabled: Boolean(row?.enabled),
@@ -233,7 +254,8 @@ export function createWhatsAppReviews({
       sends,
       broadcasts,
       audiences,
-      templates: db.prepare('SELECT * FROM whatsapp_templates ORDER BY purpose=\'promotion\', created_at, id').all().map(presentTemplate),
+      opted_in: optedIn,
+      templates: db.prepare('SELECT * FROM whatsapp_templates ORDER BY purpose IN (\'promotion\',\'notice\'), purpose, created_at, id').all().map(presentTemplate),
     };
   }
 
@@ -309,7 +331,7 @@ export function createWhatsAppReviews({
   function saveTemplate(id, body, actorId) {
     const existing = id ? templateRow(id) : null;
     failIf(id && !existing, 404, 'القالب غير موجود.', 'not_found');
-    const purpose = existing?.purpose || 'promotion';
+    const purpose = existing?.purpose || (MANUAL_PURPOSES.includes(body.purpose) ? body.purpose : 'promotion');
     const name = String(body.name ?? existing?.name ?? '').trim();
     failIf(!/^[a-z][a-z0-9_]{0,511}$/.test(name), 400, 'اسم القالب بأحرف إنجليزية صغيرة وأرقام وشرطة سفلية فقط، ويبدأ بحرف.', 'invalid_template_name');
     const language = String(body.language ?? existing?.language ?? 'ar').trim();
@@ -352,9 +374,9 @@ export function createWhatsAppReviews({
   function deleteTemplate(id, actorId) {
     const existing = templateRow(id);
     failIf(!existing, 404, 'القالب غير موجود.', 'not_found');
-    failIf(existing.purpose !== 'promotion', 400, 'القوالب الأساسية تُعدَّل أو تُوقف ولا تُحذف.', 'template_required');
-    failIf(db.prepare('SELECT COUNT(*) AS count FROM whatsapp_templates WHERE purpose=\'promotion\'').get().count <= 1, 409,
-      'أبقِ قالب إعلان واحدًا على الأقل.', 'template_required');
+    failIf(!MANUAL_PURPOSES.includes(existing.purpose), 400, 'القوالب الأساسية تُعدَّل أو تُوقف ولا تُحذف.', 'template_required');
+    failIf(db.prepare('SELECT COUNT(*) AS count FROM whatsapp_templates WHERE purpose=?').get(existing.purpose).count <= 1, 409,
+      'أبقِ قالبًا واحدًا على الأقل من هذا النوع.', 'template_required');
     db.prepare('DELETE FROM whatsapp_templates WHERE id=?').run(id);
     audit(db, actorId, `حذف قالب واتساب ${existing.name}`);
     return { deleted: true };
@@ -436,37 +458,45 @@ export function createWhatsAppReviews({
 
   // ---------- offers ----------
 
-  function audience(roles) {
-    return db.prepare(`SELECT u.id,u.name,u.phone FROM users u JOIN whatsapp_optins o ON o.user_id=u.id AND o.opted_in=1
-      WHERE u.active=1 AND u.role IN (${roles.map(() => '?').join(',')}) AND u.phone<>''`).all(...roles)
+  /** Active accounts with a WhatsApp number in a group; offers reach only those who agreed to receive them. */
+  function audience(key, purpose, chosenIds = null) {
+    const where = chosenIds ? `u.id IN (SELECT value FROM json_each(?))` : AUDIENCES[key];
+    const consent = purpose === 'promotion' ? 'JOIN whatsapp_optins o ON o.user_id=u.id AND o.opted_in=1' : '';
+    return db.prepare(`SELECT u.id,u.name,u.phone FROM users u ${consent}
+      WHERE u.active=1 AND u.role<>'admin' AND u.phone<>'' AND ${where}`).all(...(chosenIds ? [JSON.stringify(chosenIds)] : []))
       .filter((user) => whatsappNumber(user.phone));
   }
 
+  /** Queues a hand-sent template for a group, or for accounts the administrator picked one by one. */
   function broadcast(id, body, actorId) {
     requireConnection();
     const template = templateRow(id);
-    failIf(!template || template.purpose !== 'promotion', 404, 'اختر قالب إعلان.', 'not_found');
+    failIf(!template || !MANUAL_PURPOSES.includes(template.purpose), 404, 'اختر قالب إعلان أو إشعار.', 'not_found');
     failIf(template.meta_status !== 'APPROVED', 409, 'لم تعتمد Meta هذا القالب بعد. أرسله للاعتماد ثم حدّث الحالة.', 'template_not_approved');
-    const roles = AUDIENCES[body.audience];
-    failIf(!roles, 400, 'اختر من تصلهم الرسالة.', 'invalid_audience');
-    const recipients = audience(roles);
-    failIf(!recipients.length, 409, 'لا يوجد في هذه الفئة من وافق على استلام العروض ولديه رقم هاتف.', 'empty_audience');
+    const chosen = Array.isArray(body.user_ids) ? [...new Set(body.user_ids.map(String))] : null;
+    failIf(chosen && (!chosen.length || chosen.length > MAX_CHOSEN), 400, `اختر من حساب واحد إلى ${MAX_CHOSEN} حساب.`, 'invalid_recipients');
+    failIf(!chosen && !AUDIENCES[body.audience], 400, 'اختر من تصلهم الرسالة.', 'invalid_audience');
+    const recipients = audience(body.audience, template.purpose, chosen);
+    failIf(!recipients.length, 409, template.purpose === 'promotion'
+      ? 'لا يوجد بين المختارين من وافق على استلام العروض ولديه رقم هاتف.'
+      : 'لا يوجد بين المختارين حساب نشط لديه رقم هاتف.', 'empty_audience');
     const broadcastId = newId('WB');
     const now = stamp();
+    const label = chosen ? 'chosen' : body.audience;
     const queue = db.prepare(`INSERT INTO whatsapp_sends(purpose,ref_id,user_id,template_id,phone,status,created_at,updated_at)
-      VALUES('promotion',?,?,?,?,'queued',?,?)`);
+      VALUES(?,?,?,?,?,'queued',?,?)`);
     db.exec('BEGIN');
     try {
       db.prepare('INSERT INTO whatsapp_broadcasts(id,template_id,audience,recipients,created_by,created_at) VALUES(?,?,?,?,?,?)')
-        .run(broadcastId, template.id, body.audience, recipients.length, actorId, now);
-      for (const user of recipients) queue.run(`${broadcastId}:${user.id}`, user.id, template.id, whatsappNumber(user.phone), now, now);
+        .run(broadcastId, template.id, label, recipients.length, actorId, now);
+      for (const user of recipients) queue.run(template.purpose, `${broadcastId}:${user.id}`, user.id, template.id, whatsappNumber(user.phone), now, now);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
     }
-    audit(db, actorId, `حملة واتساب ${template.name} إلى ${recipients.length} مستلم`);
-    return { id: broadcastId, recipients: recipients.length };
+    audit(db, actorId, `رسالة واتساب ${template.name} إلى ${recipients.length} مستلم`);
+    return { id: broadcastId, recipients: recipients.length, left_out: chosen ? chosen.length - recipients.length : 0 };
   }
 
   function setOptIn(user, enabled) {
@@ -474,7 +504,7 @@ export function createWhatsAppReviews({
     db.prepare(`INSERT INTO whatsapp_optins(user_id,opted_in,updated_at) VALUES(?,?,?)
       ON CONFLICT(user_id) DO UPDATE SET opted_in=excluded.opted_in,updated_at=excluded.updated_at`).run(user.id, enabled ? 1 : 0, stamp());
     if (!enabled) {
-      db.prepare("UPDATE whatsapp_sends SET status='skipped',detail='opted out',updated_at=? WHERE user_id=? AND status='queued'").run(stamp(), user.id);
+      db.prepare("UPDATE whatsapp_sends SET status='skipped',detail='opted out',updated_at=? WHERE user_id=? AND purpose='promotion' AND status='queued'").run(stamp(), user.id);
     }
     audit(db, user.id, `${enabled ? 'الموافقة على' : 'إيقاف'} عروض واتساب`);
     return { whatsapp_offers: Boolean(enabled) };
@@ -607,19 +637,20 @@ export function createWhatsAppReviews({
   async function sendQueuedOffers(settings) {
     const rows = db.prepare(`SELECT s.*,u.name,u.active,o.opted_in,t.name AS template_name,t.language,t.meta_status FROM whatsapp_sends s
       JOIN users u ON u.id=s.user_id LEFT JOIN whatsapp_optins o ON o.user_id=s.user_id LEFT JOIN whatsapp_templates t ON t.id=s.template_id
-      WHERE s.purpose='promotion' AND s.status='queued' ORDER BY s.created_at LIMIT ?`).all(BATCH);
+      WHERE s.purpose IN (${MANUAL_PURPOSES.map(() => '?').join(',')}) AND s.status='queued' ORDER BY s.created_at LIMIT ?`).all(...MANUAL_PURPOSES, BATCH);
     for (const item of rows) {
       const mark = (state, detail = '') => db.prepare('UPDATE whatsapp_sends SET status=?,detail=?,updated_at=? WHERE purpose=? AND ref_id=? AND status=\'queued\'')
-        .run(state, detail, stamp(), 'promotion', item.ref_id);
-      if (!item.active || !item.opted_in) { mark('skipped', 'opted out'); continue; }
+        .run(state, detail, stamp(), item.purpose, item.ref_id);
+      if (!item.active) { mark('skipped', 'inactive'); continue; }
+      if (item.purpose === 'promotion' && !item.opted_in) { mark('skipped', 'opted out'); continue; }
       if (item.meta_status !== 'APPROVED') { mark('skipped', 'template not approved'); continue; }
       // Claimed before sending, so a restart never sends the same offer twice.
       if (!mark('sent').changes) continue;
       try {
         await sendTemplate(settings, { name: item.template_name, language: item.language }, item.phone, [item.name || 'عميلنا']);
       } catch (error) {
-        db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose='promotion' AND ref_id=?")
-          .run(String(error.code || error.message).slice(0, 200), stamp(), item.ref_id);
+        db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose=? AND ref_id=?")
+          .run(String(error.code || error.message).slice(0, 200), stamp(), item.purpose, item.ref_id);
       }
     }
   }

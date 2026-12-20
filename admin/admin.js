@@ -1413,7 +1413,8 @@ const TEMPLATE_STATUS = {
   draft: ['لم يُرسل لـ Meta', ''], PENDING: ['بانتظار اعتماد Meta', 'warn'], APPROVED: ['معتمد', 'ok'], REJECTED: ['رفضته Meta', 'danger'],
   PAUSED: ['أوقفته Meta مؤقتًا', 'warn'], DISABLED: ['عطّلته Meta', 'danger'], IN_APPEAL: ['قيد الاعتراض', 'warn'], missing: ['غير موجود في Meta', 'warn'],
 };
-const AUDIENCE_LABELS = { customers: 'العملاء', owners: 'أصحاب القاعات', providers: 'مقدمو الخدمات', partners: 'الملاك ومقدمو الخدمات', all: 'الجميع' };
+const AUDIENCE_LABELS = { customers: 'العملاء', owners: 'أصحاب القاعات', providers: 'مقدمو الخدمات', partners: 'الملاك ومقدمو الخدمات', all: 'الجميع', chosen: 'حسابات مختارة' };
+const MANUAL_TEMPLATES = ['promotion', 'notice'];
 
 function whatsappTemplateCard(t, w) {
   const sent = (channel, status) => (w.sent || []).filter((x) => x.channel === channel && x.status === status).reduce((sum, x) => sum + x.count, 0);
@@ -1434,8 +1435,8 @@ function whatsappTemplateCard(t, w) {
     t.automatic ? btn(t.enabled ? 'إيقاف التلقائي' : 'تشغيل التلقائي', 'whatsapp-template-toggle', { id: t.id, enable: t.enabled ? '0' : '1' }) : '',
     w.connected ? btn(t.meta_id ? 'إرسال التعديل للاعتماد' : 'إرسال لاعتماد Meta', 'whatsapp-template-submit', { id: t.id }) : '',
     w.connected ? btn('رسالة تجريبية', 'whatsapp-test', { id: t.id }) : '',
-    t.purpose === 'promotion' && w.connected ? btn('إرسال حملة', 'whatsapp-broadcast', { id: t.id }, t.meta_status === 'APPROVED' ? 'primary' : '') : '',
-    t.purpose === 'promotion' ? btn('حذف', 'whatsapp-template-delete', { id: t.id }, 'danger') : '',
+    MANUAL_TEMPLATES.includes(t.purpose) ? btn('إرسال لمجموعة أو أشخاص', 'whatsapp-broadcast', { id: t.id }, t.meta_status === 'APPROVED' ? 'primary' : '') : '',
+    MANUAL_TEMPLATES.includes(t.purpose) ? btn('حذف', 'whatsapp-template-delete', { id: t.id }, 'danger') : '',
   ].join(' ');
   return `<article class="template-card">
     <header><div><b>${h(t.label)}</b><small><bdi>${h(t.name)}</bdi> · ${h(t.language)} · ${t.category === 'MARKETING' ? 'تسويقي' : 'خدمي'}</small></div>
@@ -1463,19 +1464,23 @@ function whatsapp() {
     : `<p>${pill('غير مربوط', 'warn')} ${w.email_fallback ? 'تُرسل طلبات التقييم بالبريد الإلكتروني حتى تربط الرقم.' : ''}</p><p>${btn('ربط رقم واتساب', 'whatsapp-connect', {}, 'primary')}</p>`;
   const templates = w.templates || [];
   const automatic = templates.filter((t) => t.automatic).map((t) => whatsappTemplateCard(t, w)).join('');
-  const offers = templates.filter((t) => !t.automatic).map((t) => whatsappTemplateCard(t, w)).join('');
-  const audiences = w.audiences || {};
+  const offers = templates.filter((t) => t.purpose === 'promotion').map((t) => whatsappTemplateCard(t, w)).join('');
+  const notices = templates.filter((t) => t.purpose === 'notice').map((t) => whatsappTemplateCard(t, w)).join('');
+  const audiences = w.audiences?.promotion || {};
   const broadcastRows = (w.broadcasts || []).map((b) => `<tr><td>${h(String(b.created_at).slice(0, 16).replace('T', ' '))}</td><td><bdi>${h(b.template_name || b.template_id)}</bdi></td>
     <td>${h(AUDIENCE_LABELS[b.audience] || b.audience)}</td><td>${h(b.recipients)}</td>
-    <td>${h(b.sent)}${b.queued ? `<small>بانتظار الإرسال: ${h(b.queued)}</small>` : ''}${b.failed ? `<small>تعذر: ${h(b.failed)}</small>` : ''}</td></tr>`);
+    <td>${h(b.sent)}${b.queued ? `<small>بانتظار الإرسال: ${h(b.queued)}</small>` : ''}${b.failed ? `<small>تعذر: ${h(b.failed)}</small>` : ''}${b.skipped ? `<small>لم تُرسل (ألغى الموافقة أو أُوقف حسابه): ${h(b.skipped)}</small>` : ''}</td></tr>`);
   return `${head('واتساب والقوالب', w.connected && w.waba_id ? btn('تحديث حالة القوالب من Meta', 'whatsapp-sync') : '')}
     ${panel('ربط الرقم', connection)}
     <p class="list-note"><span>كل رسالة تبدأ بها المنصة تحتاج قالبًا تعتمده Meta. عدّل النص هنا ثم اضغط «إرسال لاعتماد Meta»، وبعد الموافقة (عادة من دقائق إلى يوم) اضغط «تحديث حالة القوالب». تُرسل الرسائل من 10 صباحًا حتى 9 مساءً بتوقيت عُمان فقط.</span></p>
     ${panel('الرسائل التلقائية', `<div class="template-grid">${automatic}</div>`)}
-    ${panel('الإعلانات والعروض', `<p class="list-note"><span>تصل العروض فقط لمن فعّل «استلام العروض عبر واتساب» من إعدادات حسابه، كما تشترط Meta. الموافقون الآن: العملاء ${h(audiences.customers ?? 0)} · الملاك ${h(audiences.owners ?? 0)} · مقدمو الخدمات ${h(audiences.providers ?? 0)}.</span></p>
-      <p>${btn('قالب إعلان جديد', 'whatsapp-template-new', {}, 'primary')}</p>
-      <div class="template-grid">${offers}</div>
-      ${broadcastRows.length ? table(['الوقت', 'القالب', 'الفئة', 'المستلمون', 'أُرسل'], broadcastRows) : ''}`)}
+    ${panel('الإعلانات والعروض (تسويقية)', `<p class="list-note"><span>تُرسل لمجموعة (العملاء، أصحاب القاعات، مقدمو الخدمات، الجميع) أو لحسابات تختارها بالاسم، وتصل فقط لمن فعّل «استلام العروض عبر واتساب» من إعدادات حسابه، كما تشترط Meta. الموافقون الآن: العملاء ${h(audiences.customers ?? 0)} · الملاك ${h(audiences.owners ?? 0)} · مقدمو الخدمات ${h(audiences.providers ?? 0)}.</span></p>
+      <p>${btn('قالب إعلان جديد', 'whatsapp-template-new', { purpose: 'promotion' }, 'primary')}</p>
+      <div class="template-grid">${offers}</div>`)}
+    ${panel('الإشعارات الخدمية', `<p class="list-note"><span>لإبلاغ مجموعة أو حسابات محددة بأمر يخص حساباتهم أو خدمتهم في أنس، مثل تحديث في الشروط أو صيانة أو تذكير الملاك بإكمال بيانات قاعاتهم. تصل لكل من لديه رقم هاتف دون شرط الموافقة على العروض، لذلك لا تضع فيها عروضًا أو تسويقًا وإلا ترفضها Meta أو تحوّلها لتسويقية.</span></p>
+      <p>${btn('قالب إشعار جديد', 'whatsapp-template-new', { purpose: 'notice' }, 'primary')}</p>
+      <div class="template-grid">${notices}</div>`)}
+    ${broadcastRows.length ? panel('آخر الرسائل اليدوية', table(['الوقت', 'القالب', 'إلى', 'المستلمون', 'أُرسل'], broadcastRows)) : ''}
     ${panel('خطوات الربط من Meta (مرة واحدة)', `<ol class="steps">
       <li>أنشئ حساب أعمال في Meta Business، ثم تطبيقًا من developers.facebook.com وأضف له منتج WhatsApp.</li>
       <li>أضف رقم الهاتف الذي سترسل منه. يجب ألا يكون مستخدمًا في تطبيق واتساب على هاتف.</li>
@@ -1503,33 +1508,79 @@ function whatsappDialog() {
   });
 }
 
-function whatsappTemplateDialog(id) {
+function whatsappTemplateDialog(id, purpose = 'promotion') {
   const t = id ? (state.data.whatsapp?.templates || []).find((x) => x.id === id) : null;
   const variables = (t ? t.variables : ['اسم المستلم']).map((v, i) => `<bdi>{{${i + 1}}}</bdi> ${h(v)}`).join(' · ');
   openDialog({
-    title: t ? `قالب «${t.label}»` : 'قالب إعلان جديد',
+    title: t ? `قالب «${t.label}»` : purpose === 'notice' ? 'قالب إشعار جديد' : 'قالب إعلان جديد',
     body: [
-      field({ name: 'name', label: 'اسم القالب في Meta (أحرف إنجليزية صغيرة وأرقام و _ )', value: t?.name || 'ons_offer_', required: true }),
+      field({ name: 'name', label: 'اسم القالب في Meta (أحرف إنجليزية صغيرة وأرقام و _ )', value: t?.name || (purpose === 'notice' ? 'ons_notice_' : 'ons_offer_'), required: true }),
       field({ name: 'language', label: 'اللغة', value: t?.language || 'ar', options: [['ar', 'العربية (ar)'], ['en', 'English (en)'], ['en_US', 'English US (en_US)']] }),
       field({ name: 'body', label: 'نص الرسالة', type: 'textarea', rows: 6, value: t?.body || 'مرحبًا {{1}}، ', required: true }),
       `<p class="list-note"><span>المتغيرات: ${variables}. استخدمها كلها، ولا تبدأ النص أو تنهِه بمتغير، ولا تضع متغيرين متجاورين. تغيير الاسم أو اللغة يعني قالبًا جديدًا يحتاج اعتمادًا.</span></p>`,
     ].join(''),
     onSubmit: async (data) => {
-      const body = { name: data.get('name'), language: data.get('language'), body: data.get('body') };
+      const body = { name: data.get('name'), language: data.get('language'), body: data.get('body'), ...(t ? {} : { purpose }) };
       await (t ? api(`/api/admin/whatsapp/templates/${t.id}`, { method: 'PATCH', body }) : post('/api/admin/whatsapp/templates', body));
     },
     successMessage: 'حُفظ القالب. أرسله لاعتماد Meta حتى يُستخدم.',
   });
 }
 
+/** Sends a hand-sent template to a whole group, or to accounts the administrator ticks one by one. */
 function whatsappBroadcastDialog(id) {
-  const audiences = state.data.whatsapp?.audiences || {};
-  simpleDialog('إرسال حملة واتساب', [
-    { name: 'audience', label: 'من تصلهم الرسالة (الموافقون على العروض فقط)', options: Object.entries(AUDIENCE_LABELS).map(([key, label]) => [key, `${label} (${audiences[key] ?? 0})`]) },
-  ], async (v) => {
-    const result = await post(`/api/admin/whatsapp/templates/${id}/broadcast`, { audience: v.audience });
-    toast(`ستصل الرسالة إلى ${result.recipients} مستلم تدريجيًا خلال ساعات الإرسال.`);
-  }, 'إرسال');
+  const w = state.data.whatsapp || {};
+  const t = (w.templates || []).find((x) => x.id === id);
+  if (!t) return;
+  if (!w.connected) { toast('اربط رقم واتساب أولًا من «ربط الرقم» أعلى الصفحة.', true); return; }
+  if (t.meta_status !== 'APPROVED') { toast('لم تعتمد Meta هذا القالب بعد. أرسله للاعتماد ثم حدّث الحالة.', true); return; }
+  const offer = t.purpose === 'promotion';
+  const counts = w.audiences?.[t.purpose] || {};
+  const optedIn = new Set(w.opted_in || []);
+  const people = (state.data.users || []).filter((u) => u.role !== 'admin' && u.active);
+  const reason = (u) => (!u.phone ? 'لا يوجد رقم هاتف' : offer && !optedIn.has(u.id) ? 'لم يوافق على العروض' : '');
+  const groups = Object.entries(AUDIENCE_LABELS).filter(([key]) => key !== 'chosen');
+  openDialog({
+    title: `إرسال «${t.name}»`,
+    submit: 'إرسال',
+    body: `<fieldset class="field"><span>إلى من؟</span>
+        <label><input type="radio" name="target" value="group" checked /> مجموعة كاملة</label>
+        <label><input type="radio" name="target" value="chosen" /> حسابات أختارها بالاسم</label></fieldset>
+      <div data-target="group">${field({ name: 'audience', label: offer ? 'المجموعة (الموافقون على العروض فقط)' : 'المجموعة (من لديه رقم هاتف)', options: groups.map(([key, label]) => [key, `${label} (${counts[key] ?? 0})`]) })}</div>
+      <div data-target="chosen" hidden>
+        <label class="field"><span>ابحث بالاسم أو البريد أو الهاتف</span><input type="search" data-people-search /></label>
+        <p class="list-note"><span data-people-count>لم تختر أحدًا بعد.</span></p>
+        <div class="people-picker">${people.map((u) => {
+          const blocked = reason(u);
+          const roles = (u.roles || [u.role]).filter((role) => role !== 'customer' || u.role === 'customer').map((role) => ROLES[role] || role).join('، ');
+          return `<label class="people-row" data-search="${h(`${u.name} ${u.email} ${u.phone || ''}`.toLowerCase())}">
+            <input type="checkbox" name="user_ids" value="${h(u.id)}" ${blocked ? 'disabled' : ''} />
+            <span><b>${h(u.name)}</b><small>${h(roles)} · <bdi>${h(u.phone || u.email)}</bdi>${blocked ? ` · ${h(blocked)}` : ''}</small></span></label>`;
+        }).join('')}</div></div>
+      <p class="list-note"><span>تصل الرسائل تدريجيًا من 10 صباحًا حتى 9 مساءً بتوقيت عُمان.</span></p>`,
+    onOpen: (form) => {
+      const sync = () => {
+        const target = form.querySelector('[name="target"]:checked').value;
+        for (const part of form.querySelectorAll('[data-target]')) part.hidden = part.dataset.target !== target;
+      };
+      for (const radio of form.querySelectorAll('[name="target"]')) radio.addEventListener('change', sync);
+      form.querySelector('[data-people-search]').addEventListener('input', (event) => {
+        const q = event.target.value.trim().toLowerCase();
+        for (const row of form.querySelectorAll('.people-row')) row.hidden = Boolean(q) && !row.dataset.search.includes(q);
+      });
+      form.querySelector('.people-picker').addEventListener('change', () => {
+        const count = form.querySelectorAll('[name="user_ids"]:checked').length;
+        form.querySelector('[data-people-count]').textContent = count ? `اخترت ${count} حساب.` : 'لم تختر أحدًا بعد.';
+      });
+    },
+    onSubmit: async (data) => {
+      const chosen = data.get('target') === 'chosen';
+      const ids = data.getAll('user_ids').map(String);
+      if (chosen && !ids.length) throw new Error('اختر حسابًا واحدًا على الأقل.');
+      const result = await post(`/api/admin/whatsapp/templates/${id}/broadcast`, chosen ? { user_ids: ids } : { audience: data.get('audience') });
+      toast(`ستصل الرسالة إلى ${result.recipients} مستلم تدريجيًا خلال ساعات الإرسال.${result.left_out ? ` لم تُرسل لـ ${result.left_out} لعدم توفر الشروط.` : ''}`);
+    },
+  });
 }
 
 const bankAccount = (b) => (b.bank_iban
@@ -2779,11 +2830,11 @@ const handlers = {
   'whatsapp-test': ({ id }) => simpleDialog('رسالة واتساب تجريبية', [{ name: 'phone', label: 'رقم هاتفك (مثال: 91234567)', required: true }],
     (v) => post('/api/admin/whatsapp/test', { phone: v.phone, template_id: id || 'review' }), 'إرسال'),
   'whatsapp-sync': () => act(() => post('/api/admin/whatsapp/templates/sync'), 'حُدّثت حالة القوالب.'),
-  'whatsapp-template-new': () => whatsappTemplateDialog(null),
+  'whatsapp-template-new': ({ purpose }) => whatsappTemplateDialog(null, purpose || 'promotion'),
   'whatsapp-template-edit': ({ id }) => whatsappTemplateDialog(id),
   'whatsapp-template-toggle': ({ id, enable }) => act(() => api(`/api/admin/whatsapp/templates/${id}/enabled`, { method: 'PUT', body: { enabled: enable === '1' } }), 'تم التحديث.'),
   'whatsapp-template-submit': ({ id }) => act(() => post(`/api/admin/whatsapp/templates/${id}/submit`), 'أُرسل القالب إلى Meta. حدّث الحالة بعد اعتماده.'),
-  'whatsapp-template-delete': ({ id }) => confirmDialog('حذف قالب الإعلان؟ (لن يُحذف من حساب Meta)', () => api(`/api/admin/whatsapp/templates/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
+  'whatsapp-template-delete': ({ id }) => confirmDialog('حذف القالب؟ (لن يُحذف من حساب Meta)', () => api(`/api/admin/whatsapp/templates/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
   'whatsapp-broadcast': ({ id }) => whatsappBroadcastDialog(id),
   'whatsapp-disconnect': () => confirmDialog('إلغاء ربط رقم واتساب؟ تتوقف كل رسائل واتساب، وتُرسل طلبات التقييم بالبريد فقط.', () => api('/api/admin/whatsapp', { method: 'DELETE', body: {} }), 'إلغاء الربط'),
   'edit-ad': ({ id }) => adDialog(id),

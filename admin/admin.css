@@ -280,3 +280,9 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .template-body { margin: 4px 0; padding: 10px 12px; border-radius: 8px; background: #e7f6e9; line-height: 1.8; white-space: normal; }
 .template-card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 0; }
 .template-card .danger-text { color: #a1281f; }
+.people-picker { display: grid; gap: 4px; max-height: 320px; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 8px; }
+.people-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.people-row:hover { background: #faf6f2; }
+.people-row[hidden] { display: none; }
+.people-row small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+.people-row input:disabled + span { opacity: .55; }
