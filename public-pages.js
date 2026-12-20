@@ -45,11 +45,11 @@ export function findPublicVenue(db, id) {
     WHERE v.id=? AND v.status='active'`).get(id);
 }
 
-export function renderSitemap(db, origin) {
+export function renderSitemap(db, origin, extraPaths = []) {
   const venues = db.prepare("SELECT id,updated_at FROM venues WHERE status='active' ORDER BY created_at LIMIT 50000").all();
   const entry = (location, modified = '') => `<url><loc>${escapeHtml(location)}</loc>${/^\d{4}-\d{2}-\d{2}/.test(modified || '') ? `<lastmod>${modified.slice(0, 10)}</lastmod>` : ''}</url>`;
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${
-    [entry(`${origin}/`), ...venues.map((venue) => entry(`${origin}/venues/${venue.id}`, venue.updated_at))].join('\n')}\n</urlset>\n`;
+    [entry(`${origin}/`), ...extraPaths.map((pathname) => entry(`${origin}${pathname}`)), ...venues.map((venue) => entry(`${origin}/venues/${venue.id}`, venue.updated_at))].join('\n')}\n</urlset>\n`;
 }
 
 // The API stays crawlable because search engines need it to render a venue page.

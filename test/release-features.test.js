@@ -756,3 +756,40 @@ test('the account deletion page explains self-service deletion in Arabic and Eng
   assert.match(english, /<html lang="en" dir="ltr">/);
   assert.match(english, /What is deleted/);
 });
+
+test('governorate and occasion pages list only published venues, and empty pages stay out of search', async (t) => {
+  const f = await setup(t);
+  const venue = f.app.db.prepare("SELECT id FROM venues WHERE status='active' AND governorate='محافظة ظفار' LIMIT 1").get();
+  f.app.db.prepare("UPDATE venues SET name=?,area='حي سري' WHERE id=?").run('حديقة <b>"خاصة"</b>', venue.id);
+  const page = await fetch(`${f.baseUrl}/halls/dhofar`);
+  const html = await page.text();
+  assert.equal(page.status, 200);
+  assert.match(html, /<title>قاعات ومناسبات في ظفار \| /);
+  assert.ok(html.includes(`href="${f.baseUrl}/venues/${venue.id}"`));
+  assert.ok(html.includes('حديقة &lt;b&gt;&quot;خاصة&quot;&lt;/b&gt;'));
+  assert.doesNotMatch(html, /حي سري|<b>"خاصة"/);
+  assert.doesNotMatch(html, /noindex/);
+  const data = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/.exec(html)[1]);
+  assert.equal(data[0]['@type'], 'BreadcrumbList');
+  assert.equal(data[1].itemListElement[0].url, `${f.baseUrl}/venues/${venue.id}`);
+
+  // Muscat weddings lists Muscat venues only.
+  const muscat = await (await fetch(`${f.baseUrl}/halls/muscat/weddings`)).text();
+  assert.match(muscat, /قاعات أفراح في مسقط/);
+  assert.ok(!muscat.includes(`/venues/${venue.id}"`));
+
+  for (const missing of ['/halls/nowhere', '/halls/weddings/muscat', '/halls/muscat/nothing']) {
+    assert.equal((await fetch(`${f.baseUrl}${missing}`)).status, 404, missing);
+  }
+  let sitemap = await (await fetch(`${f.baseUrl}/sitemap.xml`)).text();
+  assert.ok(sitemap.includes('/halls/dhofar</loc>'));
+  assert.ok(!sitemap.includes('/halls/wusta</loc>'));
+
+  // Once the only Dhofar venue is hidden, the page says so, is not indexed and leaves the sitemap.
+  f.app.db.prepare("UPDATE venues SET status='inactive' WHERE governorate='محافظة ظفار'").run();
+  const empty = await (await fetch(`${f.baseUrl}/halls/dhofar`)).text();
+  assert.match(empty, /<meta name="robots" content="noindex, follow">/);
+  assert.ok(!empty.includes(venue.id));
+  sitemap = await (await fetch(`${f.baseUrl}/sitemap.xml`)).text();
+  assert.ok(!sitemap.includes('/halls/dhofar'));
+});

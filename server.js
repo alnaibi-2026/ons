@@ -15,6 +15,7 @@ import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-ch
 import {
   findPublicVenue, legalKeyFromPath, renderAccountDeletionPage, renderLegalPage, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath,
 } from './public-pages.js';
+import { renderSeoPage, seoPageFromPath, seoSitemapPaths } from './seo-pages.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
@@ -2088,7 +2089,7 @@ export async function createRiwaqApp({
       return true;
     };
     if (pathname === '/robots.txt') return send(200, 'text/plain', renderRobots(origin));
-    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin));
+    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin, seoSitemapPaths(db)));
     if (pathname === '/delete-account') {
       const settings = loadPlatformSettings(db);
       return send(200, 'text/html', renderAccountDeletionPage({
@@ -2103,6 +2104,13 @@ export async function createRiwaqApp({
       return send(200, 'text/html', renderLegalPage(legalKey, loadLegalDocuments(db)[legalKey], {
         platformName: settings.platform_name, lang: search.get('lang') === 'en' ? 'en' : 'ar',
       }));
+    }
+    const seoPage = seoPageFromPath(pathname);
+    if (seoPage) {
+      const settings = loadPlatformSettings(db);
+      if (settings.maintenance_mode) return send(503, 'text/html', await readFile(path.join(ROOT, 'index.html'), 'utf8'));
+      if (seoPage.notFound) return false;
+      return send(200, 'text/html', renderSeoPage(db, seoPage, { origin, platformName: settings.platform_name }).html);
     }
     const venueId = venueIdFromPath(pathname);
     if (!venueId) return false;
