@@ -425,6 +425,7 @@ async function loadData({ keepPage = true, data } = {}) {
   if (state.user.role === 'owner' && state.page === 'owner-bookings') await loadOwnerBookings();
   render();
   syncOneSignalIdentity(state.user.id);
+  void openPendingApplication();
 }
 
 /** A redraw would throw away anything the visitor is typing or choosing. */
@@ -4537,10 +4538,14 @@ async function submitAuth(event) {
 }
 
 async function bootstrap() {
+  rememberApplyLink();
   const venueId = linkedVenueId();
   const paymentId = returnedPaymentId();
   await openSession(Boolean(venueId));
-  if (!state.data) return;
+  if (!state.data) {
+    if (sessionStorage.getItem(PENDING_APPLY_KEY)) toast('سجّل الدخول بحسابك في أنس، وسيُفتح طلب الانضمام مباشرة.');
+    return;
+  }
   if (venueId) openLinkedVenue(venueId);
   else if (paymentId) await finishReturnedPayment(paymentId);
   else openReviewLink();

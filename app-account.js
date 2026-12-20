@@ -127,6 +127,43 @@ async function finishReturnedPayment(id) {
   }
 }
 
+const PENDING_APPLY_KEY = 'ons_pending_apply';
+
+/**
+ * The app's "apply as a venue owner / service provider" buttons open /?apply=owner|provider.
+ * Remember the request until the person is signed in here, then open the form.
+ */
+function rememberApplyLink() {
+  const parameters = new URLSearchParams(window.location?.search || '');
+  const kind = parameters.get('apply');
+  if (!['owner', 'provider'].includes(kind)) return;
+  sessionStorage.setItem(PENDING_APPLY_KEY, kind);
+  parameters.delete('apply');
+  window.history.replaceState(null, '', `/${parameters.toString() ? `?${parameters}` : ''}`);
+}
+
+async function openPendingApplication() {
+  const kind = sessionStorage.getItem(PENDING_APPLY_KEY);
+  if (!kind || !state.user) return;
+  if (state.user.is_guest) {
+    toast('سجّل الدخول بحسابك لإكمال طلب الانضمام.');
+    return;
+  }
+  sessionStorage.removeItem(PENDING_APPLY_KEY);
+  if (state.user.role !== 'customer') {
+    toast('انتقل إلى حساب العميل من القائمة لتقديم طلب الانضمام.', true);
+    return;
+  }
+  state.page = 'settings';
+  render();
+  try {
+    if (kind === 'owner') await openOwnerApplication();
+    else await openProviderApplication();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
 /** A review link from WhatsApp or email opens the customer's bookings, where the review button is. */
 function openReviewLink() {
   const parameters = new URLSearchParams(window.location?.search || '');

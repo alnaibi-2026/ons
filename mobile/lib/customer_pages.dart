@@ -500,7 +500,9 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
     } catch (_) {}
   }
 
-  Future<void> _openWebsite() => launchUrl(Uri.parse(apiBaseUrl), mode: LaunchMode.externalApplication);
+  /// The full application forms (documents, map, pictures) live on the website; this opens the right one there.
+  Future<void> _openApplication(String kind) =>
+      launchUrl(Uri.parse(apiBaseUrl).replace(path: '/', queryParameters: {'apply': kind}), mode: LaunchMode.externalApplication);
 
   Map<String, (String, String, IconData)> get _paymentOptions => state.liveCard
       ? const {
@@ -626,7 +628,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
             ? FilledButton(onPressed: () => state.act(() => state.switchRole('owner')), child: const Text('الانتقال إلى مساحة صاحب القاعة'))
             : status == 'pending'
                 ? const SizedBox.shrink()
-                : FilledButton(onPressed: _openWebsite, child: const Text('تقديم طلب صاحب قاعة')),
+                : _ApplyButton(label: 'تقديم طلب صاحب قاعة', onPressed: () => _openApplication('owner')),
       ),
     ]);
   }
@@ -650,7 +652,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
             ? FilledButton(onPressed: () => state.act(() => state.switchRole('provider')), child: const Text('الانتقال إلى مساحة مقدم الخدمة'))
             : status == 'pending'
                 ? const SizedBox.shrink()
-                : FilledButton(onPressed: _openWebsite, child: const Text('تقديم طلب مقدم خدمة')),
+                : _ApplyButton(label: 'تقديم طلب مقدم خدمة', onPressed: () => _openApplication('provider')),
       ),
     ]);
   }
@@ -735,4 +737,19 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
       ]),
     );
   }
+}
+
+/// The apply button, with a note that the form opens on the website.
+class _ApplyButton extends StatelessWidget {
+  const _ApplyButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        FilledButton.icon(onPressed: onPressed, icon: const Icon(Icons.open_in_new, size: 18), label: Text(label)),
+        const SizedBox(height: 6),
+        const Text('يُفتح النموذج في موقع أنس؛ سجّل الدخول فيه بنفس حسابك.', style: TextStyle(color: muted, fontSize: 12)),
+      ]);
 }
