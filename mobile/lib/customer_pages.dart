@@ -11,6 +11,7 @@ import 'customer_screens.dart';
 import 'format.dart';
 import 'legal_screen.dart';
 import 'partner_packages.dart';
+import 'refund_account.dart';
 import 'venue_detail.dart';
 import 'widgets.dart';
 
@@ -368,6 +369,7 @@ class MyBookingsTab extends StatelessWidget {
       onRefresh: state.reload,
       child: ListView(padding: const EdgeInsets.all(16), children: [
         const PageHeading(eyebrow: 'حساب العميل', title: 'ملخص حسابك', detail: 'تابع طلباتك ومناسباتك القادمة.'),
+        RefundAccountNotice(state: state),
         Row(children: [
           _Metric('بانتظار رد القاعة', '$pending'),
           const SizedBox(width: 8),
@@ -688,6 +690,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
       },
       child: ListView(padding: const EdgeInsets.all(16), children: [
         const PageHeading(eyebrow: 'حسابك وتفضيلاتك', title: 'الإعدادات', detail: 'تحكم في معلومات حسابك وخيارات استخدام أنس.'),
+        RefundAccountNotice(state: state),
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Card(
@@ -708,6 +711,14 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
           if (!guest) ...[
             _SettingsRow('المعلومات الشخصية', 'تعديل الاسم المرتبط بحسابك', icon: Icons.person_outline, onTap: () => account.editName(context)),
             _SettingsRow('تغيير كلمة المرور', 'حدّث كلمة المرور لحماية حسابك.', icon: Icons.key_outlined, onTap: () => account.changePassword(context)),
+            _SettingsRow(
+              'حساب استرداد المبالغ',
+              refundAccountOf(state) == null
+                  ? 'أضف حسابك البنكي لاستلام المبالغ المستردة'
+                  : '${refundAccountOf(state)!['bank_name']} · ${refundAccountOf(state)!['account_number']}',
+              icon: Icons.account_balance_outlined,
+              onTap: () => openRefundAccount(context, state),
+            ),
           ],
           _SettingsRow('طلباتي', 'الحجوزات وحالة كل طلب', icon: Icons.event_note_outlined, onTap: () => widget.go('my-bookings')),
           _SettingsRow('طرق الدفع', 'المفضلة: ${(_paymentOptions[state.paymentMethod] ?? _paymentOptions['bank_card']!).$1}',

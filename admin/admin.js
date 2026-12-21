@@ -163,6 +163,32 @@ const ENGLISH = {
   'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.': 'This booking was paid by bank transfer to the venue owner. It will be cancelled and the refund only recorded; the owner returns the money directly.',
   'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.': 'This booking was paid in simulation. The refund is recorded without moving money.',
   'أُرسل الاسترداد إلى ثواني وهو قيد المعالجة.': 'The refund was sent to Thawani and is being processed.', 'أُعيد المبلغ إلى بطاقة العميل.': 'The money was returned to the customer’s card.', 'سُجل الاسترداد.': 'Refund recorded.',
+  'استرداد المبالغ للعملاء': 'Customer refunds',
+  'ملفات التحويل الجماعي · بنك مسقط': 'Bulk transfer files · Bank Muscat',
+  'إعدادات التحويل': 'Payout settings',
+  'ملف داخل بنك مسقط': 'Within Bank Muscat file',
+  'ملف البنوك الأخرى': 'Other banks file',
+  'تأكيد تحويل الدفعة': 'Confirm batch transfer',
+  'تسجيل الدفعة': 'Record batch',
+  'مرجع الدفعة من بنك مسقط': 'Bank Muscat batch reference',
+  'مدة احتجاز المستحقات بعد المناسبة (من 2 إلى 60 يومًا)': 'Days dues are held after the event (2 to 60)',
+  'رقم حساب المنصة الذي يُخصم منه (بنك مسقط)': 'Platform debit account number (Bank Muscat)',
+  'اسم حساب الخصم': 'Debit account name',
+  'وصف التحويل بالإنجليزية (يظهر للمستفيد)': 'Transfer details in English (shown to the beneficiary)',
+  'صدّر الملفين وارفعهما في خدمات الشركات لدى بنك مسقط. بعد تنفيذ البنك للتحويل اضغط «تأكيد تحويل الدفعة» لتسجيلها وإبلاغ المستفيدين.': 'Export both files and upload them to Bank Muscat corporate banking. Once the bank makes the transfers, press “Confirm batch transfer” to record them and tell the beneficiaries.',
+  'حدد حساب الخصم من «إعدادات التحويل» أولًا.': 'Set the debit account in “Payout settings” first.',
+  'لا توجد مبالغ مستحقة لحسابات في بنك مسقط.': 'No amounts are owed to Bank Muscat accounts.',
+  'لا توجد مبالغ مستحقة لحسابات في بنوك أخرى.': 'No amounts are owed to accounts at other banks.',
+  'ثواني لا تُرجع المبالغ تلقائيًا. عندما يصبح للعميل مبلغ مستحق، حوّله من حساب المنصة إلى حسابه البنكي، ثم سجّل مرجع التحويل من صفحة الحجز.': 'Thawani does not return money automatically. When a customer is owed money, transfer it from the platform account to their bank account, then record the transfer reference on the booking.',
+  'بانتظار التحويل': 'awaiting transfer',
+  'تسجيل تحويل المبلغ للعميل': 'Record transfer to the customer',
+  'حوّل المبلغ من حساب المنصة إلى حساب العميل أدناه، ثم اكتب مرجع التحويل. يُبلَّغ العميل فور التسجيل، ولا يمكن التراجع.': 'Transfer the amount from the platform account to the customer’s account below, then enter the transfer reference. The customer is told at once, and this cannot be undone.',
+  'حساب العميل للاسترداد': 'Customer refund account',
+  'صاحب الحساب': 'Account holder',
+  'رقم الحساب': 'Account number',
+  'مرجع التحويل البنكي': 'Bank transfer reference',
+  'تسجيل التحويل': 'Record transfer',
+  'سُجل التحويل وأُبلغ العميل.': 'Transfer recorded and the customer told.',
   'الدفع عبر ثواني متوقف': 'Thawani checkout disabled',
   'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجوزات القاعات والخدمات. لا تُحصَّل أموال حقيقية.': 'When enabled, customers pay venue and service bookings on Thawani’s test page. No real money is collected.',
   'اختبار الاتصال': 'Test connection', 'نجح الاتصال بثواني.': 'Connected to Thawani.',
@@ -1658,6 +1684,78 @@ const payoutStatementRows = () => [
   'العملة': b.currency,
 }));
 
+/** Hold period text; the administrator sets it in the payout settings. */
+function holdPeriodText(days = Number(state.data.platformSettings?.payout_hold_days) || 2) {
+  return days === 2 ? 'يومين' : days <= 10 ? `${days} أيام` : `${days} يومًا`;
+}
+
+const isBankMuscat = (name) => /مسقط|muscat/i.test(String(name || ''));
+
+/** Bank files carry Latin text, so the Arabic bank names people pick are written in English there. */
+const BANK_NAMES_EN = {
+  'بنك مسقط': 'Bank Muscat', 'البنك الوطني العُماني': 'National Bank of Oman', 'بنك صحار': 'Sohar International Bank',
+  'بنك ظفار': 'Bank Dhofar', 'بنك العز الإسلامي': 'Alizz Islamic Bank', 'بنك عُمان العربي': 'Oman Arab Bank',
+  'بنك نزوى': 'Bank Nizwa', 'الأهلي بنك': 'Ahli Bank', 'بنك المشرق': 'Mashreq Bank',
+  'بنك ستاندرد تشارترد': 'Standard Chartered Bank', 'بنك HSBC عُمان': 'HSBC Bank Oman', 'بنك قطر الوطني': 'Qatar National Bank',
+  'بنك الإسكان العُماني': 'Oman Housing Bank', 'بنك أبوظبي الأول': 'First Abu Dhabi Bank', 'بنك بيروت': 'Bank Beirut',
+  'بنك ملي إيران': 'Bank Melli Iran', 'بنك صادرات إيران': 'Bank Saderat Iran', 'بنك ستيت بنك أوف إنديا': 'State Bank of India',
+};
+const bankNameEn = (name) => BANK_NAMES_EN[String(name || '').trim()] || String(name || '');
+
+/**
+ * Everyone owed money now, split for bank bulk files: Bank Muscat accounts go in the within-bank file,
+ * other Omani banks in the other-banks file. Payees without an account cannot be paid and are listed apart.
+ */
+function bankPayees() {
+  const d = state.data;
+  const all = [
+    ...d.payoutBalances.map((b) => ({ kind: 'venue', id: b.venue_id, payee: b.venue, ...b })),
+    ...d.serviceBalances.map((b) => ({ kind: 'provider', id: b.provider_id, payee: b.provider_name, currency: 'OMR', ...b })),
+  ].filter((b) => b.remaining > 0);
+  const ready = [];
+  const missing = [];
+  for (const b of all) {
+    const within = isBankMuscat(b.bank_name);
+    const account = String((within ? b.bank_account_number || b.bank_iban : b.bank_iban || b.bank_account_number) || '').replace(/\s+/g, '');
+    if (!account || !b.bank_name || !b.bank_account_name || b.currency !== 'OMR') missing.push(b);
+    else ready.push({ ...b, within, account, holder: b.bank_account_name });
+  }
+  return { ready, missing };
+}
+
+/** A bulk transfer sheet: the debit account and totals on top, one row per beneficiary below. */
+async function downloadBankFile(scope) {
+  const settings = state.data.platformSettings;
+  if (!settings.payout_debit_account) throw new Error('حدد حساب الخصم من «إعدادات التحويل» أولًا.');
+  const rows = bankPayees().ready.filter((b) => b.within === (scope === 'within'));
+  if (!rows.length) throw new Error(scope === 'within' ? 'لا توجد مبالغ مستحقة لحسابات في بنك مسقط.' : 'لا توجد مبالغ مستحقة لحسابات في بنوك أخرى.');
+  if (!window.writeXlsxFile) throw new Error('تعذر تحميل مكتبة Excel. أعد تحميل الصفحة وحاول مجددًا.');
+  const total = Math.round(rows.reduce((sum, b) => sum + b.remaining, 0) * 1000) / 1000;
+  const cell = (value) => (value === null ? null : typeof value === 'number' ? { value, type: Number, format: '0.000' } : { value: String(value), type: String });
+  const bold = (value) => ({ value, type: String, fontWeight: 'bold' });
+  const header = ['Sl No', 'Beneficiary Name', scope === 'within' ? 'Beneficiary Account No' : 'Beneficiary IBAN / Account No',
+    ...(scope === 'within' ? [] : ['Beneficiary Bank']), 'Amount (OMR)', 'Payment Details', 'Reference'];
+  const data = [
+    ['Debit Account No', 'Debit Account Name', 'Value Date', 'Number of Transfers', 'Total Amount (OMR)'].map(bold),
+    [settings.payout_debit_account, settings.payout_debit_name || '', today(), rows.length, total].map(cell),
+    [null],
+    header.map(bold),
+    ...rows.map((b, index) => [
+      index + 1, b.holder, b.account, ...(scope === 'within' ? [] : [bankNameEn(b.bank_name)]), b.remaining,
+      settings.payout_narration || 'Ons payout', `ONS-${b.kind === 'venue' ? 'V' : 'P'}-${b.id}`.slice(0, 35),
+    ].map(cell)),
+  ];
+  const blob = await window.writeXlsxFile([{ sheet: scope === 'within' ? 'Within Bank' : 'Other Banks', columns: header.map(() => ({ width: 26 })), data }]).toBlob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `ons-bank-muscat-${scope === 'within' ? 'within-bank' : 'other-banks'}-${today()}.xlsx`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function payouts() {
   const d = state.data;
   const owners = d.payoutBalances.map((b) =>
@@ -1672,10 +1770,10 @@ function payouts() {
   ];
   const payable = payoutStatementRows().length > 0;
   return `${head('التحويلات المالية', payable ? '<button class="btn primary" type="button" data-action="export-payouts">كشف التحويل (Excel)</button>' : '')}
-    ${panel('الإرجاع التلقائي للتأمين', `<p>${d.platformSettings.auto_deposit_refund ? pill('مفعّل', 'ok') : pill('متوقف', 'warn')}</p>
-      <p>${d.platformSettings.auto_deposit_refund ? 'يعود التأمين إلى بطاقة العميل تلقائيًا بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض أحد.' : 'بعد 48 ساعة من انتهاء المناسبة دون اعتراض يصلك تنبيه، وتعيد التأمين بنفسك من صفحة الحجز.'}</p>
-      ${btn(d.platformSettings.auto_deposit_refund ? 'إيقاف الإرجاع التلقائي' : 'تفعيل الإرجاع التلقائي', 'toggle-auto-refund', { enable: d.platformSettings.auto_deposit_refund ? '0' : '1' })}`)}
-    <p class="list-note"><span>تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.</span></p>
+    ${panel('استرداد المبالغ للعملاء', `<p>ثواني لا تُرجع المبالغ تلقائيًا. عندما يصبح للعميل مبلغ مستحق، حوّله من حساب المنصة إلى حسابه البنكي، ثم سجّل مرجع التحويل من صفحة الحجز.</p>
+      <p>${pill(`${refundsDue()} بانتظار التحويل`, refundsDue() ? 'warn' : 'ok')}</p>`)}
+    ${bankFilesPanel()}
+    <p class="list-note"><span>${`تصبح المستحقات قابلة للتحويل بعد ${holdPeriodText()} من انتهاء المناسبة إذا لم يعترض العميل.`}</span></p>
     ${panel('أرصدة أصحاب القاعات', table(['القاعة والمالك', 'الحساب البنكي', 'المستحق', 'موقوف مؤقتًا', 'المحوَّل', 'المتاح للتحويل', ''], owners, 'لا توجد أرصدة.'))}
     ${panel('أرصدة مقدمي الخدمات', table(['المزوّد', 'الحساب البنكي', 'الصافي', 'موقوف مؤقتًا', 'المحوَّل', 'المتاح للتحويل', ''], providers, 'لا توجد أرصدة.'))}
     ${panel('آخر التحويلات', table(['الجهة', 'المبلغ', 'التاريخ', 'المرجع'], recent, 'لا توجد تحويلات.'))}`;
@@ -1943,7 +2041,7 @@ function bookingDialog(id) {
   // Thawani refunds a payment once, so a later amount is returned by hand and recorded here.
   const byHand = online?.refund_status === 'done';
   if (online?.refund_status === 'processing') actions.push(pill('الاسترداد قيد المعالجة', 'warn'));
-  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn(byHand ? 'تسجيل إرجاع يدوي' : online ? 'إرجاع المبلغ إلى البطاقة' : 'تسجيل الإرجاع التجريبي', online && !byHand ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
+  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn('تسجيل تحويل المبلغ للعميل', online && !byHand ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
   else if (b.payment_status === 'paid' && !b.refund_status && (!(b.deposit > 0) || (online && b.deposit_status === 'awaiting_owner'))) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
   openDialog({
     title: `الحجز ${b.id}`,
@@ -1954,18 +2052,66 @@ function bookingDialog(id) {
 }
 
 /** Says plainly whether money will move before an administrator confirms. */
-function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true }) {
+function bankFilesPanel() {
+  const settings = state.data.platformSettings;
+  const { ready, missing } = bankPayees();
+  const within = ready.filter((b) => b.within);
+  const other = ready.filter((b) => !b.within);
+  const sum = (rows) => money(Math.round(rows.reduce((total, b) => total + b.remaining, 0) * 100) / 100, 'OMR');
+  return panel('ملفات التحويل الجماعي · بنك مسقط', `<p>حساب الخصم: ${settings.payout_debit_account
+      ? `<b>${h(settings.payout_debit_name || '—')}</b> · <span dir="ltr">${h(settings.payout_debit_account)}</span>` : pill('غير محدد', 'warn')}
+      · مدة احتجاز المستحقات: <b>${holdPeriodText()}</b> بعد المناسبة</p>
+    <p>داخل بنك مسقط: <b>${within.length}</b> (${sum(within)}) · البنوك الأخرى: <b>${other.length}</b> (${sum(other)})</p>
+    ${missing.length ? `<p class="form-error" style="display:block">لا يمكن إدراج ${missing.length} لعدم اكتمال بيانات الحساب البنكي: ${missing.map((b) => h(b.payee)).join('، ')}</p>` : ''}
+    <p>صدّر الملفين وارفعهما في خدمات الشركات لدى بنك مسقط. بعد تنفيذ البنك للتحويل اضغط «تأكيد تحويل الدفعة» لتسجيلها وإبلاغ المستفيدين.</p>
+    <div class="actions">${btn('إعدادات التحويل', 'payout-settings')}
+      ${btn('ملف داخل بنك مسقط', 'bank-file', { scope: 'within' }, within.length ? 'primary' : '')}
+      ${btn('ملف البنوك الأخرى', 'bank-file', { scope: 'other' }, other.length ? 'primary' : '')}
+      ${ready.length ? btn('تأكيد تحويل الدفعة', 'payout-batch', {}, 'primary') : ''}</div>`);
+}
+
+/** How many customers wait for money to be transferred back to them. */
+function refundsDue() {
+  const d = state.data;
+  return d.bookings.filter((b) => b.refund_status === 'due' && b.refund_due > 0).length
+    + (d.serviceBookings || []).filter((b) => b.refund_status === 'due' && b.payment_status === 'paid').length;
+}
+
+/** The bank account a customer gave for refunds, or a note that they have not given one yet. */
+function refundAccountMarkup(customer) {
+  const account = (state.data.refundAccounts || []).find((item) => item.user_id === customer?.customer_id);
+  const contact = [customer?.customer || customer?.customer_name, customer?.customer_email].filter(Boolean).join(' · ');
+  if (!account) {
+    return `<p class="form-error" style="display:block">لم يضف العميل حسابًا بنكيًا للاسترداد بعد${contact ? ` (${h(contact)})` : ''}. اطلب منه إضافته من «حسابي» ثم عد إلى هنا.</p>`;
+  }
+  return `<div class="kv-box"><b>حساب العميل للاسترداد</b>
+    <dl class="kv"><dt>صاحب الحساب</dt><dd>${h(account.account_name)}</dd><dt>البنك</dt><dd>${h(account.bank_name)}</dd>
+    <dt>رقم الحساب</dt><dd dir="ltr">${h(account.account_number)}</dd>${account.iban ? `<dt>IBAN</dt><dd dir="ltr">${h(account.iban)}</dd>` : ''}</dl></div>`;
+}
+
+/**
+ * Thawani does not return money, so a refund of a card payment is a bank transfer the administrator
+ * makes to the customer's account and then records here with its reference.
+ */
+function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true, transfer = false, customer = null }) {
+  const byTransfer = Boolean(online) || transfer;
   openDialog({
     title,
     body: `<p><span>المبلغ</span>: <b>${money(amount, currency)}</b></p>
-      <p>${online ? (livePayments() ? 'سيُعاد المبلغ فعليًا إلى بطاقة العميل عبر ثواني. لا يمكن التراجع بعد التأكيد.' : 'سيُرسل الاسترداد إلى بيئة ثواني التجريبية.')
+      <p>${byTransfer ? 'حوّل المبلغ من حساب المنصة إلى حساب العميل أدناه، ثم اكتب مرجع التحويل. يُبلَّغ العميل فور التسجيل، ولا يمكن التراجع.'
         : bank ? 'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.' : 'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.'}</p>
+      ${byTransfer ? refundAccountMarkup(customer) : ''}
+      ${byTransfer ? field({ name: 'reference', label: 'مرجع التحويل البنكي', required: true, placeholder: 'مثال: FT2412345678' }) : ''}
       ${askForReason ? field({ name: 'reason', label: 'سبب الاسترداد (5 أحرف على الأقل)', type: 'textarea', required: true, rows: 3 }) : ''}`,
-    submit: 'تأكيد الاسترداد',
+    submit: byTransfer ? 'تسجيل التحويل' : 'تأكيد الاسترداد',
     preventCloseWhileSubmitting: true,
     onSubmit: async (form) => {
-      const result = await post(path, { ...body, ...(askForReason ? { reason: String(form.get('reason')).trim() } : {}) });
-      toast(result.status === 'processing' ? 'أُرسل الاسترداد إلى ثواني وهو قيد المعالجة.' : result.status === 'done' ? 'أُعيد المبلغ إلى بطاقة العميل.' : 'سُجل الاسترداد.');
+      await post(path, {
+        ...body,
+        ...(askForReason ? { reason: String(form.get('reason')).trim() } : {}),
+        ...(byTransfer ? { reference: String(form.get('reference')).trim() } : {}),
+      });
+      toast(byTransfer ? 'سُجل التحويل وأُبلغ العميل.' : 'سُجل الاسترداد.');
     },
   });
 }
@@ -2936,19 +3082,20 @@ const handlers = {
   'b-reject-payment': ({ id }) => askReason('رفض الإيصال', 'سبب رفض الإيصال', `/api/bookings/${id}/reject-payment`),
   'b-refund': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer' });
+    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer', customer: b });
   },
   'b-return-due': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    refundDialog({ title: 'إرجاع المبلغ المستحق', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online: true, askForReason: false });
+    refundDialog({ title: 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online: true, askForReason: false, customer: b });
   },
   'service-refund': ({ id }) => {
     const b = state.data.serviceBookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.status === 'confirmed' && b.refund_status === 'due' ? b.refund_amount : b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id) });
+    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.status === 'confirmed' && b.refund_status === 'due' ? b.refund_amount : b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id), customer: b });
   },
   'refund-unapplied': ({ id }) => {
     const item = state.data.thawaniPayments.find((payment) => payment.session_id === id);
-    refundDialog({ title: 'إرجاع دفعة', amount: item.amount, path: '/api/admin/thawani/refund', body: { session_id: id }, online: true });
+    const paidFor = [...state.data.bookings, ...(state.data.serviceBookings || [])].find((booking) => booking.id === item.booking_id);
+    refundDialog({ title: 'إرجاع دفعة', amount: item.amount, path: '/api/admin/thawani/refund', body: { session_id: id }, online: true, customer: paidFor });
   },
   'b-deposit-approve': ({ id }) => confirmDialog('الموافقة على إرجاع التأمين كاملًا للعميل؟', () => post(`/api/bookings/${id}/deposit-owner`, { decision: 'approve' })),
   'b-deposit-object': ({ id }) => amountReasonDialog('اعتراض على التأمين', 'مبلغ الضرر', (amount, reason) => post(`/api/bookings/${id}/deposit-owner`, { decision: 'object', amount, reason })),
@@ -2961,13 +3108,35 @@ const handlers = {
     const b = state.data.serviceBookings.find((item) => item.id === id);
     disputeDialog(b, b.price, 'OMR', `/api/service-bookings/${id}/resolve-dispute`);
   },
-  'export-payouts': () => downloadWorkbook(`ons-payouts-${today()}.xlsx`, [{ sheet: 'التحويلات', rows: payoutStatementRows() }]),
-  'toggle-auto-refund': ({ enable }) => {
-    const save = () => api('/api/admin/settings', { method: 'PUT', body: { auto_deposit_refund: enable === '1' } });
-    if (enable === '1') return confirmDialog('بعد التفعيل يعود التأمين إلى بطاقات العملاء تلقائيًا دون مراجعتك. فعّله بعد نجاح إرجاع حقيقي واحد على الأقل. هل تريد المتابعة؟', save, 'تفعيل الإرجاع التلقائي');
-    return act(save, 'توقف الإرجاع التلقائي للتأمين.');
+  'payout-settings': () => {
+    const settings = state.data.platformSettings;
+    simpleDialog('إعدادات التحويل', [
+      { name: 'payout_hold_days', label: 'مدة احتجاز المستحقات بعد المناسبة (من 2 إلى 60 يومًا)', type: 'number', min: 2, max: 60, value: settings.payout_hold_days ?? 2, required: true },
+      { name: 'payout_debit_account', label: 'رقم حساب المنصة الذي يُخصم منه (بنك مسقط)', value: settings.payout_debit_account || '' },
+      { name: 'payout_debit_name', label: 'اسم حساب الخصم', value: settings.payout_debit_name || '' },
+      { name: 'payout_narration', label: 'وصف التحويل بالإنجليزية (يظهر للمستفيد)', value: settings.payout_narration || 'Ons payout', required: true },
+    ], (v) => api('/api/admin/settings', { method: 'PUT', body: {
+      payout_hold_days: Number(v.payout_hold_days), payout_debit_account: v.payout_debit_account,
+      payout_debit_name: v.payout_debit_name, payout_narration: v.payout_narration,
+    } }));
   },
-  'b-record-refund': ({ id }) => simpleDialog(thawaniPayment(id) ? 'تسجيل إرجاع يدوي' : 'تسجيل الإرجاع التجريبي', [{ name: 'reference', label: 'مرجع التسجيل', required: true }], (v) => post(`/api/bookings/${id}/record-refund`, { reference: v.reference })),
+  'bank-file': ({ scope }) => downloadBankFile(scope).catch((error) => toast(error.message, true)),
+  'payout-batch': () => {
+    const { ready } = bankPayees();
+    const total = Math.round(ready.reduce((sum, b) => sum + b.remaining, 0) * 100) / 100;
+    simpleDialog(`تأكيد تحويل ${ready.length} مستفيد بمجموع ${total} OMR`, [
+      { name: 'reference', label: 'مرجع الدفعة من بنك مسقط', required: true },
+      { name: 'transfer_date', label: 'تاريخ التحويل', type: 'date', value: today(), required: true },
+    ], (v) => post('/api/admin/payout-batch', {
+      reference: v.reference, transfer_date: v.transfer_date,
+      items: ready.map((b) => ({ kind: b.kind, id: b.id, amount: b.remaining })),
+    }), 'تسجيل الدفعة');
+  },
+  'export-payouts': () => downloadWorkbook(`ons-payouts-${today()}.xlsx`, [{ sheet: 'التحويلات', rows: payoutStatementRows() }]),
+  'b-record-refund': ({ id }) => {
+    const b = state.data.bookings.find((item) => item.id === id);
+    refundDialog({ title: 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, transfer: true, askForReason: false, customer: b });
+  },
   'reset-password': ({ id, name }) => simpleDialog(`إعادة تعيين كلمة مرور ${name}`, [{ name: 'password', label: `كلمة المرور الجديدة (${state.data.platformSettings.password_min_length} حرفًا على الأقل)`, type: 'password', required: true }], (v) => post(`/api/admin/users/${id}/password`, { new_password: v.password })),
   'resolve-support': ({ id }) => act(() => post(`/api/support/${id}/resolve`), 'تمت المعالجة.'),
   'reply-support': ({ id }) => supportReplyDialog(id),

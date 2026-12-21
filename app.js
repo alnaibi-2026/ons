@@ -1027,7 +1027,12 @@ const paymentText = (simulated, live) => (state.data?.paymentMode === 'live' ? l
 const cardThroughThawani = () => Boolean(state.data?.thawaniCheckout || state.data?.paymentMode === 'live');
 
 const HELD_LABEL = 'موقوف مؤقتًا';
-const HELD_HELP = 'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.';
+/** The administrator sets how long dues wait after an event (payout_hold_days), never under the 48-hour objection window. */
+function heldHelp() {
+  const days = Number(state.data?.payoutHoldDays) || 2;
+  const period = days === 2 ? 'يومين' : days <= 10 ? `${days} أيام` : `${days} يومًا`;
+  return `تصبح المستحقات قابلة للتحويل بعد ${period} من انتهاء المناسبة إذا لم يعترض العميل.`;
+}
 
 /** The server decides; this only hides a button that cannot work. Times are Oman's. */
 function canDispute(booking) {
@@ -1092,7 +1097,7 @@ function renderServicePayouts() {
   const payouts = state.data.servicePayouts.map((item) => `<tr><td>${h(item.provider_name)}</td>
     <td>${dateLabel(item.transfer_date)}</td><td>${money(item.amount, 'OMR')}</td><td dir="ltr">${h(item.reference)}</td></tr>`).join('');
   return `${heading(paymentText('التسويات التجريبية', 'التسويات'), 'تحويلات مقدمي الخدمات', paymentText('محاكاة فقط: لا يرسل هذا السجل أموالًا ولا ينفّذ تحويلًا بنكيًا.', 'تحول الإدارة المستحقات بنكيًا ثم تسجلها هنا.')) }
-    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية', 'المستحقات')}</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد، مطروحًا منها العمولة والتحويلات السابقة.</p><p>${HELD_HELP}</p></div></div>
+    <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية', 'المستحقات')}</h2><p>بعد انتهاء الخدمة أو الإلغاء غير المسترد، مطروحًا منها العمولة والتحويلات السابقة.</p><p>${heldHelp()}</p></div></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>مقدم الخدمة</th><th>الإجمالي</th><th>العمولة</th><th>الصافي</th><th>${HELD_LABEL}</th><th>${paymentText('محوّل تجريبيًا', 'محوّل')}</th><th>متبقٍ</th>${isAdmin ? '<th>الإجراء</th>' : ''}</tr></thead>
       <tbody>${balances || `<tr><td colspan="${isAdmin ? 8 : 7}"><div class="empty-state"><strong>لا توجد مستحقات حتى الآن</strong></div></td></tr>`}</tbody></table></div></article>
     <article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('سجل التحويلات التجريبية', 'سجل التحويلات')}</h2><p>آخر ٥٠٠ عملية.</p></div></div>
@@ -1749,7 +1754,42 @@ function renderCustomerBookings() {
   if (state.user.is_guest) {
     return `${heading('حجوزاتي', 'حجوزاتي', 'لا توجد حجوزات في وضع الضيف.', '<button class="button button-primary" data-page="discover">⌕ اكتشاف القاعات</button>')}<article class="panel empty-state"><span>▤</span><strong>لا توجد حجوزات بعد</strong><p>يمكنك تصفح القاعات والخدمات واختيار ما يناسبك.</p></article>`;
   }
-  return `${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع بعد موافقة القاعة.', customerOnly: true })}`;
+  return `${refundAccountNotice()}${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع بعد موافقة القاعة.', customerOnly: true })}`;
+}
+
+/** Money owed back to the customer goes by bank transfer, so it waits for their account. */
+function customerRefundsWaiting() {
+  const due = (items) => (items || []).filter((item) => item.refund_status === 'due').length;
+  return due(state.data.bookings) + due(state.data.serviceBookings);
+}
+
+function refundAccountNotice() {
+  if (state.user.is_guest || state.data.refundAccount || !customerRefundsWaiting()) return '';
+  return `<article class="panel refund-account-notice" role="alert"><h2>لك مبلغ مسترد بانتظار حسابك البنكي</h2>
+    <p>نُرجع المبالغ بتحويل بنكي. أضف حسابك ليصلك المبلغ.</p>
+    <button class="button button-primary" data-action="refund-account">إضافة الحساب البنكي</button></article>`;
+}
+
+function openRefundAccount() {
+  if (state.user.is_guest) return guestAccountNotice('حساب استرداد المبالغ', 'لا يوجد حساب مرتبط بوضع الضيف.');
+  const saved = state.data.refundAccount || {};
+  const banks = OMAN_BANKS.includes(saved.bank_name) || !saved.bank_name ? OMAN_BANKS : [saved.bank_name, ...OMAN_BANKS];
+  openDialog({
+    title: 'حساب استرداد المبالغ',
+    eyebrow: 'نُرجع المبالغ المستحقة بتحويل بنكي',
+    body: `<div class="form-grid"><label class="form-field full"><span>البنك <b>*</b></span><select name="bank_name" required><option value="">اختر البنك</option>${banks.map((bank) => `<option value="${h(bank)}" ${bank === saved.bank_name ? 'selected' : ''}>${h(bank)}</option>`).join('')}</select></label>
+      ${renderFormField('اسم صاحب الحساب كما في البنك', 'account_name', saved.account_name || '', { min: 2, max: 120 })}
+      ${renderFormField('رقم الحساب', 'account_number', saved.account_number || '', { min: 6, max: 24 })}
+      ${renderFormField('رقم IBAN (اختياري)', 'iban', saved.iban || '', { required: false, max: 40 })}
+      <p class="help-text form-field full">يُستخدم هذا الحساب فقط لإرجاع المبالغ المستحقة لك، ولا يراه إلا فريق الإدارة.</p></div>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ الحساب', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const value = (name) => String(form.get(name) || '').trim();
+      await api('/api/customer/refund-account', { method: 'PUT', body: { bank_name: value('bank_name'), account_name: value('account_name'), account_number: value('account_number'), iban: value('iban') } });
+      closeDialog();
+      await refresh({ message: 'حُفظ حساب استرداد المبالغ.' });
+    },
+  });
 }
 
 async function loadCustomerEvent(id) {
@@ -1833,12 +1873,13 @@ function renderCustomerSettings() {
     ${state.providerRoleAvailable ? '<button class="button button-primary" data-action="switch-role" data-role="provider">الانتقال إلى مساحة مقدم الخدمة</button>'
     : providerStatus === 'pending' ? '' : '<button class="button button-primary" data-action="provider-application">تقديم طلب مقدم خدمة</button>'}
   </article>`;
-  return `${heading('حسابك وتفضيلاتك', 'الإعدادات', 'تحكم في معلومات حسابك وخيارات استخدام أنس.') }
+  return `${heading('حسابك وتفضيلاتك', 'الإعدادات', 'تحكم في معلومات حسابك وخيارات استخدام أنس.') }${refundAccountNotice()}
     <article class="panel settings-profile"><span class="avatar">${h(state.user.name.slice(0, 1))}</span><div><strong>${h(state.user.name)}</strong><small>${h(state.user.email)}</small></div><button class="button button-soft button-small" data-action="edit-profile">تعديل المعلومات</button></article>
     ${ownerApplication}${providerApplication}
     <section class="settings-grid"><article class="panel settings-panel"><h2>الحساب</h2>
       <button class="settings-row" data-action="edit-profile"><span><strong>المعلومات الشخصية</strong><small>تعديل الاسم المرتبط بحسابك</small></span><b>←</b></button>
       <button class="settings-row" data-action="change-password"><span><strong><span class="settings-row-key-icon">${icon('key')}</span>تغيير كلمة المرور</strong><small>حدّث كلمة المرور لحماية حسابك.</small></span><b>←</b></button>
+      ${state.user.is_guest ? '' : `<button class="settings-row" data-action="refund-account"><span><strong>حساب استرداد المبالغ</strong><small>${state.data.refundAccount ? `${h(state.data.refundAccount.bank_name)} · ${h(state.data.refundAccount.account_number)}` : 'أضف حسابك البنكي لاستلام المبالغ المستردة'}</small></span><b>←</b></button>`}
       <button class="settings-row" data-page="my-bookings"><span><strong>طلباتي</strong><small>الحجوزات وحالة كل طلب</small></span><b>←</b></button>
       <button class="settings-row" data-action="saved-cards"><span><strong>طرق الدفع</strong><small>${paymentText('اختيار البطاقة أو المحفظة أو التحويل التجريبي', 'البطاقة أو التحويل البنكي')}</small></span><b>←</b></button>
       <button class="settings-row" data-action="contact-us"><span><strong>التواصل معنا</strong><small>أرسل رسالة إلى فريق الدعم</small></span><b>←</b></button>
@@ -2405,7 +2446,7 @@ function renderOwnerPayments() {
   const ownerPayouts = (state.data.ownerPayouts || []).filter((item) => !report.filters.venueId || item.venue_id === report.filters.venueId);
   const balanceRows = balances.map((item) => `<tr><td>${h(item.venue)}</td><td>${money(item.earned, item.currency)}</td><td>${money(item.held, item.currency)}</td><td>${money(item.transferred, item.currency)}</td><td><strong>${money(item.remaining, item.currency)}</strong></td></tr>`).join('');
   const payoutRows = ownerPayouts.map((item) => `<tr><td>${h(item.venue)}</td><td>${dateLabel(item.transfer_date)}</td><td>${money(item.amount, item.currency)}</td><td dir="ltr">${h(item.reference)}</td></tr>`).join('');
-  const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>الأرصدة لكل الوقت، ولا تتأثر بفلاتر التاريخ. السجل يعرض أحدث ٥٠٠ تحويل مسجل يدويًا خارج المنصة.</p><p>${HELD_HELP}</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>${HELD_LABEL}</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="5">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
+  const payoutTable = `<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>التحويلات المسجلة من الإدارة</h2><p>الأرصدة لكل الوقت، ولا تتأثر بفلاتر التاريخ. السجل يعرض أحدث ٥٠٠ تحويل مسجل يدويًا خارج المنصة.</p><p>${heldHelp()}</p></div></div><div class="table-wrap"><table class="data-table"><thead><tr><th>القاعة</th><th>صافي المستحق</th><th>${HELD_LABEL}</th><th>المحوّل</th><th>المتبقي</th></tr></thead><tbody>${balanceRows || '<tr><td colspan="5">لا توجد قاعات مرتبطة بهذا الحساب.</td></tr>'}</tbody></table></div><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>القاعة</th><th>تاريخ التحويل</th><th>المبلغ</th><th>المرجع البنكي</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="4">لم تُسجل تحويلات بعد.</td></tr>'}</tbody></table></div></article>`;
   const pages = Math.max(1, Math.ceil(report.counts.total / report.pageSize));
   const pagination = `<div class="owner-report-pagination"><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page - 1}" ${report.page <= 1 ? 'disabled' : ''}>الصفحة السابقة</button><span>${number(report.page)} / ${number(pages)} · ${number(report.counts.total)} حجز</span><button class="button button-soft" data-action="owner-report-page" data-page-number="${report.page + 1}" ${report.page >= pages ? 'disabled' : ''}>الصفحة التالية</button></div>`;
   return `${title}${ownerReportFilters()}<section class="metrics-grid">${metric('دفعات مؤكدة', number(report.counts.confirmed_paid), '◈')}${metric('المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'حسب نسبة كل قاعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '✓', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '✓', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طريقة الدفع', paymentText('محاكاة محلية', 'ثواني'), '◷', paymentText('لا أموال حقيقية', 'بطاقة بنكية'), 'blue')}</section>${settlementTable}${payoutTable}<article class="panel" style="margin-top:14px">${bookingsTable(report.bookings)}${pagination}</article>`;
@@ -3178,7 +3219,7 @@ function payBooking(id) {
 function cancelBooking(id) {
   const booking = findBooking(id);
   const policy = booking?.status === 'confirmed' && booking.deposit > 0
-    ? `قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد.'} ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تعيد الإدارة المبلغ إلى بطاقتك بعد مراجعة الإلغاء.')}`
+    ? `قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد.'} ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ إلى حسابك البنكي بعد مراجعة الإلغاء؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}`
     : 'يمكن إلغاء الطلب قبل الدفع فقط. الحجوزات المدفوعة القديمة تحتاج مراجعة الإدارة.';
   confirmAction('إلغاء طلب الحجز', policy, 'تأكيد الإلغاء', async () => {
     await api(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
@@ -3202,7 +3243,7 @@ function depositAction(id, type) {
   const isRefund = type === 'deposit-refund';
   const title = isRefund ? paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ') : isReview ? 'مراجعة اعتراض التأمين' : 'الاعتراض على التأمين';
   const body = isRefund
-    ? `<p class="help-text">المبلغ ${money(booking.refund_due, booking.currency)}. ${paymentText('هذا تسجيل لمحاكاة فقط ولا ينفذ تحويلًا.', 'سيُعاد المبلغ فعليًا إلى بطاقة العميل إن كان الدفع عبر ثواني.')}</p><label class="form-field"><span>مرجع التسجيل *</span><input name="reference" minlength="2" maxlength="100" required /></label>`
+    ? `<p class="help-text">المبلغ ${money(booking.refund_due, booking.currency)}. ${paymentText('هذا تسجيل لمحاكاة فقط ولا ينفذ تحويلًا.', 'حوّل المبلغ إلى حساب العميل البنكي ثم اكتب مرجع التحويل.')}</p><label class="form-field"><span>مرجع التسجيل *</span><input name="reference" minlength="2" maxlength="100" required /></label>`
     : `<p class="help-text">${isReview ? `الخصم المطلوب: ${money(booking.damage_claim, booking.currency)}. حدد المبلغ المعتمد من صفر حتى المطلوب.` : `حدد قيمة الضرر حتى ${money(booking.deposit, booking.currency)} واشرح السبب للإدارة.`}</p><label class="form-field"><span>مبلغ الضرر *</span><input name="amount" type="number" min="${isReview ? 0 : 0.01}" max="${isReview ? booking.damage_claim : booking.deposit}" step="0.01" required /></label><label class="form-field"><span>السبب *</span><textarea name="reason" minlength="5" maxlength="500" required></textarea></label>`;
   openDialog({
     title, eyebrow: paymentText('تسوية تجريبية', 'تسوية التأمين'), body,
@@ -4278,6 +4319,9 @@ async function handleVenueAction(button) {
       break;
     case 'edit-profile':
       openProfileEditor();
+      break;
+    case 'refund-account':
+      openRefundAccount();
       break;
     case 'saved-cards':
       openSavedCards();

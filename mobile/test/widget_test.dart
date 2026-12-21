@@ -15,6 +15,7 @@ import 'package:ons_mobile/format.dart';
 import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
 import 'package:ons_mobile/partner_packages.dart';
+import 'package:ons_mobile/refund_account.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response json(Object body, {int status = 200, Map<String, String> headers = const {}}) => http.Response.bytes(
@@ -432,6 +433,68 @@ void main() {
     expect(application['commercial_record_number'], 'CR-1234');
     expect(messages.last, contains('أُرسل طلب مقدم الخدمة'));
     state.dispose();
+  });
+
+  testWidgets('a customer owed a refund is asked for a bank account, and a wrong one is refused', (tester) async {
+    final data = bootstrap('customer')
+      ..['bookings'] = [
+        {'id': 'B-1', 'customer_id': 'u-customer', 'venue': 'قاعة', 'date': '2030-01-01', 'status': 'cancelled', 'payment_status': 'paid', 'refund_status': 'due', 'refund_due': 41},
+      ]
+      ..['refundAccount'] = null;
+    final sent = <Map<String, dynamic>>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.method == 'PUT' && request.url.path == '/api/customer/refund-account') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          sent.add(body);
+          data['refundAccount'] = {...body, 'updated_at': '2030-01-01'};
+          return json({'refund_account': data['refundAccount']});
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    final messages = <String>[];
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    state.onMessage = (message, {error = false}) => messages.add(message);
+    expect(refundAccountMissing(state), isTrue);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: RefundAccountNotice(state: state))));
+    await tester.tap(find.byKey(const Key('refund-account-notice')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('refund-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('اختر البنك'), findsOneWidget);
+    expect(find.text('رقم الحساب البنكي يتكون من 6 إلى 20 رقمًا.'), findsOneWidget);
+    expect(sent, isEmpty);
+
+    await tester.tap(find.byKey(const Key('refund-bank')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('بنك مسقط').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('refund-holder')), 'عميل أنس');
+    await tester.enterText(find.byKey(const Key('refund-number')), '12ab');
+    await tester.enterText(find.byKey(const Key('refund-iban')), 'not an iban');
+    await tester.tap(find.byKey(const Key('refund-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('رقم الآيبان غير صالح.'), findsOneWidget);
+    expect(sent, isEmpty);
+
+    await tester.enterText(find.byKey(const Key('refund-number')), '030123456789');
+    await tester.enterText(find.byKey(const Key('refund-iban')), '');
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('refund-save')));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(sent.single, {'bank_name': 'بنك مسقط', 'account_name': 'عميل أنس', 'account_number': '030123456789', 'iban': ''});
+    expect(messages, contains('حُفظ حساب استرداد المبالغ.'));
+    expect(refundAccountMissing(state), isFalse);
+    expect(find.byType(RefundAccountPage), findsNothing);
   });
 
   testWidgets('the owner application asks for the location and policy answers before sending', (tester) async {

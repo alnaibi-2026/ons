@@ -624,6 +624,15 @@ export function createSchema(db) {
   )`);
   db.exec(`INSERT OR IGNORE INTO booking_receipts(path,booking_id,created_at)
     SELECT payment_receipt,id,updated_at FROM bookings WHERE payment_receipt<>''`);
+  // Refunds go back by bank transfer, to the account the customer gives here.
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_refund_accounts(
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    bank_name TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    iban TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`);
   if (!bookingColumnNames.has('payment_review_status')) {
     db.exec("ALTER TABLE bookings ADD COLUMN payment_review_status TEXT NOT NULL DEFAULT ''");
   }

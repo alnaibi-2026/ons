@@ -5,7 +5,6 @@ const REUSE_MS = 20 * MINUTE_MS;
 const HOLD_MS = 30 * MINUTE_MS;
 const WATCH_MS = 2 * DAY_MS;
 const REFUND_LOST_MS = 15 * MINUTE_MS;
-const ALREADY_REFUNDED = 4301;
 const SESSION_ID = /^[A-Za-z0-9_-]{8,200}$/;
 const TABLES = { venue: 'bookings', service: 'service_bookings', package: 'package_orders' };
 const RETURN_PARAMETERS = { venue: 'payment', service: 'service_payment', package: 'package_payment' };
@@ -170,20 +169,6 @@ export function createThawaniCheckout({
   const refundRow = (id) => db.prepare(`SELECT r.*,s.booking_id,s.kind,s.status AS session_status,s.amount AS session_amount
     FROM thawani_refunds r JOIN thawani_sessions s ON s.session_id=r.session_id WHERE r.id=?`).get(id);
 
-  /** A refund needs the payment's own id, which is only listed under the session's invoice. */
-  async function findPayment(session, keys) {
-    const { invoice } = await call(`/checkout/session/${session.session_id}`, keys) || {};
-    // Sources disagree on whether the first page is 1 or 0.
-    for (const page of invoice ? [1, 0] : []) {
-      const payments = await call(`/payments?limit=20&skip=${page}&checkout_invoice=${encodeURIComponent(invoice)}`, keys)
-        .catch((error) => { if (page && error.refused) return []; throw error; });
-      const payment = (Array.isArray(payments) ? payments : [])
-        .find((item) => succeeded(item) && (session.status === 'mismatch' || Number(item.amount) === session.amount));
-      if (payment?.payment_id) return payment;
-    }
-    throw new HttpError(502, 'لم نجد عملية الدفع لدى ثواني. راجعها في بوابة ثواني.', 'thawani_payment_missing');
-  }
-
   function settleRefund(id, status, { refundId = '', amount } = {}) {
     transaction(db, () => {
       const row = refundRow(id);
@@ -217,57 +202,29 @@ export function createThawaniCheckout({
     if (age(row.sent_at || row.created_at) > REFUND_LOST_MS) settleRefund(row.id, 'failed');
   }
 
-  /** Sends money back to the customer's card. `amount` is in OMR; without it the whole payment is returned. */
-  async function refund(sessionId, { amount, reason, actorId }) {
-    const keys = requireCredentials();
+  /**
+   * Records money an administrator returned by bank transfer for a Thawani payment. Thawani does not refund
+   * through its API, so nothing is sent to Thawani: the transfer reference is what proves the refund.
+   * `amount` is in OMR; without it the whole payment is returned.
+   */
+  async function refund(sessionId, { amount, reason, actorId, reference }) {
+    const transferReference = String(reference ?? '').trim();
+    if (transferReference.length < 2 || transferReference.length > 100) {
+      throw new HttpError(400, 'اكتب مرجع التحويل البنكي للعميل (2 إلى 100 حرف).', 'refund_reference_required');
+    }
     const session = db.prepare("SELECT * FROM thawani_sessions WHERE session_id=? AND live=? AND status IN ('paid','late','mismatch')").get(sessionId, mode);
     if (!session) throw new HttpError(404, 'لا توجد دفعة ثواني قابلة للاسترداد.', 'thawani_payment_missing');
-    let requested = amount === undefined ? session.amount : Math.round(Number(amount) * 1000);
+    const requested = amount === undefined ? session.amount : Math.round(Number(amount) * 1000);
     if (!(requested > 0) || requested > session.amount) throw new HttpError(400, 'مبلغ الاسترداد غير صالح.', 'invalid_refund_amount');
-    if (requested < session.amount && age(session.checked_at) < DAY_MS) {
-      throw new HttpError(409, 'الاسترداد الجزئي متاح بعد 24 ساعة من الدفع؛ قبلها تعيد ثواني المبلغ كاملًا.', 'thawani_partial_refund_early');
-    }
     const active = db.prepare("SELECT status FROM thawani_refunds WHERE session_id=? AND status<>'failed'").get(sessionId);
     if (active) {
       throw new HttpError(409, active.status === 'done' ? 'سبق استرداد هذه الدفعة.' : 'الاسترداد قيد المعالجة لدى ثواني.', 'refund_in_progress');
     }
-    // Claimed before the first request, so a double click or a restart cannot send a second refund.
     const timestamp = getNow().toISOString();
-    const id = Number(db.prepare('INSERT INTO thawani_refunds(session_id,amount,reason,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)')
-      .run(sessionId, requested, reason, actorId, timestamp, timestamp).lastInsertRowid);
-    let payment;
-    try {
-      payment = await findPayment(session, keys);
-      if (session.status === 'mismatch') requested = Number(payment.amount);
-      const returned = refundsOf(payment).filter(succeeded).reduce((sum, item) => sum + Number(item.amount), 0)
-        || (payment.refunded === true ? Number(payment.amount) : 0);
-      if (returned >= requested) {
-        settleRefund(id, 'done', { refundId: refundsOf(payment).at(-1)?.refund_id, amount: returned });
-        return { status: 'done' };
-      }
-      if (returned || refundsOf(payment).some((item) => !succeeded(item) && String(item.status).toLowerCase() !== 'failed')) {
-        throw new HttpError(409, 'لهذه الدفعة استرداد سابق من بوابة ثواني. أكمله من هناك.', 'thawani_refund_exists');
-      }
-    } catch (error) {
-      db.prepare("DELETE FROM thawani_refunds WHERE id=? AND status='processing' AND sent_at=''").run(id);
-      throw error;
-    }
-    db.prepare('UPDATE thawani_refunds SET payment_id=?,amount=?,sent_at=? WHERE id=?').run(String(payment.payment_id), requested, getNow().toISOString(), id);
-    try {
-      settleFrom(id, await call('/refunds', keys, {
-        payment_id: String(payment.payment_id), amount: requested, reason: reason.slice(0, 250), metadata: { booking_id: session.booking_id },
-      }, 30_000));
-    } catch (error) {
-      if (error.refused && error.thawaniCode !== ALREADY_REFUNDED) {
-        db.prepare("UPDATE thawani_refunds SET status='failed',updated_at=? WHERE id=? AND status='processing'").run(getNow().toISOString(), id);
-        throw new HttpError(502, 'رفضت ثواني الاسترداد، ولم يتغير الحجز. راجع الدفعة في بوابة ثواني.', 'thawani_refund_rejected');
-      }
-      if (!['thawani_unreachable', 'thawani_rejected'].includes(error.code)) throw error;
-      log(`Thawani refund outcome unknown for ${session.booking_id}; it will be checked again.`);
-    }
-    const { status } = refundRow(id);
-    if (status === 'failed') throw new HttpError(502, 'لم تُكمل ثواني الاسترداد، ولم يتغير الحجز. حاول مجددًا.', 'thawani_refund_rejected');
-    return { status };
+    const id = Number(db.prepare('INSERT INTO thawani_refunds(session_id,amount,reason,created_by,created_at,updated_at,payment_id,sent_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(sessionId, requested, String(reason || '').slice(0, 500), actorId, timestamp, timestamp, 'bank_transfer', timestamp).lastInsertRowid);
+    settleRefund(id, 'done', { refundId: transferReference, amount: requested });
+    return { status: 'done' };
   }
 
   const paidSession = (bookingId) => db.prepare("SELECT * FROM thawani_sessions WHERE booking_id=? AND live=? AND status='paid'").get(bookingId, mode);

@@ -575,6 +575,21 @@
     'طرق الدفع': 'Payment methods',
     'اختيار البطاقة أو المحفظة أو التحويل التجريبي': 'Choose card, wallet, or test transfer',
     'حذف حسابي': 'Delete my account',
+    'حساب استرداد المبالغ': 'Refund bank account',
+    'أضف حسابك البنكي لاستلام المبالغ المستردة': 'Add your bank account to receive refunds',
+    'نُرجع المبالغ المستحقة بتحويل بنكي': 'Money owed to you is returned by bank transfer',
+    'لك مبلغ مسترد بانتظار حسابك البنكي': 'A refund is waiting for your bank account',
+    'نُرجع المبالغ بتحويل بنكي. أضف حسابك ليصلك المبلغ.': 'Refunds are sent by bank transfer. Add your account to receive the money.',
+    'إضافة الحساب البنكي': 'Add bank account',
+    'البنك': 'Bank',
+    'اسم صاحب الحساب كما في البنك': 'Account holder name as at the bank',
+    'رقم الحساب': 'Account number',
+    'يُستخدم هذا الحساب فقط لإرجاع المبالغ المستحقة لك، ولا يراه إلا فريق الإدارة.': 'This account is used only to return money owed to you, and only the administration team sees it.',
+    'حفظ الحساب': 'Save account',
+    'حُفظ حساب استرداد المبالغ.': 'Refund account saved.',
+    'حوّلنا المبلغ المسترد إلى حسابك البنكي': 'We transferred your refund to your bank account',
+    'تحوّل الإدارة المبلغ إلى حسابك البنكي بعد مراجعة الإلغاء؛ أضفه من الإعدادات ← حساب استرداد المبالغ.': 'The administration transfers the amount to your bank account after reviewing the cancellation; add it under Settings → Refund bank account.',
+    'حوّل المبلغ إلى حساب العميل البنكي ثم اكتب مرجع التحويل.': 'Transfer the amount to the customer’s bank account, then enter the transfer reference.',
     'تعطيل الدخول وإخفاء بيانات الملف': 'Disable sign-in and hide profile data',
     'الدخول السريع للتجربة': 'Quick demo access',
     'فتح حساب العميل التجريبي على هذا الجهاز': 'Open the demo customer account on this device',
@@ -1049,6 +1064,8 @@
       return `${westernCount} requests`;
     });
     result = result.replace(/المدة:\s*([0-9٠-٩]+)\s*دقيقة/gu, (_, count) => `Duration: ${count} minutes`);
+    result = result.replace(/تصبح المستحقات قابلة للتحويل بعد (?:يومين|(\d+) (?:أيام|يومًا)) من انتهاء المناسبة إذا لم يعترض العميل\./gu,
+      (_, count) => `Dues become payable ${count || 2} days after the event ends if the customer does not object.`);
     return result;
   }
 

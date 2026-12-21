@@ -357,8 +357,15 @@ function settlementWindowClosed(booking, timeZone, date) {
   return bookingHasEnded(booking, timeZone, new Date(date.getTime() - SETTLEMENT_HOURS * 60 * 60 * 1000));
 }
 
-const duesHeld = (booking, timeZone, date) => booking.status === 'confirmed'
-  && (booking.dispute_status === 'open' || !settlementWindowClosed(booking, timeZone, date));
+/**
+ * Dues wait for the administrator's payout hold, never less than the customer's objection window.
+ * `holdDays` comes from the platform settings (payout_hold_days).
+ */
+const duesHeld = (booking, timeZone, date, holdDays = 2) => {
+  const holdHours = Math.max(SETTLEMENT_HOURS, Number(holdDays) * 24 || 0);
+  return booking.status === 'confirmed'
+    && (booking.dispute_status === 'open' || !bookingHasEnded(booking, timeZone, new Date(date.getTime() - holdHours * 60 * 60 * 1000)));
+};
 
 function venueFromRow(row) {
   const packages = safeJson(row?.packages, []);
@@ -822,6 +829,12 @@ const DEFAULT_PLATFORM_SETTINGS = {
   // Separate switch, so a test-mode choice never turns on real charges.
   thawani_live_checkout: false,
   auto_deposit_refund: false,
+  // Days after an event before its dues can be paid out; at least the 48-hour objection window.
+  payout_hold_days: 2,
+  // The platform account bulk payout files are drawn from.
+  payout_debit_account: '',
+  payout_debit_name: '',
+  payout_narration: 'Ons payout',
   max_provider_portfolio_images: 12,
   max_provider_upload_mb: 10,
 };
@@ -1255,6 +1268,7 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
   const ownerArgs = user.role === 'admin' ? [] : [user.id];
   return db.prepare(`SELECT v.id AS venue_id,v.name AS venue,v.owner_id,u.name AS owner,
       v.bank_name,v.bank_account_name,v.bank_iban,m.currency_code AS currency,
+      COALESCE((SELECT a.bank_account_number FROM owner_applications a WHERE a.user_id=v.owner_id ORDER BY a.created_at DESC LIMIT 1),'') AS bank_account_number,
       COALESCE((SELECT SUM(p.amount) FROM owner_payouts p
         WHERE p.venue_id=v.id AND p.owner_id=v.owner_id),0) AS transferred
     FROM venues v JOIN users u ON u.id=v.owner_id JOIN markets m ON m.code=v.market_code
@@ -1263,6 +1277,7 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
       JOIN venues v ON v.id=b.venue_id JOIN markets m ON m.code=v.market_code
       WHERE b.venue_id=? AND b.payment_method<>'bank_transfer' AND b.payment_status IN ('paid','refunded') ${collectedOnly(live)}`).all(row.venue_id);
     let held = 0;
+    const holdDays = loadPlatformSettings(db).payout_hold_days;
     const earned = Math.round(bookings.reduce((sum, booking) => {
       const eligible = booking.status === 'confirmed' && booking.payment_status === 'paid'
         && (!booking.deposit || bookingHasEnded(booking, booking.time_zone, currentTime));
@@ -1271,7 +1286,7 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
       const rental = Number((booking.total - booking.deposit - booking.rental_refund).toFixed(2));
       const net = Number((rental - Number((rental * booking.commission_rate / 100).toFixed(2))).toFixed(2));
       const due = net + (eligible ? Number(booking.damage_awarded) : 0);
-      if (duesHeld(booking, booking.time_zone, currentTime)) held += due;
+      if (duesHeld(booking, booking.time_zone, currentTime, holdDays)) held += due;
       return sum + due;
     }, 0) * 100) / 100;
     held = Math.round(held * 100) / 100;
@@ -1315,9 +1330,9 @@ function loadServiceBalances(db, user, currentTime = new Date(), live = false) {
     const commission = Math.round(cents * booking.commission_rate / 100);
     balance.gross_cents += cents;
     balance.commission_cents += commission;
-    if (duesHeld(booking, 'Asia/Muscat', currentTime)) balance.held_cents += cents - commission;
+    if (duesHeld(booking, 'Asia/Muscat', currentTime, loadPlatformSettings(db).payout_hold_days)) balance.held_cents += cents - commission;
   }
-  const account = db.prepare('SELECT bank_name,bank_iban,account_holder_english AS bank_account_name FROM provider_applications WHERE user_id=?');
+  const account = db.prepare('SELECT bank_name,bank_iban,bank_account_number,account_holder_english AS bank_account_name FROM provider_applications WHERE user_id=?');
   const transferred = db.prepare(`SELECT provider_id,SUM(amount_cents) AS total FROM service_payouts
     ${user.role === 'provider' ? 'WHERE provider_id=?' : ''} GROUP BY provider_id`)
     .all(...(user.role === 'provider' ? [user.id] : []));
@@ -1957,6 +1972,7 @@ export async function createRiwaqApp({
     saveCover: (dataUrl) => packages.saveImage(dataUrl, { label: 'صورة المقال', maxBytes: 5 * 1024 * 1024, missingCode: 'invalid_cover', invalidCode: 'invalid_cover' }),
   });
   const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
+  const refundAccountOf = (userId) => db.prepare('SELECT bank_name,account_name,account_number,iban,updated_at FROM customer_refund_accounts WHERE user_id=?').get(userId) || null;
   const limitCodes = createCodeLimiter(getNow, HttpError);
   const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
 
@@ -1990,11 +2006,11 @@ export async function createRiwaqApp({
     if (!actorId) saveAudit(db, null, `تأكيد دفع حجز خدمة ${id} عبر ثواني`);
   }
 
-  /** Records a refund Thawani has completed. Called inside a transaction. */
+  /** Records a refund the administrator returned by bank transfer for a Thawani payment. Called inside a transaction. */
   function applyThawaniRefund({ kind, bookingId, amount, reference, reason, actorId, unapplied }) {
     const timestamp = getNow().toISOString();
     if (kind === 'package') {
-      saveAudit(db, actorId, `استرداد ${amount} OMR عبر ثواني لطلب الباقة ${bookingId}: ${reason} · ${reference}`);
+      saveAudit(db, actorId, `استرداد ${amount} OMR بتحويل بنكي لطلب الباقة ${bookingId}: ${reason} · ${reference}`);
       return;
     }
     const table = kind === 'service' ? 'service_bookings' : 'bookings';
@@ -2023,35 +2039,10 @@ export async function createRiwaqApp({
       if (venue?.owner_id) createNotification(db, venue.owner_id, 'ألغت الإدارة حجزًا', `${bookingId} · ${venue.name} · ${booking.date} · ${reason}`, 'notify_owner_booking', { email: true });
     }
     if (booking) {
-      createNotification(db, booking.customer_id, 'أُعيد المبلغ إلى بطاقتك',
-        `${kind === 'service' ? booking.service_name : bookingId} · ${amount} OMR · قد يستغرق ظهوره في حسابك أيامًا حسب البنك`, 'notify_customer_status', { email: true });
+      createNotification(db, booking.customer_id, 'حوّلنا المبلغ المسترد إلى حسابك البنكي',
+        `${kind === 'service' ? booking.service_name : bookingId} · ${amount} OMR · مرجع التحويل ${reference} · قد يستغرق ظهوره في حسابك أيامًا حسب البنك`, 'notify_customer_status', { email: true });
     }
-    saveAudit(db, actorId, `استرداد ${amount} OMR عبر ثواني للحجز ${bookingId}: ${reason} · ${reference}`);
-  }
-
-  /** Sends released deposits back without an administrator. Each one is tried once; anything unclear is left for the admin panel. */
-  async function sendAutomaticRefunds() {
-    if (!loadPlatformSettings(db).auto_deposit_refund) return;
-    const due = db.prepare(`SELECT b.*,m.time_zone FROM bookings b JOIN venues v ON v.id=b.venue_id JOIN markets m ON m.code=v.market_code
-      WHERE b.refund_auto=1 AND b.refund_status='due' AND b.refund_due>0 AND b.dispute_status<>'open'`).all()
-      // A payment can be refunded once, so wait until the customer can no longer ask for more.
-      .filter((booking) => settlementWindowClosed(booking, booking.time_zone, getNow()));
-    for (const booking of due) {
-      const session = thawani.paidSession(booking.id);
-      if (!session || thawani.refundOf(session.session_id)) continue;
-      try {
-        await thawani.refund(session.session_id, { amount: booking.refund_due, reason: `Ons deposit ${booking.id}`, actorId: null });
-      } catch (error) {
-        // Another process may have sent it at the same moment.
-        const retry = ['processing', 'done'].includes(thawani.refundOf(session.session_id)) || ['thawani_unreachable', 'thawani_not_configured', 'thawani_partial_refund_early', 'refund_in_progress'].includes(error.code)
-          || (error.code === 'thawani_rejected' && !error.refused);
-        log(`Automatic deposit refund for ${booking.id} failed (${error.code || error.message})${retry ? '; will retry' : ''}.`);
-        if (retry) continue;
-        if (!db.prepare('UPDATE bookings SET refund_auto=0 WHERE id=? AND refund_auto=1').run(booking.id).changes) continue;
-        notifyAdmins(db, 'تعذر إرجاع التأمين تلقائيًا', `${booking.id} · ${booking.refund_due} ${booking.currency} · أعده من لوحة الإدارة`, '', { email: true });
-        saveAudit(db, null, `تعذر الإرجاع التلقائي لتأمين ${booking.id}`);
-      }
-    }
+    saveAudit(db, actorId, `استرداد ${amount} OMR بتحويل بنكي للحجز ${bookingId}: ${reason} · ${reference}`);
   }
 
   /** A customer's objection holds the seller's dues until an administrator decides. Both run inside a transaction. */
@@ -2605,7 +2596,7 @@ export async function createRiwaqApp({
       const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 250 });
       httpErrorIf(thawani.payments().some((item) => item.session_id === sessionId && item.status === 'paid'),
         409, 'استرد هذه الدفعة من تفاصيل الحجز.', 'refund_from_booking');
-      return jsonResponse(res, 200, await thawani.refund(sessionId, { reason, actorId: user.id }));
+      return jsonResponse(res, 200, await thawani.refund(sessionId, { reason, actorId: user.id, reference: body.reference }));
     }
 
     if (pathname === '/api/admin/thawani/credentials') {
@@ -2727,6 +2718,29 @@ export async function createRiwaqApp({
 
     if (method === 'GET' && pathname === '/api/changes') return jsonResponse(res, 200, { version: loadDataVersion(db, user) });
 
+    if (pathname === '/api/customer/refund-account' && ['GET', 'PUT'].includes(method)) {
+      requireRole(user, ['customer']);
+      if (method === 'PUT') {
+        const body = await readJson(req);
+        const accountNumber = String(body.account_number || '').trim().replace(/\s+/g, '');
+        httpErrorIf(!/^\d{6,20}$/.test(accountNumber), 400, 'رقم الحساب البنكي يتكون من 6 إلى 20 رقمًا.', 'invalid_account_number');
+        const iban = String(body.iban || '').trim().replace(/\s+/g, '').toUpperCase();
+        httpErrorIf(iban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(iban), 400, 'رقم الآيبان غير صالح.', 'invalid_iban');
+        const account = {
+          bank_name: validateText(body.bank_name, 'اسم البنك', { min: 2, max: 120 }),
+          account_name: validateText(body.account_name, 'اسم صاحب الحساب', { min: 2, max: 120 }),
+          account_number: accountNumber,
+          iban,
+        };
+        db.prepare(`INSERT INTO customer_refund_accounts(user_id,bank_name,account_name,account_number,iban,updated_at) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET bank_name=excluded.bank_name,account_name=excluded.account_name,
+          account_number=excluded.account_number,iban=excluded.iban,updated_at=excluded.updated_at`)
+          .run(user.id, account.bank_name, account.account_name, account.account_number, account.iban, getNow().toISOString());
+        saveAudit(db, user.id, 'تحديث حساب استرداد المبالغ');
+      }
+      return jsonResponse(res, 200, { refund_account: refundAccountOf(user.id) });
+    }
+
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const roles = user.is_guest ? ['customer'] : userRoles(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role);
       const loaded = loadBootstrap(db, user, getNow(), livePayments);
@@ -2741,6 +2755,11 @@ export async function createRiwaqApp({
         paymentMode: livePayments ? 'live' : 'sandbox',
         thawaniCheckout: settings[thawaniSetting],
         thawaniPayments: user.role === 'admin' ? thawani.payments() : undefined,
+        refundAccount: user.role === 'customer' && !user.is_guest ? refundAccountOf(user.id) : undefined,
+        payoutHoldDays: user.is_guest ? undefined : settings.payout_hold_days,
+        refundAccounts: user.role === 'admin'
+          ? db.prepare('SELECT user_id,bank_name,account_name,account_number,iban,updated_at FROM customer_refund_accounts').all()
+          : undefined,
         adminTwoFactor: user.role === 'admin' ? adminTwoFactor.status(user.id) : undefined,
         adminSessions: user.role === 'admin' ? db.prepare(`SELECT display_id, user_agent, created_at, expires_at,
           token_hash=? AS is_current FROM sessions WHERE user_id=? AND (session_role='admin' OR session_role='')
@@ -2777,6 +2796,22 @@ export async function createRiwaqApp({
           next[key] = validateText(body[key], key === 'support_email' ? 'البريد الداعم' : key === 'timezone' ? 'المنطقة الزمنية' : 'اسم المنصة', limits);
         }
       }
+      if (Object.hasOwn(body, 'payout_debit_account')) {
+        const account = String(body.payout_debit_account ?? '').replace(/\s+/g, '');
+        httpErrorIf(account && !/^\d{6,20}$/.test(account), 400, 'رقم حساب الخصم يتكون من 6 إلى 20 رقمًا.', 'invalid_setting');
+        next.payout_debit_account = account;
+      }
+      if (Object.hasOwn(body, 'payout_debit_name')) {
+        const name = String(body.payout_debit_name ?? '').trim();
+        httpErrorIf(name.length > 120, 400, 'اسم حساب الخصم أطول من 120 حرفًا.', 'invalid_setting');
+        next.payout_debit_name = name;
+      }
+      if (Object.hasOwn(body, 'payout_narration')) {
+        const narration = String(body.payout_narration ?? '').trim();
+        // Banks accept plain Latin text in the transfer details.
+        httpErrorIf(!/^[A-Za-z0-9 .,\-\/]{2,35}$/.test(narration), 400, 'وصف التحويل من 2 إلى 35 حرفًا إنجليزيًا أو رقمًا.', 'invalid_setting');
+        next.payout_narration = narration;
+      }
       httpErrorIf(next.support_email && !EMAIL_PATTERN.test(normalizeEmail(next.support_email)), 400, 'أدخل بريدًا داعمًا صالحًا.', 'invalid_support_email');
       next.support_email = normalizeEmail(next.support_email);
       if (Object.prototype.hasOwnProperty.call(body, 'default_language')) {
@@ -2805,6 +2840,7 @@ export async function createRiwaqApp({
         ['password_min_length', 8, 32, true],
         ['max_provider_portfolio_images', 1, 100, true],
         ['max_provider_upload_mb', 1, 100, true],
+        ['payout_hold_days', 2, 60, true],
       ]) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
           const value = body[key];
@@ -3327,7 +3363,7 @@ export async function createRiwaqApp({
         // Granted after an objection: part of the price goes back and the booking stays confirmed.
         const granted = booking.status === 'confirmed' && booking.refund_status === 'due';
         const paid = thawani.paidSession(id);
-        if (paid) return jsonResponse(res, 200, await thawani.refund(paid.session_id, { ...(granted ? { amount: booking.refund_amount } : {}), reason, actorId: user.id }));
+        if (paid) return jsonResponse(res, 200, await thawani.refund(paid.session_id, { ...(granted ? { amount: booking.refund_amount } : {}), reason, actorId: user.id, reference: body.reference }));
         if (granted) {
           db.prepare("UPDATE service_bookings SET refund_status='recorded',updated_at=? WHERE id=?").run(getNow().toISOString(), id);
           createNotification(db, booking.customer_id, 'سُجل إرجاع تجريبي', `${booking.service_name} · ${booking.refund_amount} OMR · لا تحويل حقيقي`, 'notify_customer_status');
@@ -3795,6 +3831,67 @@ export async function createRiwaqApp({
         return { id, provider_id: providerId, provider_name: provider.name, amount: cents / 100, reference, transfer_date: transferDate, created_at: createdAt };
       });
       return jsonResponse(res, 201, { payout });
+    }
+
+    // One bank bulk file paid many owners and providers: record all of it, or none of it.
+    if (method === 'POST' && pathname === '/api/admin/payout-batch') {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const reference = validateText(body.reference, 'مرجع دفعة التحويل', { min: 2, max: 100 });
+      const transferDate = String(body.transfer_date || '').trim();
+      httpErrorIf(!isIsoDate(transferDate) || transferDate > localDateTime('Asia/Muscat', getNow()).slice(0, 10),
+        400, 'تاريخ التحويل غير صالح أو يقع في المستقبل.', 'invalid_transfer_date');
+      const items = Array.isArray(body.items) ? body.items : [];
+      httpErrorIf(!items.length || items.length > 500, 400, 'اختر من 1 إلى 500 تحويل.', 'invalid_payout_batch');
+      const seen = new Set();
+      const parsed = items.map((item) => {
+        const kind = item?.kind;
+        const id = typeof item?.id === 'string' ? item.id : '';
+        httpErrorIf(!['venue', 'provider'].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(id) || seen.has(`${kind}:${id}`),
+          400, 'بيانات دفعة التحويل غير صالحة.', 'invalid_payout_batch');
+        seen.add(`${kind}:${id}`);
+        const amount = item.amount;
+        httpErrorIf(typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000
+          || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6,
+        400, 'أدخل مبلغًا موجبًا صالحًا بمنزلتين عشريتين كحد أقصى.', 'invalid_payout_amount');
+        return { kind, id, amount: Math.round(amount * 100) / 100 };
+      });
+      httpErrorIf(parsed.some((item) => item.kind === 'provider') && !platformCollects,
+        409, 'تسويات الخدمات غير متاحة مع مزود الدفع الحالي.', 'simulation_only');
+      const result = dbTransaction(db, () => {
+        const currentTime = getNow();
+        const createdAt = currentTime.toISOString();
+        const venueBalances = new Map(loadVenuePayoutBalances(db, user, currentTime, livePayments).map((item) => [item.venue_id, item]));
+        const serviceBalances = new Map(loadServiceBalances(db, user, currentTime, livePayments).map((item) => [item.provider_id, item]));
+        let total = 0;
+        for (const item of parsed) {
+          if (item.kind === 'venue') {
+            const balance = venueBalances.get(item.id);
+            httpErrorIf(!balance, 404, 'القاعة غير موجودة أو لا ترتبط بصاحب قاعة.', 'payout_venue_not_found');
+            httpErrorIf(!balance.bank_name || !balance.bank_account_name || !(balance.bank_iban || balance.bank_account_number),
+              409, `أكمل بيانات الحساب البنكي لقاعة «${balance.venue}» قبل تسجيل التحويل.`, 'payout_bank_details_missing');
+            httpErrorIf(item.amount > balance.remaining + 1e-8, 409, `مبلغ «${balance.venue}» يتجاوز الرصيد المتبقي.`, 'payout_amount_exceeds_balance');
+            db.prepare(`INSERT INTO owner_payouts(id,venue_id,owner_id,amount,currency,transfer_date,reference,created_by,created_at)
+              VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAYOUT'), item.id, balance.owner_id, item.amount, balance.currency, transferDate, reference, user.id, createdAt);
+            createNotification(db, balance.owner_id, 'سُجل تحويل مستحقاتك', `${balance.venue} · ${item.amount} ${balance.currency} · المرجع ${reference}`, 'notify_owner_booking', { email: true });
+          } else {
+            const balance = serviceBalances.get(item.id);
+            httpErrorIf(!balance, 404, 'مقدم الخدمة غير موجود.', 'payout_provider_not_found');
+            httpErrorIf(db.prepare('SELECT 1 FROM service_payouts WHERE provider_id=? AND reference=? COLLATE NOCASE').get(item.id, reference),
+              409, `هذا المرجع مسجل مسبقًا لمقدم الخدمة «${balance.provider_name}».`, 'duplicate_payout_reference');
+            httpErrorIf(Math.round(item.amount * 100) > Math.round(balance.remaining * 100),
+              409, `مبلغ «${balance.provider_name}» يتجاوز الرصيد المتبقي.`, 'payout_amount_exceeds_balance');
+            db.prepare(`INSERT INTO service_payouts(id,provider_id,amount_cents,reference,transfer_date,created_by,created_at)
+              VALUES(?,?,?,?,?,?,?)`).run(slugId('SERVICE-PAYOUT'), item.id, Math.round(item.amount * 100), reference, transferDate, user.id, createdAt);
+            createNotification(db, item.id, 'سُجل تحويل مستحقاتك', `${item.amount} OMR · المرجع ${reference}`, '', { email: true });
+          }
+          total += item.amount;
+        }
+        total = Math.round(total * 100) / 100;
+        saveAudit(db, user.id, `تسجيل دفعة تحويل ${reference}: ${parsed.length} تحويل بمجموع ${total}`);
+        return { count: parsed.length, total };
+      });
+      return jsonResponse(res, 201, result);
     }
 
     if (method === 'POST' && pathname === '/api/owner-payouts') {
@@ -4869,7 +4966,7 @@ export async function createRiwaqApp({
         if (paidOnline && !returnedBefore) {
           const current = db.prepare('SELECT refund_status,refund_due FROM bookings WHERE id=?').get(booking.id);
           httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر الإرجاع.', 'invalid_refund_state');
-          return jsonResponse(res, 200, await thawani.refund(paidOnline.session_id, { amount: current.refund_due, reason: `Ons settlement ${booking.id}`, actorId: user.id }));
+          return jsonResponse(res, 200, await thawani.refund(paidOnline.session_id, { amount: current.refund_due, reason: `Ons settlement ${booking.id}`, actorId: user.id, reference: body.reference }));
         }
         const result = dbTransaction(db, () => {
           const current = db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
@@ -4986,7 +5083,7 @@ export async function createRiwaqApp({
         httpErrorIf(current.payment_status !== 'paid', 409, 'لا يمكن استرداد حجز غير مدفوع.', 'refund_not_allowed');
         httpErrorIf(current.refund_status, 409, 'لهذا الحجز مبلغ إرجاع مقرر أو مسجل مسبقًا.', 'refund_not_allowed');
         const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 500 });
-        if (paidOnline) return jsonResponse(res, 200, await thawani.refund(paidOnline.session_id, { reason, actorId: user.id }));
+        if (paidOnline) return jsonResponse(res, 200, await thawani.refund(paidOnline.session_id, { reason, actorId: user.id, reference: body.reference }));
         if (typeof payment.refund === 'function') {
           await payment.refund({
             bookingId: booking.id,
@@ -5276,7 +5373,6 @@ export async function createRiwaqApp({
   const processDueWork = async () => {
     await thawani.reconcile();
     await lifecycle.runDueWork();
-    await sendAutomaticRefunds();
     packages.remindRenewals();
     await whatsapp.run();
   };

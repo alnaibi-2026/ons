@@ -14,7 +14,12 @@ import 'provider_extras.dart';
 import 'venue_edit.dart';
 import 'widgets.dart';
 
-const _heldHelp = 'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.';
+/// The administration sets how long dues wait after an event (at least the 48-hour objection window).
+String _heldHelp(AppState state) {
+  final days = (state.data['payoutHoldDays'] as num?)?.toInt() ?? 2;
+  final period = days == 2 ? 'يومين' : days <= 10 ? '$days أيام' : '$days يومًا';
+  return 'تصبح المستحقات قابلة للتحويل بعد $period من انتهاء المناسبة إذا لم يعترض العميل.';
+}
 
 String _path(String collection, dynamic id, String action) => '/api/$collection/${Uri.encodeComponent(text(id))}/$action';
 
@@ -538,7 +543,7 @@ class OwnerBalancesTab extends StatelessWidget {
                 ('المتبقي للتحويل', balance['remaining']),
               ]),
             ),
-          if (balances.isNotEmpty) const Text(_heldHelp, style: TextStyle(color: muted, fontSize: 12)),
+          if (balances.isNotEmpty) Text(_heldHelp(state), style: const TextStyle(color: muted, fontSize: 12)),
           if (payouts.isNotEmpty) const SectionTitle('التحويلات'),
           for (final payout in payouts)
             Card(
@@ -857,7 +862,7 @@ class ProviderBalancesTab extends StatelessWidget {
                 ('المتبقي للتحويل', balance['remaining']),
               ]),
             ),
-          if (balances.isNotEmpty) const Text(_heldHelp, style: TextStyle(color: muted, fontSize: 12)),
+          if (balances.isNotEmpty) Text(_heldHelp(state), style: const TextStyle(color: muted, fontSize: 12)),
           if (payouts.isNotEmpty) const SectionTitle('التحويلات'),
           for (final payout in payouts)
             Card(
