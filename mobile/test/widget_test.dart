@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -63,7 +64,10 @@ Map<String, dynamic> bootstrap(String role) => {
 
 void main() {
   setUpAll(() => initializeDateFormatting('ar'));
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+  });
 
   test('keeps the session cookies and sends the CSRF token on changes', () async {
     final seen = <http.BaseRequest>[];
@@ -113,6 +117,21 @@ void main() {
     expect(api.hasSession, isTrue);
     await expectLater(api.get('/api/bootstrap'), throwsA(isA<ApiError>().having((e) => e.message, 'message', 'انتهت الجلسة')));
     expect(api.hasSession, isFalse);
+  });
+
+  test('moves a session saved by an older version into the encrypted store', () async {
+    SharedPreferences.setMockInitialValues({'ons_cookies': '{"riwaq_session":"old","riwaq_csrf":"c"}'});
+    final api = OnsApi(baseUrl: 'https://example.test', client: MockClient((_) async => json({})));
+    await api.restore();
+    expect(api.hasSession, isTrue);
+    expect((await SharedPreferences.getInstance()).getString('ons_cookies'), isNull);
+    expect(await const FlutterSecureStorage().read(key: 'ons_cookies'), contains('riwaq_session'));
+
+    final reopened = OnsApi(baseUrl: 'https://example.test', client: MockClient((_) async => json({})));
+    await reopened.restore();
+    expect(reopened.hasSession, isTrue);
+    await reopened.clear();
+    expect(await const FlutterSecureStorage().read(key: 'ons_cookies'), isNull);
   });
 
   testWidgets('shows the sign-in screen when there is no session', (tester) async {

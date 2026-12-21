@@ -616,6 +616,14 @@ export function createSchema(db) {
   if (!bookingColumnNames.has('payment_receipt')) {
     db.exec("ALTER TABLE bookings ADD COLUMN payment_receipt TEXT NOT NULL DEFAULT ''");
   }
+  // Every transfer receipt ever uploaded stays private, including ones later replaced or cleared from the booking.
+  db.exec(`CREATE TABLE IF NOT EXISTS booking_receipts(
+    path TEXT PRIMARY KEY,
+    booking_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`INSERT OR IGNORE INTO booking_receipts(path,booking_id,created_at)
+    SELECT payment_receipt,id,updated_at FROM bookings WHERE payment_receipt<>''`);
   if (!bookingColumnNames.has('payment_review_status')) {
     db.exec("ALTER TABLE bookings ADD COLUMN payment_review_status TEXT NOT NULL DEFAULT ''");
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,6 +27,8 @@ class OnsApi {
 
   static const _cookieNames = {'riwaq_session', 'riwaq_csrf'};
   static const _storageKey = 'ons_cookies';
+  // The session is kept in the platform's encrypted store (Android Keystore, iOS Keychain).
+  static const _secureStorage = FlutterSecureStorage();
 
   final http.Client _client;
   final String baseUrl;
@@ -39,7 +42,9 @@ class OnsApi {
 
   Future<void> restore() async {
     final preferences = await SharedPreferences.getInstance();
-    final saved = preferences.getString(_storageKey);
+    // Versions before the encrypted store kept the session in plain preferences: move it over once.
+    final legacy = preferences.getString(_storageKey);
+    final saved = await _readSecure() ?? legacy;
     if (saved == null) return;
     try {
       final values = Map<String, dynamic>.from(jsonDecode(saved) as Map);
@@ -47,9 +52,11 @@ class OnsApi {
         if (_cookieNames.contains(entry.key)) _cookies[entry.key] = '${entry.value}';
       }
       _csrf = _cookies['riwaq_csrf'] ?? '';
+      if (legacy != null) await _save();
     } catch (_) {
-      await preferences.remove(_storageKey);
+      await _deleteSecure();
     }
+    if (legacy != null) await preferences.remove(_storageKey);
   }
 
   Future<void> clear() async {
@@ -57,6 +64,21 @@ class OnsApi {
     _csrf = '';
     final preferences = await SharedPreferences.getInstance();
     await preferences.remove(_storageKey);
+    await _deleteSecure();
+  }
+
+  Future<String?> _readSecure() async {
+    try {
+      return await _secureStorage.read(key: _storageKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _deleteSecure() async {
+    try {
+      await _secureStorage.delete(key: _storageKey);
+    } catch (_) {}
   }
 
   String mediaUrl(String? path) {
@@ -147,8 +169,10 @@ class OnsApi {
     if (changed) await _save();
   }
 
+  /// If the encrypted store is unavailable the session lives in memory only, never in plain storage.
   Future<void> _save() async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(_storageKey, jsonEncode(_cookies));
+    try {
+      await _secureStorage.write(key: _storageKey, value: jsonEncode(_cookies));
+    } catch (_) {}
   }
 }

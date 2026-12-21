@@ -3406,11 +3406,23 @@ test('booking availability, approval, and payment are enforced transactionally b
 
   const paymentTooEarly = await customer.request(`/api/bookings/${bookingId}/pay`, { method: 'POST' });
   assert.equal(paymentTooEarly.status, 409);
+  // A venue's bank account reaches a customer only once their booking there waits for payment.
+  const pendingVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  for (const field of ['bank_name', 'bank_account_name', 'bank_iban']) assert.equal(Object.hasOwn(pendingVenue, field), false);
+  const stranger = fixture.client();
+  assert.equal((await stranger.request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'عميل آخر', email: 'stranger@example.test', password: 'stranger-private-passphrase-2026', role: 'customer' },
+  })).status, 201);
 
   const approved = await owner.request(`/api/bookings/${bookingId}/approve`, { method: 'POST' });
   assert.equal(approved.status, 200);
   assert.equal(approved.body.booking.status, 'awaiting_payment');
   const awaitingPaymentVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  assert.equal(awaitingPaymentVenue.bank_iban, 'OM12TEST000000000000000002');
+  const strangerVenue = (await stranger.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
+  assert.ok(strangerVenue);
+  for (const field of ['bank_name', 'bank_account_name', 'bank_iban']) assert.equal(Object.hasOwn(strangerVenue, field), false);
   assert.equal(awaitingPaymentVenue.latitude, null);
   assert.equal(awaitingPaymentVenue.area, '');
   const ownerBookings = (await owner.request('/api/bootstrap')).body.bookings;
@@ -3437,6 +3449,16 @@ test('booking availability, approval, and payment are enforced transactionally b
   assert.equal(paid.body.booking.payment_review_status, 'pending_review');
   assert.equal(paid.body.booking.payment_method, 'bank_transfer');
   assert.match(paid.body.booking.payment_receipt, /^\/media\/[a-f0-9]{40}\.png$/);
+  // Transfer receipts open only for the customer, the venue's owner and the administrator.
+  const firstReceipt = paid.body.booking.payment_receipt;
+  const receiptStatus = async (client) => (await client.download(firstReceipt)).status;
+  assert.equal((await fetch(`${fixture.baseUrl}${firstReceipt}`)).status, 404);
+  assert.equal(await receiptStatus(stranger), 404);
+  assert.equal(await receiptStatus(customer), 200);
+  assert.equal(await receiptStatus(owner), 200);
+  assert.equal(await receiptStatus(admin), 200);
+  const receiptResponse = await customer.download(firstReceipt);
+  assert.equal(receiptResponse.headers.get('cache-control'), 'private, no-store');
   const wrongReceipt = await owner.request(`/api/bookings/${bookingId}/reject-payment`, {
     method: 'POST',
     body: { reason: 'المبلغ الظاهر في الإيصال لا يطابق إجمالي الحجز.' },
@@ -3457,6 +3479,11 @@ test('booking availability, approval, and payment are enforced transactionally b
   assert.equal(verifiedReceipt.body.booking.status, 'confirmed');
   assert.equal(verifiedReceipt.body.booking.payment_status, 'paid');
   assert.equal(verifiedReceipt.body.booking.payment_review_status, 'approved');
+  // A receipt replaced by a later upload stays private.
+  assert.notEqual(correctedReceipt.body.booking.payment_receipt, firstReceipt);
+  assert.equal((await fetch(`${fixture.baseUrl}${firstReceipt}`)).status, 404);
+  assert.equal((await fetch(`${fixture.baseUrl}${correctedReceipt.body.booking.payment_receipt}`)).status, 404);
+  assert.equal(await receiptStatus(customer), 200);
   assert.match(verifiedReceipt.body.booking.provider_reference, /^TST-/);
 
   const duplicatePayment = await customer.request(`/api/bookings/${bookingId}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
@@ -3980,4 +4007,40 @@ test('administrators reply to support requests and the customer is notified', as
   assert.ok(data.notifications.some((item) => item.title === `ردّ فريق الدعم بخصوص الحجز ${booking.body.booking.id}`));
   const adminRow = (await admin.request('/api/bootstrap')).body.supportTickets.find((item) => item.id === ticket.body.id);
   assert.equal(adminRow.reply, 'تشمل الباقة الضيافة الأساسية.');
+});
+
+test('sign-in limits count each visitor address and refuse the demo administrator in production', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const attempt = (email, forwardedFor) => fetch(`${fixture.baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { origin: fixture.baseUrl, 'content-type': 'application/json', ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}) },
+    body: JSON.stringify({ email, password: 'not-the-password-2026' }),
+  }).then((response) => response.status);
+
+  // One address guessing one account is stopped; the same account from another visitor is not locked out.
+  for (let index = 0; index < 8; index += 1) assert.equal(await attempt('victim@example.test', '198.51.100.7'), 401);
+  assert.equal(await attempt('victim@example.test', '198.51.100.7'), 429);
+  assert.equal(await attempt('victim@example.test', '198.51.100.8'), 401);
+  // A forged first entry does not change the address the proxy appended last.
+  assert.equal(await attempt('victim@example.test', '203.0.113.1, 198.51.100.7'), 429);
+
+  // One address trying many accounts is stopped too.
+  for (let index = 0; index < 40; index += 1) assert.equal(await attempt(`spray${index}@example.test`, '198.51.100.9'), 401);
+  assert.equal(await attempt('fresh@example.test', '198.51.100.9'), 429);
+  assert.equal(await attempt('fresh@example.test', '198.51.100.10'), 401);
+
+  const saved = { NODE_ENV: process.env.NODE_ENV, RIWAQ_ALLOW_DEMO_ADMIN: process.env.RIWAQ_ALLOW_DEMO_ADMIN, RIWAQ_ALLOWED_HOSTS: process.env.RIWAQ_ALLOWED_HOSTS };
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.RIWAQ_ALLOW_DEMO_ADMIN = 'true';
+  process.env.NODE_ENV = 'production';
+  process.env.RIWAQ_ALLOWED_HOSTS = new URL(fixture.baseUrl).host;
+  const demoAdmin = await fixture.client().request('/api/admin/demo-login', { method: 'POST' });
+  assert.equal(demoAdmin.status, 403);
+  assert.equal(demoAdmin.body.code, 'demo_admin_disabled');
 });

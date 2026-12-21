@@ -7,6 +7,7 @@
 // Never point it at the live site: it creates accounts, bookings and applications.
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
@@ -279,7 +280,10 @@ void main() {
     await initializeDateFormatting('ar');
     await initializeDateFormatting('en');
   });
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+  });
 
   final skip = server.isEmpty ? 'set ONS_E2E_SERVER to a local test server' : null;
 

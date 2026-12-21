@@ -928,6 +928,19 @@ function verifyCsrf(req, session, scope = 'public') {
   httpErrorIf(typeof token !== 'string' || !csrfCookie || !secureEqual(token, csrfCookie) || !secureEqual(hash(token), session.csrf_hash), 403, 'انتهت صلاحية حماية الطلب. أعد تحميل الصفحة.', 'csrf_error');
 }
 
+const LOGIN_ADDRESS_ATTEMPT_LIMIT = 40;
+
+/**
+ * The visitor's address. Behind the host's proxy the socket is the proxy, which appends
+ * the real address as the last X-Forwarded-For entry; earlier entries can be forged.
+ */
+function clientAddress(req) {
+  const socketAddress = req.socket?.remoteAddress || 'local';
+  const proxied = /^(?:127\.|::1$|::ffff:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|::ffff:10\.|::ffff:192\.168\.|f[cd])/i.test(socketAddress);
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((item) => item.trim()).filter(Boolean).at(-1);
+  return proxied && forwarded && forwarded.length <= 64 ? forwarded : socketAddress;
+}
+
 function verifyOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return;
@@ -1379,6 +1392,11 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
     ? new Set(db.prepare(`SELECT DISTINCT venue_id FROM bookings
         WHERE customer_id=? AND status='confirmed' AND payment_status='paid'`).all(user.id).map((row) => row.venue_id))
     : null;
+  // A venue's bank account is shown to a customer only while one of their bookings there waits for a transfer.
+  const payableVenueIds = user.role === 'customer' && user.id
+    ? new Set(db.prepare(`SELECT DISTINCT venue_id FROM bookings
+        WHERE customer_id=? AND status='awaiting_payment' AND payment_status='unpaid'`).all(user.id).map((row) => row.venue_id))
+    : new Set();
   const mediaRows = venueIds.length
     ? db.prepare(`SELECT id,venue_id,kind,name,path,mime_type,size,created_at FROM venue_media
         WHERE venue_id IN (${venueIds.map(() => '?').join(',')}) ORDER BY created_at`).all(...venueIds)
@@ -1417,7 +1435,7 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
         venue.area = '';
       }
     }
-    if (user.is_guest) {
+    if (user.role === 'customer' && !payableVenueIds.has(row.id)) {
       delete venue.bank_name;
       delete venue.bank_account_name;
       delete venue.bank_iban;
@@ -2392,10 +2410,22 @@ export async function createRiwaqApp({
     async function passwordLogin(adminPanel) {
       const body = await readJson(req);
       const email = normalizeEmail(body.email);
-      const key = `${adminPanel ? 'admin:' : ''}${req.socket.remoteAddress || 'local'}:${email.slice(0, 254)}`;
+      const address = clientAddress(req);
+      const key = `${adminPanel ? 'admin:' : ''}${address}:${email.slice(0, 254)}`;
+      // One address trying many accounts (password spraying) is limited as well as one account.
+      const addressKey = `address:${address}`;
       const time = Date.now();
-      const attempts = (loginAttempts.get(key) || []).filter((entry) => time - entry < 15 * 60 * 1000);
-      httpErrorIf(attempts.length >= settings.login_attempt_limit, 429, 'محاولات دخول كثيرة. انتظر قليلًا ثم أعد المحاولة.', 'rate_limited');
+      const recent = (entry) => time - entry < 15 * 60 * 1000;
+      const attempts = (loginAttempts.get(key) || []).filter(recent);
+      const addressAttempts = (loginAttempts.get(addressKey) || []).filter(recent);
+      httpErrorIf(attempts.length >= settings.login_attempt_limit || addressAttempts.length >= LOGIN_ADDRESS_ATTEMPT_LIMIT,
+        429, 'محاولات دخول كثيرة. انتظر قليلًا ثم أعد المحاولة.', 'rate_limited');
+      const failed = () => {
+        attempts.push(time);
+        loginAttempts.set(key, attempts);
+        addressAttempts.push(time);
+        loginAttempts.set(addressKey, addressAttempts);
+      };
       const inactiveUser = EMAIL_PATTERN.test(email)
         ? db.prepare('SELECT id,role,active,email FROM users WHERE email=? AND active=0').get(email)
         : null;
@@ -2410,16 +2440,14 @@ export async function createRiwaqApp({
       }
       // Wrong-panel accounts get the same error as bad credentials on the admin panel.
       if (!valid || (adminPanel && user.role !== 'admin')) {
-        attempts.push(time);
-        loginAttempts.set(key, attempts);
+        failed();
         throw new HttpError(401, 'البريد أو كلمة المرور غير صحيحة.', 'invalid_credentials');
       }
       httpErrorIf(!adminPanel && user.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
       if (adminPanel && adminTwoFactor.status(user.id).enabled) {
         if (!body.two_factor_code) return jsonResponse(res, 202, { two_factor_required: true });
         if (!adminTwoFactor.consume(user.id, body.two_factor_code)) {
-          attempts.push(time);
-          loginAttempts.set(key, attempts);
+          failed();
           throw new HttpError(401, 'رمز التحقق أو رمز الاسترداد غير صحيح.', 'invalid_two_factor_code');
         }
       }
@@ -2437,7 +2465,7 @@ export async function createRiwaqApp({
     if (method === 'POST' && pathname === '/api/admin/login') return passwordLogin(true);
 
     if (method === 'POST' && pathname === '/api/admin/demo-login') {
-      httpErrorIf(process.env.RIWAQ_ALLOW_DEMO_ADMIN !== 'true', 403, 'دخول المدير التجريبي غير مفعّل.', 'demo_admin_disabled');
+      httpErrorIf(process.env.RIWAQ_ALLOW_DEMO_ADMIN !== 'true' || process.env.NODE_ENV === 'production', 403, 'دخول المدير التجريبي غير مفعّل.', 'demo_admin_disabled');
       const user = db.prepare('SELECT * FROM users WHERE id=?').get(demoAccounts.admin);
       httpErrorIf(!user || user.role !== 'admin' || !user.active, 503, 'حساب التجربة لهذا الدور غير متاح.', 'demo_account_unavailable');
       httpErrorIf(adminTwoFactor.status(user.id).enabled, 403, 'استخدم تسجيل الدخول المعتاد لإكمال التحقق بخطوتين.', 'two_factor_required');
@@ -5038,6 +5066,7 @@ export async function createRiwaqApp({
           if (paymentMethod === 'bank_transfer') {
             db.prepare(`UPDATE bookings SET payment_method=?,payment_receipt=?,payment_review_status='pending_review',payment_review_reason='',provider_reference='',updated_at=? WHERE id=?`)
               .run(paymentMethod, receiptPath, getNow().toISOString(), current.id);
+            db.prepare('INSERT OR IGNORE INTO booking_receipts(path,booking_id,created_at) VALUES(?,?,?)').run(receiptPath, current.id, getNow().toISOString());
             db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
               VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), current.id, 'bank_transfer', 'pending', Number(current.total), current.currency, '', getNow().toISOString(), getNow().toISOString());
             const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(current.venue_id);
@@ -5194,16 +5223,21 @@ export async function createRiwaqApp({
         const licence = draftUpload ? null
           : db.prepare("SELECT venue_id FROM venue_media WHERE path=? AND kind='attachment' LIMIT 1").get(url.pathname);
         const receiptOwner = draftUpload || licence ? null : packages.receiptOwner(url.pathname);
-        const privateFile = Boolean(draftUpload || licence || receiptOwner);
+        const bookingReceipt = draftUpload || licence || receiptOwner ? null
+          : db.prepare(`SELECT b.customer_id,v.owner_id FROM booking_receipts r JOIN bookings b ON b.id=r.booking_id
+            JOIN venues v ON v.id=b.venue_id WHERE r.path=?`).get(url.pathname);
+        const privateFile = Boolean(draftUpload || licence || receiptOwner || bookingReceipt);
         if (privateFile) {
           let authorized = false;
           for (const scope of ['admin', 'public']) {
             if (!parseCookies(req.headers.cookie)[COOKIE_NAMES[scope].session]) continue;
             try {
               const { user: viewer } = authenticate(db, { headers: { ...req.headers, [PANEL_HEADER]: scope === 'admin' ? 'admin' : '' } });
-              const current = receiptOwner ? null : findVenue(db, (draftUpload || licence).venue_id);
+              const current = receiptOwner || bookingReceipt ? null : findVenue(db, (draftUpload || licence).venue_id);
               const owner = viewer.role === 'owner' && current?.owner_id === viewer.id;
-              if (viewer.role === 'admin' || (receiptOwner && viewer.id === receiptOwner)
+              const receiptViewer = bookingReceipt && (viewer.id === bookingReceipt.customer_id
+                || (viewer.role === 'owner' && viewer.id === bookingReceipt.owner_id));
+              if (viewer.role === 'admin' || (receiptOwner && viewer.id === receiptOwner) || receiptViewer
                 || (owner && (!draftUpload || viewer.id === draftUpload.owner_id))) {
                 authorized = true;
                 break;

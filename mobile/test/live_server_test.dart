@@ -4,6 +4,7 @@
 //     --dart-define=ONS_TEST_SERVER=http://localhost:4300 \
 //     --dart-define=ONS_TEST_OWNER_PASSWORD=<demo owner password from the server log>
 // Never point it at the live site: it creates accounts and bookings.
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ons_mobile/api.dart';
 import 'package:ons_mobile/format.dart';
@@ -13,7 +14,10 @@ const server = String.fromEnvironment('ONS_TEST_SERVER');
 const ownerPassword = String.fromEnvironment('ONS_TEST_OWNER_PASSWORD');
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+  });
 
   test('customer books, owner approves, customer pays and objects', () async {
     final customer = OnsApi(baseUrl: server);
