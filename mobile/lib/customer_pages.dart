@@ -1,10 +1,9 @@
 import 'package:material_ui/material_ui.dart' hide Text;
 
 import 'i18n.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'account_screen.dart';
-import 'api.dart';
+import 'application_forms.dart';
 import 'app_state.dart';
 import 'booking_actions.dart';
 import 'content_pages.dart';
@@ -501,9 +500,24 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
     } catch (_) {}
   }
 
-  /// The full application forms (documents, map, pictures) live on the website; this opens the right one there.
-  Future<void> _openApplication(String kind) =>
-      launchUrl(Uri.parse(apiBaseUrl).replace(path: '/', queryParameters: {'apply': kind}), mode: LaunchMode.externalApplication);
+  /// Opens the owner or provider application form, inside the app, and refreshes the panels when it was sent.
+  Future<void> _openApplication(String kind) async {
+    final sent = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => kind == 'owner' ? OwnerApplicationPage(state: state) : ProviderApplicationPage(state: state)),
+    );
+    if (sent == true) await _loadApplications();
+  }
+
+  /// Adds pictures to an owner application that is still under review.
+  Future<void> _addOwnerImages() async {
+    final count = (_owner?['imageCount'] as num?)?.toInt() ?? 0;
+    final images = await pickApplicationImages(state, 8 - count);
+    if (images.isEmpty) return;
+    final saved = await uploadApplicationImages(state, images);
+    if (saved > 0) state.onMessage?.call('أُضيفت الصور إلى طلبك.');
+    await _loadApplications();
+  }
 
   Map<String, (String, String, IconData)> get _paymentOptions => state.liveCard
       ? const {
@@ -628,7 +642,10 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
         child: available
             ? FilledButton(onPressed: () => state.act(() => state.switchRole('owner')), child: const Text('الانتقال إلى مساحة صاحب القاعة'))
             : status == 'pending'
-                ? const SizedBox.shrink()
+                ? (((_owner?['imageCount'] as num?)?.toInt() ?? 0) < 8
+                    ? OutlinedButton.icon(
+                        onPressed: _addOwnerImages, icon: const Icon(Icons.add_photo_alternate_outlined, size: 18), label: const Text('إضافة صور'))
+                    : const SizedBox.shrink())
                 : _ApplyButton(label: 'تقديم طلب صاحب قاعة', onPressed: () => _openApplication('owner')),
       ),
     ]);
@@ -744,7 +761,6 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
   }
 }
 
-/// The apply button, with a note that the form opens on the website.
 class _ApplyButton extends StatelessWidget {
   const _ApplyButton({required this.label, required this.onPressed});
 
@@ -752,9 +768,6 @@ class _ApplyButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        FilledButton.icon(onPressed: onPressed, icon: const Icon(Icons.open_in_new, size: 18), label: Text(label)),
-        const SizedBox(height: 6),
-        const Text('يُفتح النموذج في موقع أنس؛ سجّل الدخول فيه بنفس حسابك.', style: TextStyle(color: muted, fontSize: 12)),
-      ]);
+  Widget build(BuildContext context) =>
+      FilledButton.icon(onPressed: onPressed, icon: const Icon(Icons.edit_note_rounded, size: 20), label: Text(label));
 }

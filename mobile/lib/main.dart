@@ -21,6 +21,18 @@ Future<void> main() async {
   await state.start();
 }
 
+/// Closes the message at the bottom when a new page or dialog opens, so it never covers that page's buttons.
+class _HideMessagesOnPush extends NavigatorObserver {
+  _HideMessagesOnPush(this.messenger);
+
+  final GlobalKey<ScaffoldMessengerState> messenger;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) messenger.currentState?.hideCurrentSnackBar();
+  }
+}
+
 class OnsApp extends StatefulWidget {
   const OnsApp({super.key, required this.state, this.introDuration = const Duration(seconds: 5)});
 
@@ -61,6 +73,7 @@ class _OnsAppState extends State<OnsApp> {
       title: 'أنس',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _messenger,
+      navigatorObservers: [_HideMessagesOnPush(_messenger)],
       theme: onsTheme(),
       locale: isEnglish ? const Locale('en') : const Locale('ar', 'OM'),
       supportedLocales: const [Locale('ar', 'OM'), Locale('ar'), Locale('en')],

@@ -179,7 +179,8 @@ Future<bool> confirmDialog(BuildContext context, String title, String body, {Str
 }
 
 class FieldSpec {
-  const FieldSpec(this.key, this.label, {this.initial = '', this.number = false, this.lines = 1, this.required = true, this.minLength = 0, this.hint = ''});
+  const FieldSpec(this.key, this.label,
+      {this.initial = '', this.number = false, this.lines = 1, this.required = true, this.minLength = 0, this.hint = '', this.secret = false});
 
   final String key;
   final String label;
@@ -189,6 +190,9 @@ class FieldSpec {
   final bool required;
   final int minLength;
   final String hint;
+
+  /// Hides what is typed, for passwords.
+  final bool secret;
 }
 
 /// A dialog with text fields. Returns the values, or null when cancelled.
@@ -213,7 +217,10 @@ Future<Map<String, String>?> formDialog(BuildContext context, String title, List
                   padding: const EdgeInsets.only(bottom: 12),
                   child: TextFormField(
                     controller: controllers[field.key],
-                    maxLines: field.lines,
+                    maxLines: field.secret ? 1 : field.lines,
+                    obscureText: field.secret,
+                    enableSuggestions: !field.secret,
+                    autocorrect: !field.secret,
                     keyboardType: field.number ? const TextInputType.numberWithOptions(decimal: true) : null,
                     decoration: InputDecoration(labelText: field.label, hintText: field.hint.isEmpty ? null : field.hint),
                     validator: (value) {

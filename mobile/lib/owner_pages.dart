@@ -135,6 +135,7 @@ class _OwnerDashboardTabState extends State<OwnerDashboardTab> {
             padding: const EdgeInsets.all(12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: _venueId,
                 decoration: InputDecoration(labelText: tr('القاعة')),
                 items: [

@@ -51,9 +51,10 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   final _scaffold = GlobalKey<ScaffoldState>();
-  String _page = '';
+  // Kept in the app state so the open page survives a language change, which rebuilds the app.
+  String get _page => widget.state.page;
 
-  void _go(String page) => setState(() => _page = page);
+  void _go(String page) => setState(() => widget.state.page = page);
 
   List<_Page> _pages() {
     final state = widget.state;
@@ -193,6 +194,7 @@ class _SideMenu extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
               child: DropdownButtonFormField<String>(
                 initialValue: state.role,
+                isExpanded: true,
                 dropdownColor: brandDeep,
                 iconEnabledColor: gold,
                 style: const TextStyle(color: Colors.white, fontFamily: 'Roboto'),
@@ -361,7 +363,7 @@ class _AdminNotice extends StatelessWidget {
             const Text('لوحة الإدارة متاحة في الموقع', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: () => launchUrl(Uri.parse('$apiBaseUrl/admin/'), mode: LaunchMode.externalApplication),
+              onPressed: () => launchUrl(Uri.parse('$apiBaseUrl/admin/'), mode: LaunchMode.inAppBrowserView),
               icon: const Icon(Icons.open_in_new),
               label: const Text('فتح لوحة الإدارة'),
             ),

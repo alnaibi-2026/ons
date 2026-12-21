@@ -7,6 +7,9 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ons_mobile/api.dart';
 import 'package:ons_mobile/app_state.dart';
+import 'package:ons_mobile/application_forms.dart';
+import 'package:ons_mobile/business_screens.dart';
+import 'package:ons_mobile/customer_event.dart';
 import 'package:ons_mobile/format.dart';
 import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
@@ -179,9 +182,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.language, 'en');
     expect(find.text('My bookings'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    // The app stays on the settings page after the language changes.
+    expect(find.text('Settings'), findsWidgets);
     expect(find.text('حجوزاتي'), findsNothing);
-    expect(Directionality.of(tester.element(find.text('Settings'))), TextDirection.ltr);
+    expect(Directionality.of(tester.element(find.text('Settings').first)), TextDirection.ltr);
     await tester.runAsync(() async => state.setLanguage('ar'));
     await tester.pumpAndSettle();
     expect(find.text('حجوزاتي'), findsOneWidget);
@@ -344,6 +348,276 @@ void main() {
     await tester.scrollUntilVisible(find.text('استلام العروض عبر واتساب'), 300,
         scrollable: find.descendant(of: find.byType(PartnerPackagesTab), matching: find.byType(Scrollable)).first);
     expect(find.text('استلام العروض عبر واتساب'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('a customer fills the provider application inside the app and sends it', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final data = bootstrap('customer');
+    Map<String, dynamic>? sent;
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/customer/provider-application' && request.method == 'POST') {
+          sent = jsonDecode(request.body) as Map<String, dynamic>;
+          return json({'application': {'id': 'PA-1', 'status': 'pending'}}, status: 201);
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    final messages = <String>[];
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    state.onMessage = (message, {error = false}) => messages.add(message);
+    await tester.pumpWidget(MaterialApp(home: ProviderApplicationPage(state: state)));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('apply-submit')), 300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.byKey(const ValueKey('apply-submit')));
+    await tester.pumpAndSettle();
+    expect(sent, isNull);
+    expect(find.text('هذا الحقل مطلوب'), findsWidgets);
+
+    Future<void> pick(String label, String option) async {
+      await tester.ensureVisible(find.text('$label *'));
+      await tester.tap(find.text('$label *'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    await pick('نوع الخدمة', providerCategories.values.first);
+    await tester.enterText(find.byKey(const ValueKey('apply-provider_full_name')), 'سالم بن علي الهنائي');
+    await tester.enterText(find.byKey(const ValueKey('apply-provider_phone')), '91234567');
+    await pick('اختر البنك', 'بنك مسقط');
+    await tester.enterText(find.byKey(const ValueKey('apply-provider_bank_account_number')), '0123456789');
+    await tester.enterText(find.byKey(const ValueKey('apply-provider_bank_alias')), 'سالم');
+    await tester.enterText(find.byKey(const ValueKey('apply-provider_account_holder_english')), 'Salem Ali');
+    await pick('تمتلك سجلًا تجاريًا؟', 'نعم');
+    await tester.enterText(find.byKey(const ValueKey('apply-commercial_record_number')), 'CR-1234');
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('apply-submit')), 300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.byKey(const ValueKey('apply-submit')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    final application = sent!['application'] as Map<String, dynamic>;
+    expect(application['provider_service_type'], providerCategories.keys.first);
+    expect(application['provider_phone'], '+96891234567');
+    expect(application['provider_bank_name'], 'بنك مسقط');
+    expect(application['has_commercial_record'], 'yes');
+    expect(application['commercial_record_number'], 'CR-1234');
+    expect(messages.last, contains('أُرسل طلب مقدم الخدمة'));
+    state.dispose();
+  });
+
+  testWidgets('the owner application asks for the location and policy answers before sending', (tester) async {
+    final data = bootstrap('customer')
+      ..['markets'] = [
+        {'code': 'OM', 'name': 'سلطنة عُمان', 'active': true, 'tax': 5, 'currency_code': 'OMR', 'governorates': {'محافظة مسقط': ['بوشر', 'السيب']}},
+      ]
+      ..['venuePolicyItems'] = [
+        {'id': 'pets', 'label_ar': 'الحيوانات الأليفة', 'kind': 'yes_no', 'active': true},
+      ];
+    final posts = <String, Map<String, dynamic>>{};
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.method == 'POST' && request.url.path.startsWith('/api/customer/owner-application')) {
+          posts[request.url.path] = jsonDecode(request.body) as Map<String, dynamic>;
+          return json({'application': {'id': 'OA-1', 'status': 'pending'}}, status: 201);
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    final messages = <String>[];
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    state.onMessage = (message, {error = false}) => messages.add(message);
+    await tester.pumpWidget(MaterialApp(home: OwnerApplicationPage(state: state)));
+    await tester.pumpAndSettle();
+
+    Future<void> pick(String label, String option) async {
+      await tester.ensureVisible(find.text('$label *'));
+      await tester.tap(find.text('$label *'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> type(String name, String value) async {
+      await tester.ensureVisible(find.byKey(ValueKey('apply-$name')));
+      await tester.enterText(find.byKey(ValueKey('apply-$name')), value);
+    }
+
+    await pick('نوع المالك', 'فرد');
+    await type('owner_full_name', 'سالم بن علي الهنائي');
+    await type('owner_phone', '91234567');
+    await pick('اختر البنك', 'بنك مسقط');
+    await type('bank_account_number', '0123456789');
+    await type('bank_alias', 'سالم');
+    await type('account_holder_english', 'Salem Ali');
+    await type('venue_name_ar', 'قاعة الندى');
+    await type('venue_name_en', 'Al Nada Hall');
+    await type('property_email', 'hall@example.com');
+    await type('license_number', 'L-77');
+    await type('contact_phone_1', '91234567');
+    await pick('نوع العقار', 'استراحة');
+    await type('venue_area', '400');
+    await type('rooms', '2');
+    await type('bathrooms', '3');
+    await type('amenities', 'مواقف ومطبخ');
+    await pick('المحافظة', 'محافظة مسقط');
+    await pick('المدينة / الولاية', 'السيب');
+    await type('village', 'الموالح');
+
+    await tester.ensureVisible(find.byKey(const ValueKey('apply-submit')));
+    await tester.tap(find.byKey(const ValueKey('apply-submit')));
+    await tester.pumpAndSettle();
+    expect(posts, isEmpty);
+    expect(messages.last, 'حدد موقع القاعة على الخريطة.');
+
+    await tester.ensureVisible(find.byKey(const ValueKey('apply-location')));
+    await tester.tap(find.byKey(const ValueKey('apply-location')));
+    await tester.pumpAndSettle();
+    expect(find.byType(MapLocationPicker), findsOneWidget);
+    await tester.tap(find.text('اعتماد هذا الموقع'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const ValueKey('apply-submit')));
+    await tester.tap(find.byKey(const ValueKey('apply-submit')));
+    await tester.pumpAndSettle();
+    expect(posts, isEmpty);
+    expect(messages.last, contains('الحيوانات الأليفة'));
+
+    await tester.ensureVisible(find.text('لا'));
+    await tester.tap(find.text('لا'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('apply-submit')));
+    await tester.tap(find.byKey(const ValueKey('apply-submit')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+
+    final application = posts['/api/customer/owner-application']!['application'] as Map<String, dynamic>;
+    expect(application['owner_phone'], '+96891234567');
+    expect(application['country'], 'سلطنة عُمان');
+    expect(application['city'], 'السيب');
+    expect(application['latitude'], closeTo(23.588, 0.001));
+    expect(application['rooms'], 2);
+    expect(application['policy_answers'], {'pets': {'allowed': false}});
+    expect(messages.last, contains('أُرسل طلب صاحب القاعة'));
+    state.dispose();
+  });
+
+  testWidgets('a provider picks service types and sees the work pictures waiting for review', (tester) async {
+    final data = bootstrap('provider')
+      ..['providerCategories'] = <String>[]
+      ..['providerPortfolio'] = [
+        {'id': 'pf1', 'name': 'زفاف.jpg', 'path': '/media/a.jpg', 'status': 'pending'},
+        {'id': 'pf2', 'name': 'حفلة.jpg', 'path': '/media/b.jpg', 'status': 'rejected', 'rejection_reason': 'غير واضحة'},
+      ];
+    Map<String, dynamic>? saved;
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.method == 'PUT' && request.url.path == '/api/provider/categories') {
+          saved = jsonDecode(request.body) as Map<String, dynamic>;
+          return json({'ok': true});
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ProviderServicesTab(state: state))));
+    await tester.pumpAndSettle();
+    expect(find.text('لم تحدد أنواع خدماتك بعد.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('provider-categories')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(providerCategories.values.first).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('حفظ'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(saved, {'categories': [providerCategories.keys.first]});
+    await tester.scrollUntilVisible(find.text('صور أعمالي'), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.text('بانتظار اعتماد الإدارة'), findsOneWidget);
+    expect(find.textContaining('غير واضحة'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('an owner searches all bookings on the server', (tester) async {
+    final data = bootstrap('owner');
+    Uri? asked;
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/owner/bookings') {
+          asked = request.url;
+          return json({
+            'bookings': [
+              {'id': 'RW-0099', 'venue': 'قاعة اللؤلؤة', 'venue_id': 'v1', 'owner_id': 'u1', 'customer': 'خالد', 'status': 'confirmed',
+                'date': '2025-05-01', 'start': '17:00', 'end': '23:00', 'guests': 80, 'total': 300, 'currency': 'OMR'},
+            ],
+            'total': 1, 'page': 1, 'pageSize': 50,
+          });
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: OwnerBookingsTab(state: state))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('owner-booking-search')), 'خالد');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(asked!.queryParameters, {'search': 'خالد', 'status': 'action_required', 'page': '1'});
+    expect(find.textContaining('RW-0099'), findsWidgets);
+    state.dispose();
+  });
+
+  testWidgets('a customer opens their event and sees the linked services', (tester) async {
+    final data = bootstrap('customer');
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/customer/events/RW-0001') {
+          return json({
+            'booking': {'id': 'RW-0001', 'venue': 'قاعة اللؤلؤة', 'date': '2027-01-10', 'start': '17:00', 'end': '23:00', 'status': 'confirmed', 'total': 345, 'currency': 'OMR'},
+            'services': [
+              {'id': 'SB-1', 'service_name': 'تصوير الحفل', 'provider_name': 'استوديو', 'date': '2027-01-10', 'start': '18:00', 'end': '22:00', 'price': 120, 'status': 'pending'},
+            ],
+          });
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    await tester.pumpWidget(MaterialApp(home: CustomerEventPage(state: state, bookingId: 'RW-0001')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
+    expect(find.text('تصوير الحفل'), findsOneWidget);
+    expect(find.byKey(const ValueKey('event-add-service')), findsOneWidget);
     state.dispose();
   });
 }

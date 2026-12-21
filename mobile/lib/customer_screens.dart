@@ -2,12 +2,15 @@ import 'package:material_ui/material_ui.dart' hide Text;
 
 import 'i18n.dart';
 
+import 'api.dart';
 import 'app_state.dart';
 import 'booking_actions.dart';
 import 'content_pages.dart';
 import 'customer_pages.dart';
 import 'venue_detail.dart';
 import 'format.dart';
+import 'map_view.dart';
+import 'provider_extras.dart';
 import 'widgets.dart';
 
 /// Guests can look around; booking and favourites need an account, as on the website.
@@ -105,6 +108,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               const Text('خيارات البحث', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: governorate,
                 decoration: InputDecoration(labelText: tr('المحافظة')),
                 items: [
@@ -118,6 +122,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 key: ValueKey(governorate),
                 initialValue: city,
                 decoration: InputDecoration(labelText: tr('الولاية')),
@@ -130,6 +135,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: types.contains(type) ? type : '',
                 decoration: InputDecoration(labelText: tr('نوع القاعة')),
                 items: [
@@ -175,6 +181,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: rating,
                 decoration: InputDecoration(labelText: tr('التقييم')),
                 items: const [
@@ -186,6 +193,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: instant,
                 decoration: InputDecoration(labelText: tr('طريقة التأكيد')),
                 items: const [
@@ -215,6 +223,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               const Text('تظهر القاعات المتاحة في يوم واحد على الأقل ضمن الفترة التي تحددها.', style: TextStyle(color: muted, fontSize: 12)),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: sort,
                 decoration: InputDecoration(labelText: tr('الترتيب')),
                 items: [
@@ -385,12 +394,33 @@ class _DiscoverTabState extends State<DiscoverTab> {
                 onChanged: (value) => setState(() => _query = value),
               ),
               const SizedBox(height: 10),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: brandDeep),
-                onPressed: _openFilters,
-                icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: const Icon(Icons.tune)),
-                label: const Text('خيارات البحث'),
-              ),
+              Row(children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: brandDeep),
+                    onPressed: _openFilters,
+                    icon: Badge(isLabelVisible: _activeFilters > 0, label: Text('$_activeFilters'), child: const Icon(Icons.tune)),
+                    label: const Text('خيارات البحث'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('venues-map'),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white70)),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => VenuesMapPage(
+                        venues: venues,
+                        openVenue: (context, venue) =>
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => VenueDetailPage(state: state, venueId: text(venue['id'])))),
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.map_outlined),
+                  label: const Text('الخريطة'),
+                ),
+              ]),
             ]),
           ),
           if (state.compareIds.isNotEmpty) ...[
@@ -612,6 +642,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
           Text(text(venue['name']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 16),
           DropdownButtonFormField<int>(
+            isExpanded: true,
             initialValue: _package,
             decoration: InputDecoration(labelText: tr('الباقة')),
             items: [
@@ -668,9 +699,12 @@ class _BookVenuePageState extends State<BookVenuePage> {
 }
 
 class ServicesTab extends StatefulWidget {
-  const ServicesTab({super.key, required this.state});
+  const ServicesTab({super.key, required this.state, this.venueBooking});
 
   final AppState state;
+
+  /// The venue booking to link a service to, when opened from «مناسبتي».
+  final Map<String, dynamic>? venueBooking;
 
   @override
   State<ServicesTab> createState() => _ServicesTabState();
@@ -678,11 +712,40 @@ class ServicesTab extends StatefulWidget {
 
 class _ServicesTabState extends State<ServicesTab> {
   String _category = '';
+  DateTimeRange? _dates;
+  Set<String> _busyProviders = {};
+
+  /// Keeps only providers free on at least one day of the range, as the website's date filter does.
+  Future<void> _pickDates() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 730)),
+      initialDateRange: _dates,
+    );
+    if (picked == null) return;
+    try {
+      final result = await widget.state.api.get(
+          '/api/service-availability?from=${isoDate(picked.start)}&to=${isoDate(picked.end)}');
+      if (!mounted) return;
+      setState(() {
+        _dates = picked;
+        _busyProviders = (result['unavailableProviderIds'] as List? ?? const []).map((id) => '$id').toSet();
+      });
+    } on ApiError catch (failure) {
+      widget.state.onMessage?.call(failure.message, error: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
-    final services = state.services.where((service) => _category.isEmpty || service['category'] == _category).toList();
+    final venueBooking = widget.venueBooking;
+    final services = state.services
+        .where((service) => _category.isEmpty || service['category'] == _category)
+        .where((service) => _dates == null || !_busyProviders.contains(text(service['provider_id'])))
+        .toList();
     return RefreshIndicator(
       onRefresh: state.reload,
       child: ListView(
@@ -693,13 +756,36 @@ class _ServicesTabState extends State<ServicesTab> {
             for (final entry in providerCategories.entries)
               ChoiceChip(label: Text(entry.value), selected: _category == entry.key, onSelected: (_) => setState(() => _category = entry.key)),
           ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            OutlinedButton.icon(
+              key: const ValueKey('service-dates'),
+              onPressed: _pickDates,
+              icon: const Icon(Icons.date_range_outlined, size: 18),
+              label: Text(_dates == null ? tr('المتاح في تاريخ معيّن') : '${isoDate(_dates!.start)} – ${isoDate(_dates!.end)}'),
+            ),
+            if (_dates != null)
+              TextButton(onPressed: () => setState(() => _dates = null), child: const Text('إزالة التاريخ')),
+          ]),
+          if (venueBooking != null)
+            Card(
+              color: goldSoft,
+              margin: const EdgeInsets.only(top: 8),
+              child: ListTile(
+                leading: const Icon(Icons.link_rounded, color: brand),
+                title: Text('${tr('تُربط الخدمة بحجز')} ${text(venueBooking['venue'])}'),
+                subtitle: Text(text(venueBooking['date']), textDirection: TextDirection.ltr, textAlign: TextAlign.right),
+              ),
+            ),
           const SizedBox(height: 12),
           if (services.isEmpty) const EmptyState('لا توجد خدمات متاحة الآن', icon: Icons.room_service_outlined),
           for (final service in services)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
-                child: ListTile(
+                clipBehavior: Clip.antiAlias,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ListTile(
                   contentPadding: const EdgeInsets.all(14),
                   title: Text(text(service['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text('${categoryLabel(service['category'])} · ${service['provider_name']}\n${service['start']} – ${service['end']}'),
@@ -709,9 +795,12 @@ class _ServicesTabState extends State<ServicesTab> {
                       ? () => showMessage(context, 'حجز الخدمات متوقف مؤقتًا.', error: true)
                       : () async {
                           if (!await requireAccount(context, state) || !context.mounted) return;
-                          await Navigator.push(context, MaterialPageRoute(builder: (_) => BookServicePage(state: state, service: service)));
+                          await Navigator.push(context,
+                              MaterialPageRoute(builder: (_) => BookServicePage(state: state, service: service, venueBookingId: text(venueBooking?['id']))));
                         },
                 ),
+                Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 12), child: ServicePortfolioStrip(state: state, service: service)),
+                ]),
               ),
             ),
         ],
@@ -721,10 +810,11 @@ class _ServicesTabState extends State<ServicesTab> {
 }
 
 class BookServicePage extends StatefulWidget {
-  const BookServicePage({super.key, required this.state, required this.service});
+  const BookServicePage({super.key, required this.state, required this.service, this.venueBookingId = ''});
 
   final AppState state;
   final Map<String, dynamic> service;
+  final String venueBookingId;
 
   @override
   State<BookServicePage> createState() => _BookServicePageState();
@@ -738,6 +828,17 @@ class _BookServicePageState extends State<BookServicePage> {
   bool _busy = false;
 
   Map<String, dynamic> get service => widget.service;
+
+  @override
+  void initState() {
+    super.initState();
+    final booking = _linkable.where((item) => item['id'] == widget.venueBookingId).firstOrNull;
+    final date = booking == null ? null : DateTime.tryParse(text(booking['date']));
+    if (booking != null && date != null) {
+      _venueBooking = text(booking['id']);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _check(date));
+    }
+  }
 
   List<Map<String, dynamic>> get _linkable => widget.state.bookings
       .where((booking) => ['pending', 'awaiting_payment', 'confirmed'].contains(booking['status']))

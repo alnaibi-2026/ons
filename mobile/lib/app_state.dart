@@ -22,6 +22,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Booking ids whose payment page was opened; verified when the app resumes.
   final Set<String> pendingPayments = {};
+
+  /// The page open in the side menu; empty means the workspace's first page.
+  String page = '';
   void Function(String message, {bool error})? onMessage;
 
   String get role => text(user?['role']);
@@ -29,6 +32,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Browse venues and services without an account, like the website's guest mode.
   Future<void> enterGuest() async {
+    page = '';
     await api.clear();
     api.guest = true;
     try {
@@ -142,6 +146,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signedIn(Map<String, dynamic> result) async {
+    page = '';
     user = Map<String, dynamic>.from(result['user'] as Map);
     await reload();
   }
@@ -175,12 +180,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> switchRole(String next) async {
+    page = '';
     final result = await api.post('/api/auth/role', {'role': next});
     user = Map<String, dynamic>.from(result['user'] as Map);
     await reload();
   }
 
   Future<void> logout() async {
+    page = '';
     try {
       await api.post('/api/auth/logout');
     } catch (_) {}

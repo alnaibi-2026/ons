@@ -1,10 +1,16 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart' hide Text;
 
 import 'i18n.dart';
 
+import 'api.dart';
 import 'app_state.dart';
 import 'customer_screens.dart';
 import 'format.dart';
+import 'provider_extras.dart';
 import 'venue_edit.dart';
 import 'widgets.dart';
 
@@ -23,6 +29,7 @@ Future<Map<String, String>?> _askBlockReason(BuildContext context) {
         title: const Text('سبب الإغلاق'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: reason,
             decoration: InputDecoration(labelText: tr('سبب الإغلاق')),
             items: [
@@ -232,34 +239,163 @@ class OwnerBookingsTab extends StatefulWidget {
 
 class _OwnerBookingsTabState extends State<OwnerBookingsTab> {
   String _filter = 'open';
+  final _search = TextEditingController();
+  String _query = '';
+  List<Map<String, dynamic>>? _found;
+  int _total = 0;
+  int _page = 1;
+  bool _searching = false;
+  String _version = '';
+
+  static const _serverStatus = {'open': 'action_required', 'confirmed': 'confirmed', 'all': 'all'};
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  /// Searches every booking of the owner on the server (the app only holds the latest 300), as the website does.
+  Future<void> _runSearch({bool more = false}) async {
+    final query = _search.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _query = '';
+        _found = null;
+      });
+      return;
+    }
+    final page = more ? _page + 1 : 1;
+    setState(() => _searching = true);
+    try {
+      final result = await widget.state.api.get('/api/owner/bookings?${Uri(queryParameters: {
+            'search': query,
+            'status': _serverStatus[_filter]!,
+            'page': '$page',
+          }).query}');
+      if (!mounted) return;
+      setState(() {
+        _query = query;
+        _page = page;
+        _total = (result['total'] as num?)?.toInt() ?? 0;
+        _found = [...(more ? _found ?? const <Map<String, dynamic>>[] : const <Map<String, dynamic>>[]), ...listOf(result['bookings'])];
+        _version = text(widget.state.data['version']);
+      });
+    } on ApiError catch (failure) {
+      widget.state.onMessage?.call(failure.message, error: true);
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  /// Saves the bookings in view as a CSV file the owner can open in Excel.
+  Future<void> _export(List<Map<String, dynamic>> bookings) async {
+    if (bookings.isEmpty) return widget.state.onMessage?.call('لا توجد حجوزات للتصدير.', error: true);
+    String cell(dynamic value) => '"${text(value).replaceAll('"', '""')}"';
+    final rows = [
+      ['الحجز', 'العميل', 'البريد الإلكتروني', 'القاعة', 'التاريخ', 'البداية', 'النهاية', 'الضيوف', 'العملة', 'الإجمالي', 'الحالة', 'الدفع'],
+      for (final booking in bookings)
+        [
+          booking['id'], booking['customer'], booking['customer_email'], booking['venue'], booking['date'], booking['start'], booking['end'],
+          booking['guests'], booking['currency'], numberOf(booking['total']).toStringAsFixed(2), statusLabel(booking['status']),
+          booking['payment_status'],
+        ],
+    ];
+    final csv = '\uFEFF${rows.map((row) => row.map(cell).join(',')).join('\r\n')}';
+    try {
+      final saved = await FilePicker.saveFile(
+        fileName: 'ons-bookings.csv',
+        bytes: Uint8List.fromList(utf8.encode(csv)),
+        mimeType: 'text/csv',
+        dialogTitle: tr('تصدير الحجوزات'),
+      );
+      if (saved != null) widget.state.onMessage?.call('حُفظ ملف الحجوزات.');
+    } catch (_) {
+      widget.state.onMessage?.call('تعذر حفظ الملف على هذا الجهاز.', error: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
     final userId = state.user?['id'];
+    if (_found != null && !_searching && _version != text(state.data['version'])) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _runSearch());
+    }
     final all = state.bookings.where((booking) => booking['owner_id'] == userId).toList();
-    final bookings = all.where((booking) {
-      if (_filter == 'all') return true;
-      if (_filter == 'open') {
-        return ['pending', 'awaiting_payment'].contains(booking['status']) || booking['deposit_status'] == 'awaiting_owner'
-            || booking['payment_review_status'] == 'pending_review';
-      }
-      return booking['status'] == _filter;
-    }).toList();
+    final bookings = _found ??
+        all.where((booking) {
+          if (_filter == 'all') return true;
+          if (_filter == 'open') {
+            return ['pending', 'awaiting_payment'].contains(booking['status']) || booking['deposit_status'] == 'awaiting_owner'
+                || booking['payment_review_status'] == 'pending_review';
+          }
+          return booking['status'] == _filter;
+        }).toList();
     const filters = {'open': 'بحاجة لإجراء', 'confirmed': 'مؤكدة', 'all': 'الكل'};
     return RefreshIndicator(
-      onRefresh: state.reload,
+      onRefresh: () async {
+        await state.reload();
+        if (_found != null) await _runSearch();
+      },
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Wrap(spacing: 8, children: [
-            for (final entry in filters.entries)
-              ChoiceChip(label: Text(entry.value), selected: _filter == entry.key, onSelected: (_) => setState(() => _filter = entry.key)),
+          TextField(
+            key: const ValueKey('owner-booking-search'),
+            controller: _search,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: tr('ابحث برقم الحجز أو اسم العميل أو القاعة'),
+              suffixIcon: _search.text.isEmpty && _found == null
+                  ? null
+                  : IconButton(
+                      tooltip: tr('مسح'),
+                      icon: const Icon(Icons.close),
+                      onPressed: () {
+                        _search.clear();
+                        _runSearch();
+                      },
+                    ),
+            ),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _runSearch(),
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: Wrap(spacing: 8, children: [
+                for (final entry in filters.entries)
+                  ChoiceChip(
+                    label: Text(entry.value),
+                    selected: _filter == entry.key,
+                    onSelected: (_) {
+                      setState(() => _filter = entry.key);
+                      if (_found != null) _runSearch();
+                    },
+                  ),
+              ]),
+            ),
+            IconButton(
+              key: const ValueKey('owner-bookings-export'),
+              tooltip: tr('تصدير الحجوزات'),
+              icon: const Icon(Icons.file_download_outlined, color: brand),
+              onPressed: () => _export(bookings),
+            ),
           ]),
+          if (_found != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('${tr('نتائج البحث عن')} «$_query»: $_total', style: const TextStyle(color: muted, fontSize: 12)),
+            ),
+          if (_searching) const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator())),
           const SizedBox(height: 12),
-          if (bookings.isEmpty) const EmptyState('لا توجد طلبات هنا', detail: 'ستظهر الطلبات الجديدة هنا تلقائيًا.'),
+          if (bookings.isEmpty && !_searching) const EmptyState('لا توجد طلبات هنا', detail: 'ستظهر الطلبات الجديدة هنا تلقائيًا.'),
           for (final booking in bookings)
             VenueBookingCard(state: state, booking: booking, showCustomer: true, actions: ownerBookingActions(context, state, booking)),
+          if (_found != null && _found!.length < _total)
+            OutlinedButton(onPressed: _searching ? null : () => _runSearch(more: true), child: const Text('عرض المزيد')),
         ],
       ),
     );
@@ -476,6 +612,7 @@ class ProviderServicesTab extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          ProviderCategoriesCard(state: state),
           FilledButton.icon(
             onPressed: categories.isEmpty
                 ? null
@@ -484,7 +621,7 @@ class ProviderServicesTab extends StatelessWidget {
             label: const Text('إضافة خدمة'),
           ),
           if (categories.isEmpty)
-            const Padding(padding: EdgeInsets.only(top: 8), child: Text('لم تُعتمد أنواع خدماتك بعد من الإدارة.', style: TextStyle(color: muted))),
+            const Padding(padding: EdgeInsets.only(top: 8), child: Text('حدد أنواع خدماتك أولًا لتضيف خدمة.', style: TextStyle(color: muted))),
           const SizedBox(height: 12),
           if (services.isEmpty) const EmptyState('لم تُضف خدمات بعد', icon: Icons.room_service_outlined),
           for (final service in services)
@@ -503,6 +640,7 @@ class ProviderServicesTab extends StatelessWidget {
                 ),
               ),
             ),
+          ProviderPortfolioSection(state: state),
           const SectionTitle('الأيام التي لا تعمل فيها'),
           Card(
             child: Padding(
@@ -564,18 +702,30 @@ class _ServiceEditPageState extends State<ServiceEditPage> {
 
   Future<void> _pickTime(String key) async {
     final parts = _fields[key]!.text.split(':');
+    final start = _fields['start']!.text.split(':');
+    // An empty end time opens four hours after the start, so the two are not the same by mistake.
+    final suggested = key == 'end' && parts.length != 2 && start.length == 2
+        ? TimeOfDay(hour: ((int.tryParse(start[0]) ?? 17) + 4).clamp(0, 23), minute: int.tryParse(start[1]) ?? 0)
+        : const TimeOfDay(hour: 17, minute: 0);
     final picked = await showTimePicker(
       context: context,
       initialTime: parts.length == 2
           ? TimeOfDay(hour: int.tryParse(parts[0]) ?? 17, minute: int.tryParse(parts[1]) ?? 0)
-          : const TimeOfDay(hour: 17, minute: 0),
+          : suggested,
     );
     if (picked == null) return;
     setState(() => _fields[key]!.text = '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}');
   }
 
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    if (!_form.currentState!.validate()) {
+      widget.state.onMessage?.call('راجع الحقول المطلوبة المظللة بالأحمر.', error: true);
+      return;
+    }
+    if (_fields['end']!.text.compareTo(_fields['start']!.text) <= 0) {
+      widget.state.onMessage?.call('وقت النهاية يجب أن يكون بعد وقت البداية في اليوم نفسه.', error: true);
+      return;
+    }
     setState(() => _busy = true);
     final service = widget.service;
     final body = {
@@ -635,6 +785,7 @@ class _ServiceEditPageState extends State<ServiceEditPage> {
           children: [
             _field('name', 'اسم الخدمة أو الباقة'),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _category,
               decoration: InputDecoration(labelText: tr('النوع')),
               items: [for (final category in widget.categories) DropdownMenuItem(value: category, child: Text(categoryLabel(category)))],
@@ -650,6 +801,7 @@ class _ServiceEditPageState extends State<ServiceEditPage> {
             Row(children: [_time('start', 'البداية'), const SizedBox(width: 12), _time('end', 'النهاية')]),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: _policy,
               decoration: InputDecoration(labelText: tr('سياسة الإلغاء')),
               items: const [

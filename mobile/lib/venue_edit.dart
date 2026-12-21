@@ -196,7 +196,10 @@ class _VenueEditPageState extends State<VenueEditPage> {
   }
 
   Map<String, dynamic>? _collect() {
-    if (!_form.currentState!.validate()) return null;
+    if (!_form.currentState!.validate()) {
+      state.onMessage?.call('راجع الحقول المطلوبة المظللة بالأحمر.', error: true);
+      return null;
+    }
     final answers = <String, dynamic>{};
     for (final item in _policyItems) {
       final id = text(item['id']);
@@ -431,6 +434,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: types.contains(_type) ? _type : null,
                   decoration: InputDecoration(labelText: tr('نوع القاعة *')),
                   items: [for (final name in types) DropdownMenuItem(value: name, child: Text(name))],

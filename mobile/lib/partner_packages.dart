@@ -337,6 +337,7 @@ class _OrderDialogState extends State<_OrderDialog> {
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: _venue,
             decoration: InputDecoration(labelText: tr('القاعة')),
             items: [for (final venue in widget.venues) DropdownMenuItem(value: text(venue['id']), child: Text(text(venue['name'])))],

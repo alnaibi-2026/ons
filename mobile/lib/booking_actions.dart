@@ -4,6 +4,7 @@ import 'i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_state.dart';
+import 'customer_event.dart';
 import 'format.dart';
 import 'widgets.dart';
 
@@ -192,6 +193,13 @@ List<Widget> customerVenueActions(BuildContext context, AppState state, Map<Stri
   return [
     if (status == 'awaiting_payment')
       FilledButton.icon(onPressed: () => payBooking(context, state, booking), icon: const Icon(Icons.payment), label: const Text('ادفع الآن')),
+    if (['pending', 'awaiting_payment', 'confirmed'].contains(status))
+      OutlinedButton.icon(
+        onPressed: () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => CustomerEventPage(state: state, bookingId: text(booking['id'])))),
+        icon: const Icon(Icons.celebration_outlined),
+        label: const Text('مناسبتي والخدمات'),
+      ),
     if (status == 'confirmed' && latitude != null && longitude != null)
       OutlinedButton.icon(
         onPressed: () => launchUrl(Uri.parse('https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude'),
