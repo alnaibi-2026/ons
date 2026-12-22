@@ -516,10 +516,47 @@ function clearValidationMessage(event) {
   if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement) {
     control.setCustomValidity('');
   }
+  syncDateHint(control);
 }
 
 document.addEventListener('input', clearValidationMessage, true);
 document.addEventListener('change', clearValidationMessage, true);
+
+// Chrome in Arabic draws the empty date field's "يوم/شهر/سنة" backwards, so empty date fields hide it and show our own hint.
+const dateHintSupported = typeof CSS !== 'undefined' && CSS.supports?.('selector(::-webkit-datetime-edit)');
+function dateHintImage(input) {
+  const style = getComputedStyle(input);
+  const text = window.onsI18n?.getLanguage() === 'en' ? 'Choose a date' : 'اختر التاريخ';
+  const rtl = style.direction === 'rtl';
+  const size = parseFloat(style.fontSize) || 12;
+  const escaped = text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="${Math.ceil(size * 1.6)}"><text x="${rtl ? 240 : 0}" y="50%" dominant-baseline="central" direction="${rtl ? 'rtl' : 'ltr'}" font-family="Tahoma, 'Segoe UI', sans-serif" font-size="${size}" fill="#8a8f88">${escaped}</text></svg>`;
+  return { image: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, position: `${rtl ? 'right' : 'left'} ${style.paddingInlineStart || '8px'} center` };
+}
+function syncDateHint(input) {
+  if (!dateHintSupported || !(input instanceof HTMLInputElement) || input.type !== 'date') return;
+  const empty = !input.value;
+  input.classList.toggle('date-empty', empty);
+  if (empty) {
+    const { image, position } = dateHintImage(input);
+    input.style.backgroundImage = image;
+    input.style.backgroundRepeat = 'no-repeat';
+    input.style.backgroundPosition = position;
+  } else {
+    input.style.backgroundImage = '';
+  }
+}
+function syncDateHints() {
+  document.querySelectorAll('input[type="date"]').forEach(syncDateHint);
+}
+if (dateHintSupported) {
+  let pending = false;
+  new MutationObserver(() => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => { pending = false; syncDateHints(); });
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['lang', 'dir'] });
+}
 
 async function switchWorkspace(role) {
   const result = await api('/api/auth/role', { method: 'POST', body: { role } });

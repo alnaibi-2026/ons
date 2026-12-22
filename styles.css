@@ -1088,3 +1088,8 @@ button:disabled { opacity: .46; cursor: not-allowed; }
   .why-card p { font-size: 12px; line-height: 1.6; }
   .why-icon { width: 32px; height: 32px; border-radius: 10px; }
 }
+
+/* Empty date fields: hide Chrome's backwards Arabic "يوم/شهر/سنة" (app.js draws a hint instead). */
+input[type="date"].date-empty::-webkit-datetime-edit { color: transparent; }
+input[type="date"].date-empty:focus::-webkit-datetime-edit { color: inherit; }
+input[type="date"].date-empty:focus { background-image: none !important; }
