@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "442063191349",
+    "project_id": "mobileapp-16fa0",
+    "storage_bucket": "mobileapp-16fa0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:442063191349:android:912c613683e05eda63a07c",
+        "android_client_info": {
+          "package_name": "onsbooking.com"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAV2DdqPModn98qfQdzk8Gqx4u_39DP-IY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:442063191349:android:59dcb1fc062d2de963a07c",
+        "android_client_info": {
+          "package_name": "site.alaq.ons"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAV2DdqPModn98qfQdzk8Gqx4u_39DP-IY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
