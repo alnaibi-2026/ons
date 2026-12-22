@@ -1567,13 +1567,38 @@ function push() {
   const setup = p.configured
     ? `<p>${pill('OneSignal مربوط', 'ok')} تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.</p>
       <p>تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.</p>
-      <p>${btn('إرسال إشعار', 'push-broadcast', {}, 'primary')}</p>`
+      <p>${btn('إرسال إشعار', 'push-broadcast', {}, 'primary')} ${btn('فحص أجهزة حساب', 'push-devices')}</p>
+      <p class="list-note"><span>إذا لم يصل إشعار لشخص، افحص أجهزة حسابه: يجب أن يظهر له جوال أو متصفح «مشترك».</span></p>`
     : `<p>${pill('غير مربوط', 'warn')} لربط OneSignal:</p>
       <ol><li>أنشئ تطبيقًا في OneSignal وفعّل منصة Android (ارفع ملف حساب الخدمة من Firebase) ومنصة Web بنطاق الموقع.</li>
       <li>أضف في إعدادات الاستضافة المتغيرين <bdi>ONESIGNAL_APP_ID</bdi> و <bdi>ONESIGNAL_REST_API_KEY</bdi>، ثم أعد تشغيل الموقع.</li>
       <li>يقرأ التطبيق المعرّف من الموقع تلقائيًا، فلا يحتاج إلى نسخة جديدة.</li></ol>`;
   return `${head('إشعارات الهاتف')}${panel('الربط', setup)}
     ${panel('آخر الإشعارات اليدوية', table(['الوقت', 'الإشعار', 'إلى', 'المستلمون', 'الحالة'], rows, 'لم تُرسل إشعارات يدوية بعد.'))}`;
+}
+
+const PUSH_DEVICE_TYPES = { AndroidPush: 'جوال أندرويد', iOSPush: 'آيفون', ChromePush: 'متصفح Chrome', FirefoxPush: 'متصفح Firefox', SafariPush: 'متصفح Safari', SafariLegacyPush: 'متصفح Safari', Email: 'بريد', SMS: 'رسائل نصية' };
+
+function pushDevicesDialog() {
+  const people = (state.data.users || []).filter((u) => u.active);
+  openDialog({
+    title: 'فحص أجهزة حساب',
+    submit: 'فحص',
+    body: field({ name: 'user_id', label: 'الحساب', required: true, options: people.map((u) => [u.id, `${u.name} · ${u.email}`]) }),
+    onSubmit: async (form) => {
+      const result = await api(`/api/admin/push/devices?user_id=${encodeURIComponent(String(form.get('user_id')))}`);
+      const push = result.devices.filter((d) => /Push$/.test(d.type));
+      const rows = result.devices.map((d) => `<tr><td>${h(PUSH_DEVICE_TYPES[d.type] || d.type)}</td><td>${h(d.device || '—')}</td><td>${d.enabled ? pill('مشترك', 'ok') : pill('غير مشترك', 'warn')}</td></tr>`);
+      const advice = !result.push_enabled
+        ? 'أوقف صاحب الحساب الإشعارات من إعداداته، فلا تُرسل له.'
+        : !push.length
+          ? 'لا يوجد جوال ولا متصفح مربوط بهذا الحساب في OneSignal. اطلب منه تثبيت آخر نسخة من التطبيق وتسجيل الدخول والسماح بالإشعارات.'
+          : !push.some((d) => d.enabled)
+            ? 'الجهاز مربوط لكن الإشعارات غير مسموحة عليه. اطلب منه السماح بإشعارات أنس من إعدادات الجوال أو المتصفح.'
+            : 'الحساب مشترك، ويجب أن تصله الإشعارات.';
+      setTimeout(() => openDialog({ title: `أجهزة ${result.name}`, body: `<p>${h(advice)}</p>${table(['النوع', 'الجهاز', 'الحالة'], rows, 'لا توجد أجهزة.')}` }), 0);
+    },
+  });
 }
 
 function pushBroadcastDialog() {
@@ -3327,6 +3352,7 @@ const handlers = {
   'whatsapp-template-delete': ({ id }) => confirmDialog('حذف القالب؟ (لن يُحذف من حساب Meta)', () => api(`/api/admin/whatsapp/templates/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
   'whatsapp-broadcast': ({ id }) => whatsappBroadcastDialog(id),
   'push-broadcast': () => pushBroadcastDialog(),
+  'push-devices': () => pushDevicesDialog(),
   'whatsapp-disconnect': () => confirmDialog('إلغاء ربط رقم واتساب؟ تتوقف كل رسائل واتساب، وتُرسل طلبات التقييم بالبريد فقط.', () => api('/api/admin/whatsapp', { method: 'DELETE', body: {} }), 'إلغاء الربط'),
   'edit-ad': ({ id }) => adDialog(id),
   'delete-ad': ({ id }) => confirmDialog('حذف هذا الإعلان؟', () => api(`/api/ads/${id}`, { method: 'DELETE', body: {} }), 'حذف'),

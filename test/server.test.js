@@ -1396,6 +1396,8 @@ test('OneSignal sends new in-app notifications to the intended external user ID'
   assert.equal(payload.app_id, appId);
   assert.deepEqual(payload.include_aliases, { external_id: [adminId] });
   assert.equal(payload.target_channel, 'push');
+  assert.equal(payload.web_url, 'http://127.0.0.1:4173', 'a phone opens the app, only browsers open the site');
+  assert.equal(payload.url, undefined);
   assert.equal(payload.headings.ar, 'رسالة تواصل جديدة');
   assert.match(payload.contents.ar, /سارة$/);
 });

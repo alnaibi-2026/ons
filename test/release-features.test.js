@@ -1075,3 +1075,43 @@ test('customers see each provider with an introduction, the governorates served 
   assert.equal(reviews[0].customer, 'حساب', 'only the first name of the customer');
   assert.equal((await provider.request('/api/bootstrap')).body.serviceProviders, undefined);
 });
+
+test('the administrator sees why a phone notification did not arrive, and which devices an account has', async (t) => {
+  const subscribed = new Set();
+  const f = await setup(t, {
+    oneSignalConfig: { appId: '12345678-1234-1234-1234-123456789abc', apiKey: 'onesignal-test-key', publicUrl: 'https://alaq.site' },
+    oneSignalFetch: async (url, request = {}) => {
+      if (url.includes('/users/by/external_id/')) {
+        const id = decodeURIComponent(url.split('/').at(-1));
+        return subscribed.has(id)
+          ? Response.json({ subscriptions: [{ type: 'AndroidPush', enabled: true, notification_types: 1, device_model: 'Pixel 8', device_os: '14' }, { type: 'ChromePush', enabled: false, notification_types: -2 }] })
+          : Response.json({ errors: [{ title: 'User not found' }] }, { status: 404 });
+      }
+      const ids = JSON.parse(request.body).include_aliases.external_id;
+      return ids.some((id) => subscribed.has(id))
+        ? Response.json({ id: 'notification-1' })
+        : Response.json({ id: '', errors: { invalid_aliases: { external_id: ids } } });
+    },
+  });
+  const customer = await f.register('phone@example.test', 'customer');
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 50); });
+  const send = () => f.admin('/api/admin/push/broadcast', { title: `تجربة ${Math.random()}`, message: 'وصل؟', user_ids: [customer.id] });
+  assert.equal((await send()).status, 201);
+  await settle();
+  let latest = (await f.admin('/api/bootstrap')).body.pushAdmin.broadcasts[0];
+  assert.equal(latest.status, 'failed');
+  assert.match(latest.error, /لا يوجد جهاز مشترك/);
+  const devices = (id) => f.admin(`/api/admin/push/devices?user_id=${id}`);
+  assert.deepEqual((await devices(customer.id)).body.devices, []);
+  assert.equal((await customer.request(`/api/admin/push/devices?user_id=${customer.id}`)).status, 403);
+  assert.equal((await devices('nobody')).status, 404);
+
+  subscribed.add(customer.id);
+  assert.equal((await send()).status, 201);
+  await settle();
+  latest = (await f.admin('/api/bootstrap')).body.pushAdmin.broadcasts[0];
+  assert.equal(latest.status, 'sent');
+  const found = (await devices(customer.id)).body;
+  assert.deepEqual(found.devices.map((d) => [d.type, d.enabled, d.device]), [['AndroidPush', true, 'Pixel 8 · 14'], ['ChromePush', false, '']]);
+  assert.equal(found.push_enabled, true);
+});

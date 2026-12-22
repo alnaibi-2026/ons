@@ -1957,14 +1957,48 @@ export async function createRiwaqApp({
       headings: { ar: title, en: title },
       contents: { ar: detail, en: detail },
     };
-    if (oneSignalConfig.publicUrl) body.url = oneSignalConfig.publicUrl;
+    // A web link only for browsers: on a phone, tapping the notification opens the app.
+    if (oneSignalConfig.publicUrl) body.web_url = oneSignalConfig.publicUrl;
     const response = await oneSignalFetch('https://api.onesignal.com/notifications', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Key ${oneSignalApiKey}` },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) throw new Error(`OneSignal returned HTTP ${response.status}.`);
+    const result = typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
+    if (!response.ok) throw new Error(oneSignalProblem(result) || `OneSignal returned HTTP ${response.status}.`);
+    // OneSignal answers 200 with no notification id when none of the accounts has a subscribed device.
+    if (!result.id && result.errors) throw new Error(oneSignalProblem(result));
+    return result;
+  }
+
+  /** OneSignal's reason in words the administrator can act on. */
+  function oneSignalProblem(result) {
+    const errors = result?.errors;
+    if (!errors) return '';
+    const text = JSON.stringify(errors);
+    if (/not subscribed|invalid_aliases|invalid_external_user_ids|invalid_player_ids/i.test(text)) {
+      return 'لا يوجد جهاز مشترك في الإشعارات لهذا الحساب: يجب أن يفتح المستخدم التطبيق أو الموقع ويسمح بالإشعارات.';
+    }
+    if (/access denied|api key|authorization|unauthorized/i.test(text)) return 'مفتاح OneSignal غير صحيح. أنشئ مفتاحًا جديدًا وحدّثه في إعدادات الاستضافة.';
+    return (Array.isArray(errors) ? errors.join(' · ') : text).slice(0, 200);
+  }
+
+  /** The phones and browsers OneSignal has for an account, to explain why notifications do or do not arrive. */
+  async function oneSignalDevices(userId) {
+    const response = await oneSignalFetch(`https://api.onesignal.com/apps/${oneSignalAppId}/users/by/external_id/${encodeURIComponent(userId)}`, {
+      headers: { Authorization: `Key ${oneSignalApiKey}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 404) return [];
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new HttpError(502, oneSignalProblem(result) || `OneSignal returned HTTP ${response.status}.`, 'onesignal_failed');
+    return (result.subscriptions || []).map((item) => ({
+      type: String(item.type || ''),
+      enabled: item.enabled !== false && Number(item.notification_types ?? 1) > 0,
+      device: [item.device_model, item.device_os].filter(Boolean).join(' · '),
+      app_version: String(item.app_version || ''),
+    }));
   }
 
   function createNotification(dbConnection, userId, title, detail, setting = '', { email = false } = {}) {
@@ -2837,6 +2871,14 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { push_enabled: body.enabled });
     }
 
+    if (method === 'GET' && pathname === '/api/admin/push/devices') {
+      requireRole(user, ['admin']);
+      httpErrorIf(!oneSignalEnabled, 409, 'أضف مفاتيح OneSignal في إعدادات الاستضافة أولًا.', 'push_not_configured');
+      const target = db.prepare('SELECT id,name,push_enabled FROM users WHERE id=?').get(String(new URL(req.url, 'http://local').searchParams.get('user_id') || ''));
+      httpErrorIf(!target, 404, 'الحساب غير موجود.', 'not_found');
+      return jsonResponse(res, 200, { name: target.name, push_enabled: target.push_enabled !== 0, devices: await oneSignalDevices(target.id) });
+    }
+
     if (method === 'POST' && pathname === '/api/admin/push/broadcast') {
       requireRole(user, ['admin']);
       httpErrorIf(!oneSignalEnabled, 409, 'أضف مفاتيح OneSignal في إعدادات الاستضافة أولًا.', 'push_not_configured');
@@ -2951,7 +2993,7 @@ export async function createRiwaqApp({
         pushAdmin: user.role === 'admin' ? {
           configured: oneSignalEnabled,
           audiences: Object.fromEntries(Object.keys(PUSH_AUDIENCES).map((key) => [key, pushAudience(key).length])),
-          broadcasts: db.prepare('SELECT id,title,message,audience,recipients,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC LIMIT 20').all(),
+          broadcasts: db.prepare('SELECT id,title,message,audience,recipients,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC,rowid DESC LIMIT 20').all(),
         } : undefined,
         user: { ...user, roles, push_enabled: user.is_guest ? false : db.prepare('SELECT push_enabled FROM users WHERE id=?').get(user.id)?.push_enabled !== 0, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
         paymentMode: livePayments ? 'live' : 'sandbox',

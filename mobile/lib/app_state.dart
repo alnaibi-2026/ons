@@ -187,7 +187,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Links the phone after sign-in and asks for permission once, the first time.
   Future<void> _linkPhone() async {
-    if (!PushService.available || isGuest || !pushEnabled) return;
+    if (isGuest || !pushEnabled) return;
+    // OneSignal may have been set up on the hosting after the app opened: read the settings again.
+    if (!PushService.available) {
+      try {
+        config = await api.get('/api/public-config');
+      } catch (_) {}
+      await PushService.setup(text(config['oneSignalAppId']));
+      if (!PushService.available) return;
+      notifyListeners();
+    }
     await PushService.signIn(text(user?['id']), appLanguage);
     try {
       final preferences = await SharedPreferences.getInstance();
