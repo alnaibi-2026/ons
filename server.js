@@ -1608,15 +1608,22 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
       codes.set(row.user_id, { ...codes.get(row.user_id), [row.role]: row.code });
     }
   }
+  // Every account, so the administrator can page through and search all of them.
+  const sessionCounts = new Map(user.role === 'admin'
+    ? db.prepare('SELECT user_id,COUNT(*) AS n FROM sessions GROUP BY user_id').all().map((row) => [row.user_id, Number(row.n)]) : []);
+  const grantedRoles = new Map();
+  if (user.role === 'admin') {
+    for (const row of db.prepare('SELECT user_id,role FROM user_roles ORDER BY role').all()) grantedRoles.set(row.user_id, [...(grantedRoles.get(row.user_id) || []), row.role]);
+  }
   const users = user.role === 'admin'
-    ? db.prepare(`SELECT id,name,email,phone,role,active,email_verified,phone_verified,created_at FROM users ORDER BY created_at DESC LIMIT 500`).all().map((row) => ({
+    ? db.prepare(`SELECT id,name,email,phone,role,active,email_verified,phone_verified,created_at FROM users ORDER BY created_at DESC,rowid DESC`).all().map((row) => ({
         ...row,
         codes: codes.get(row.id) || {},
-        roles: userRoles(db, row.id, row.role),
+        roles: row.role === 'admin' ? ['admin'] : [...new Set([row.role, 'customer', ...(grantedRoles.get(row.id) || [])])],
         active: Boolean(row.active),
         email_verified: Boolean(row.email_verified),
         phone_verified: Boolean(row.phone_verified),
-        session_count: Number(db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id=?').get(row.id).n),
+        session_count: sessionCounts.get(row.id) || 0,
       }))
     : [];
   const audit = user.role === 'admin'

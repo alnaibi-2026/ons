@@ -263,6 +263,7 @@ const ENGLISH = {
   'Firebase مربوط': 'Firebase connected', 'Firebase غير مربوط: لن تصل إشعارات الجوال': 'Firebase not connected: phone notifications will not arrive',
   'لربط إشعارات الجوال:': 'To connect phone notifications:',
   'الاسم أو الرقم (مثل C-10001) أو البريد أو الهاتف أو الدور': 'Name, number (e.g. C-10001), email, phone or role',
+  'عدد الحسابات في الصفحة': 'Accounts per page',
   'رمز التحقق': 'Verification code', 'مصادقة (Authentication)': 'Authentication', 'رموز التحقق تعمل': 'Verification codes on',
   'رموز التحقق متوقفة': 'Verification codes off', 'إيقاف رموز التحقق': 'Turn off verification codes', 'تشغيل رموز التحقق': 'Turn on verification codes',
   'عند التسجيل أو الدخول برقم الهاتف، وعند توثيق رقم الهاتف. يصل خلال ثوانٍ مع زر «نسخ الرمز».': 'When someone signs up or signs in with a phone number, or verifies their number. It arrives in seconds with a “Copy code” button.',
@@ -724,14 +725,25 @@ function table(heads, rows, emptyText = 'لا توجد عناصر.') {
 const PAGE_SIZE = 20;
 
 /** Cuts a filtered list to the current page and returns it with its pager. */
-function paginate(name, items) {
-  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+/** Rows per page the administrator may pick under a list; the choice is remembered on this browser. */
+const PAGE_SIZE_CHOICES = [10, 20, 50, 100, 200];
+const pageSizeOf = (name) => {
+  let saved = 0;
+  try { saved = Number(globalThis.localStorage?.getItem(`ons.admin.pageSize.${name}`)); } catch {}
+  return PAGE_SIZE_CHOICES.includes(saved) ? saved : PAGE_SIZE;
+};
+
+function paginate(name, items, { sizes = false } = {}) {
+  const size = sizes ? pageSizeOf(name) : PAGE_SIZE;
+  const pages = Math.max(1, Math.ceil(items.length / size));
   const page = Math.min(state.listPages[name] || 1, pages);
-  const start = (page - 1) * PAGE_SIZE;
+  const start = (page - 1) * size;
   const step = (label, target, disabled) => `<button class="btn small" type="button" data-action="list-page" data-list="${name}" data-target="${target}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  const picker = sizes ? `<label class="page-size"><span>عدد الحسابات في الصفحة</span><select data-page-size="${name}">${PAGE_SIZE_CHOICES.map((choice) => `<option value="${choice}" ${choice === size ? 'selected' : ''}>${choice}</option>`).join('')}</select></label>` : '';
+  const count = items.length ? `<span dir="ltr">${start + 1}–${Math.min(start + size, items.length)} / ${items.length}</span>` : '';
   return {
-    items: items.slice(start, start + PAGE_SIZE),
-    pager: pages === 1 ? '' : `<nav class="pager" aria-label="تنقل الصفحات">${step('السابق', page - 1, page === 1)}<span dir="ltr">${start + 1}–${Math.min(start + PAGE_SIZE, items.length)} / ${items.length}</span>${step('التالي', page + 1, page === pages)}</nav>`,
+    items: items.slice(start, start + size),
+    pager: pages === 1 && !sizes ? '' : `<nav class="pager" aria-label="تنقل الصفحات">${pages > 1 ? step('السابق', page - 1, page === 1) : ''}${count}${pages > 1 ? step('التالي', page + 1, page === pages) : ''}${picker}</nav>`,
   };
 }
 
@@ -1198,7 +1210,7 @@ function users() {
   const d = state.data;
   const roleFilter = state.filters.accountRole || '';
   const statusFilter = state.filters.accountStatus || '';
-  const accountList = paginate('accounts', filteredAccountRows());
+  const accountList = paginate('accounts', filteredAccountRows(), { sizes: true });
   const ownerApplications = d.ownerApplications || [];
   const ownerApplicationRows = ownerApplications.map((application) =>
     `<tr><td><strong>${h(application.owner_full_name)}</strong><small>${h(application.account_email)}</small></td>
@@ -3468,6 +3480,11 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.matches('[data-language-select]')) setLanguage(event.target.value);
+  if (event.target.matches('[data-page-size]')) {
+    try { globalThis.localStorage?.setItem(`ons.admin.pageSize.${event.target.dataset.pageSize}`, event.target.value); } catch {}
+    state.listPages[event.target.dataset.pageSize] = 1;
+    render();
+  }
   if (event.target.matches('[data-account-role]')) {
     state.filters.accountRole = event.target.value;
     state.listPages = {};

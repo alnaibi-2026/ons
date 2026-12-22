@@ -245,3 +245,32 @@ test('admin reviews the submitted venue revision with old and new details and me
   assert.equal(context.calledPath, '/api/venues/venue-1/edit/approve');
   assert.equal(context.calledBody.revision, 'revision-1');
 });
+
+test('the accounts list pages through every account, with 10 to 200 rows per page chosen under it', async () => {
+  const { context } = await adminApp();
+  const stored = new Map();
+  context.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)) };
+  vm.runInContext(`
+    state.user = { id: 'admin' };
+    state.data = {
+      users: Array.from({ length: 45 }, (_, index) => ({
+        id: 'u' + index, name: 'حساب ' + index, email: 'u' + index + '@example.test', phone: '', role: 'customer', active: true,
+        roles: ['customer'], codes: { customer: 'C-' + (10001 + index) }, created_at: '2026-12-01T00:00:00Z',
+      })),
+      ownerApplications: [], providerApplications: [], venues: [], markets: [],
+    };
+  `, context);
+  let page = vm.runInContext('users()', context);
+  assert.match(page, /data-page-size="accounts"/);
+  assert.deepEqual([...page.matchAll(/<option value="(\d+)"/g)].map((match) => Number(match[1])).filter((n) => n >= 10).slice(-5), [10, 20, 50, 100, 200]);
+  assert.match(page, /1–20 \/ 45/);
+  assert.match(page, /C-10001/);
+  stored.set('ons.admin.pageSize.accounts', '50');
+  page = vm.runInContext('users()', context);
+  assert.match(page, /1–45 \/ 45/);
+  assert.match(page, /C-10045/);
+  // Searching by account number finds the one account.
+  vm.runInContext(`state.filters.accounts = 'c-10007'`, context);
+  page = vm.runInContext('users()', context);
+  assert.match(page, /1–1 \/ 1/);
+});
