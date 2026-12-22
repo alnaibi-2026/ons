@@ -4074,6 +4074,14 @@ test('the admin creates sample venues and services for trying the site, and remo
   assert.equal(testVenues.length, 10);
   assert.equal(testServices.length, 10);
   assert.deepEqual([...new Set(testServices.map((service) => service.category))].sort(), ['hospitality', 'photography', 'wedding_cars']);
+  // Each has its own picture, a JPEG the app can show too.
+  assert.equal(new Set(testVenues.map((item) => item.image)).size, 10);
+  assert.ok(testVenues.every((item) => /^\/samples\/venue-\d+\.jpg$/.test(item.image)));
+  const pictures = view.providerPortfolio.filter((item) => testServices.some((service) => service.id === item.service_id));
+  assert.equal(new Set(pictures.map((item) => item.path)).size, 10);
+  const picture = await fetch(`${fixture.baseUrl}${testVenues[0].image}`);
+  assert.equal(picture.status, 200);
+  assert.equal(picture.headers.get('content-type'), 'image/jpeg');
 
   // The test owner and provider sign in with the chosen password.
   const owner = fixture.client();

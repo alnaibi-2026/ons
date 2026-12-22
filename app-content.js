@@ -13,41 +13,82 @@ function homeSectionHeading(title, description, link = '') {
   return `<div class="section-heading"><div><h2>${h(title)}</h2>${description ? `<p>${h(description)}</p>` : ''}</div>${link}</div>`;
 }
 
-function renderWhyOns() {
+// The home page sections in the order and with the titles the admin chose (admin → home page sections).
+// Without saved settings the default order below is used.
+const HOME_SECTION_DEFAULTS = [
+  ['ads', 'إعلانات القاعات المعتمدة', 'تظهر هنا الإعلانات المعتمدة والفعّالة فقط.', 0],
+  ['featured', 'قاعات مميزة', 'اختيارات مميزة من إدارة أنس.', 0],
+  ['luxury', 'قاعات فاخرة', 'قصور وقاعات بتصنيف فاخر.', 0],
+  ['offers', 'قاعات بها عروض', 'عروض سارية من أصحاب القاعات.', 0],
+  ['newest', 'أحدث القاعات', 'أحدث القاعات المضافة إلى أنس.', 0],
+  ['why', 'لماذا الحجز من أنس؟', '', 0],
+  ['latest', 'أحدث الإضافات', 'قاعات انضمت مؤخرًا إلى أنس.', 4],
+  ['governorates', 'تصفح حسب المحافظة', 'قاعات كل محافظة في صفحة واحدة.', 0],
+  ['blog', 'من المدونة', 'نصائح لتنظيم مناسبتك.', 3],
+  ['faq', 'الأسئلة الشائعة', '', 5],
+  ['trust', 'كيف تحجز بثقة؟', 'بيانات التوفر والدفع يتحقق منها الخادم', 0],
+];
+
+function homeLayoutSections() {
+  const saved = state.data?.homeLayout?.sections;
+  if (Array.isArray(saved) && saved.length) return saved;
+  return HOME_SECTION_DEFAULTS.map(([key, title, description, limit]) => ({ key, visible: true, title, description, limit }));
+}
+
+function homeSection(key) {
+  return homeLayoutSections().find((section) => section.key === key)
+    || { key, visible: true, title: '', description: '', limit: 0 };
+}
+
+/** The admin's text, in English when the user chose English and the admin wrote it. */
+function homeText(item, field) {
+  const english = window.onsI18n?.getLocale?.().startsWith('en');
+  return (english && item?.[`${field}_en`]) || item?.[field] || '';
+}
+
+function renderWhyOns(section = homeSection('why')) {
   const items = state.data?.homeHighlights || [];
   if (!items.length) return '';
-  return `<section class="home-section why-ons">${homeSectionHeading('لماذا الحجز من أنس؟', '')}<div class="why-grid">${items.map((item) => `<div class="why-card"><span class="why-icon">${icon(HIGHLIGHT_ICON_MAP[item.icon] || 'check')}</span><strong>${h(item.title)}</strong><p>${h(item.text)}</p></div>`).join('')}</div></section>`;
+  return `<section class="home-section why-ons">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'))}<div class="why-grid">${items.map((item) => `<div class="why-card"><span class="why-icon">${icon(HIGHLIGHT_ICON_MAP[item.icon] || 'check')}</span><strong>${h(item.title)}</strong><p>${h(item.text)}</p></div>`).join('')}</div></section>`;
 }
 
-function renderLatestVenues(activeVenues) {
-  const latest = [...activeVenues].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, 4);
+function renderLatestVenues(activeVenues, section = homeSection('latest')) {
+  const latest = [...activeVenues].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, section.limit || 4);
   if (!latest.length) return '';
-  return `<section class="customer-venue-section home-section">${homeSectionHeading('أحدث الإضافات', 'قاعات انضمت مؤخرًا إلى أنس.')}<div class="customer-discovery-grid" tabindex="0" aria-label="أحدث الإضافات">${latest.map((venue, index) => venueCard(venue, index, true)).join('')}</div></section>`;
+  const title = homeText(section, 'title');
+  return `<section class="customer-venue-section home-section">${homeSectionHeading(title, homeText(section, 'description'))}<div class="customer-discovery-grid" tabindex="0" aria-label="${h(title)}">${latest.map((venue, index) => venueCard(venue, index, true)).join('')}</div></section>`;
 }
 
-function renderGovernorateLinks(activeVenues) {
+function renderGovernorateLinks(activeVenues, section = homeSection('governorates')) {
   const counts = new Map();
   for (const venue of activeVenues) if (HALL_GOVERNORATE_SLUGS[venue.governorate]) counts.set(venue.governorate, (counts.get(venue.governorate) || 0) + 1);
   if (!counts.size) return '';
-  return `<section class="home-section">${homeSectionHeading('تصفح حسب المحافظة', 'قاعات كل محافظة في صفحة واحدة.', '<a class="panel-link" href="/halls">كل المحافظات</a>')}<div class="home-chips">${[...counts].sort((a, b) => b[1] - a[1]).map(([name, count]) => `<a class="home-chip" href="/halls/${HALL_GOVERNORATE_SLUGS[name]}">${h(name.replace('محافظة ', ''))} <small>${number(count)}</small></a>`).join('')}</div></section>`;
+  return `<section class="home-section">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'), '<a class="panel-link" href="/halls">كل المحافظات</a>')}<div class="home-chips">${[...counts].sort((a, b) => b[1] - a[1]).map(([name, count]) => `<a class="home-chip" href="/halls/${HALL_GOVERNORATE_SLUGS[name]}">${h(name.replace('محافظة ', ''))} <small>${number(count)}</small></a>`).join('')}</div></section>`;
 }
 
-function renderBlogPreview() {
-  const posts = (state.data?.blogPosts || []).filter((post) => post.status === 'published').slice(0, 3);
+function renderBlogPreview(section = homeSection('blog')) {
+  const posts = (state.data?.blogPosts || []).filter((post) => post.status === 'published').slice(0, section.limit || 3);
   if (!posts.length) return '';
-  return `<section class="home-section">${homeSectionHeading('من المدونة', 'نصائح لتنظيم مناسبتك.', '<a class="panel-link" href="/blog">كل المقالات</a>')}<div class="blog-preview">${posts.map((post) => `<a class="blog-card" href="/blog/${encodeURIComponent(post.slug)}">${post.cover_path ? `<img src="${h(post.cover_path)}" alt="" loading="lazy" />` : '<span class="blog-card-empty" aria-hidden="true">✎</span>'}<span class="blog-card-body"><strong>${h(post.title)}</strong>${post.excerpt ? `<small>${h(post.excerpt)}</small>` : ''}</span></a>`).join('')}</div></section>`;
+  return `<section class="home-section">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'), '<a class="panel-link" href="/blog">كل المقالات</a>')}<div class="blog-preview">${posts.map((post) => `<a class="blog-card" href="/blog/${encodeURIComponent(post.slug)}">${post.cover_path ? `<img src="${h(post.cover_path)}" alt="" loading="lazy" />` : '<span class="blog-card-empty" aria-hidden="true">✎</span>'}<span class="blog-card-body"><strong>${h(post.title)}</strong>${post.excerpt ? `<small>${h(post.excerpt)}</small>` : ''}</span></a>`).join('')}</div></section>`;
 }
 
-function renderFaqPreview() {
-  const items = (state.data?.faqs || []).filter((item) => item.active !== false).slice(0, 5);
+function renderFaqPreview(section = homeSection('faq')) {
+  const items = (state.data?.faqs || []).filter((item) => item.active !== false).slice(0, section.limit || 5);
   if (!items.length) return '';
-  return `<section class="home-section">${homeSectionHeading('الأسئلة الشائعة', '', '<a class="panel-link" href="/faq">كل الأسئلة</a>')}<div class="faq-list">${items.map((item) => `<details class="faq-item"><summary>${h(item.question)}</summary><p>${h(item.answer)}</p></details>`).join('')}</div></section>`;
+  return `<section class="home-section">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'), '<button class="panel-link" type="button" data-page="help">كل الأسئلة</button>')}<div class="faq-list">${items.map((item) => `<details class="faq-item"><summary>${h(item.question)}</summary><p>${h(item.answer)}</p></details>`).join('')}</div></section>`;
 }
 
-/** The content sections under the search results on the customer home page. */
-function renderHomeSections(activeVenues, advertisedVenueIds = new Set()) {
-  // Advertised venues already have their own place at the top, so they are not repeated here.
-  return `${renderWhyOns()}${renderLatestVenues(activeVenues.filter((venue) => !advertisedVenueIds.has(venue.id)))}${renderGovernorateLinks(activeVenues)}${renderBlogPreview()}${renderFaqPreview()}`;
+/** One content section of the home page by key; venue lists and ads are drawn by the discovery page. */
+function renderHomeSection(section, activeVenues, advertisedVenueIds = new Set()) {
+  switch (section.key) {
+    case 'why': return renderWhyOns(section);
+    // Advertised venues already have their own place at the top, so they are not repeated here.
+    case 'latest': return renderLatestVenues(activeVenues.filter((venue) => !advertisedVenueIds.has(venue.id)), section);
+    case 'governorates': return renderGovernorateLinks(activeVenues, section);
+    case 'blog': return renderBlogPreview(section);
+    case 'faq': return renderFaqPreview(section);
+    default: return '';
+  }
 }
 
 // ---------- help center and contact page ----------

@@ -247,6 +247,26 @@ const ENGLISH = {
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
   'مركز المساعدة': 'Help center',
+  'البانر أعلى الصفحة': 'Top banner',
+  'البانر أعلى الصفحة الرئيسية': 'Home page top banner',
+  'الأقسام بالترتيب': 'Sections in order',
+  'تعديل البانر': 'Edit banner',
+  'تعديل النقاط': 'Edit points',
+  'النقاط': 'Points',
+  'يظهر في': 'Shown in',
+  'العدد': 'Count',
+  'الموقع والتطبيق': 'Website and app',
+  'الموقع فقط': 'Website only',
+  'عرض الموقع': 'View website',
+  'عدد العناصر': 'Number of items',
+  'القسم ظاهر': 'Section is shown',
+  'الوصف تحت العنوان (اختياري)': 'Description under the title (optional)',
+  'الوصف بالإنجليزية (اختياري)': 'English description (optional)',
+  'السطر الصغير (اختياري)': 'Small line above (optional)',
+  'الوصف (اتركه فارغًا للنص الافتراضي)': 'Description (leave empty for the default)',
+  'بالإنجليزية (اختياري)': 'In English (optional)',
+  'تم حفظ القسم.': 'Section saved.',
+  'تم حفظ البانر.': 'Banner saved.',
   'اتصل بنا': 'Contact us',
   'الزوار': 'Visitors',
   'صفحة إنشاء الحساب': 'Sign-up page',
@@ -2914,11 +2934,81 @@ function postDialog(id) {
   });
 }
 
+/** What each home section shows, and where (some exist on the website only). */
+const HOME_SECTION_INFO = {
+  ads: ['إعلانات القاعات المدفوعة والمعتمدة.', 'الموقع والتطبيق'],
+  featured: ['القاعات التي علّمتها الإدارة «مميزة»، والمشتركة أولًا.', 'الموقع والتطبيق'],
+  luxury: ['القصور والقاعات التي في اسمها أو مرافقها «فاخر» أو «قصر».', 'الموقع والتطبيق'],
+  offers: ['القاعات التي لديها عرض ساري.', 'الموقع والتطبيق'],
+  newest: ['باقي القاعات المنشورة، الأحدث أولًا. يظهر دائمًا عند البحث.', 'الموقع والتطبيق'],
+  why: ['نقاط «لماذا الحجز من أنس» التي تكتبها.', 'الموقع والتطبيق'],
+  latest: ['آخر القاعات التي نُشرت.', 'الموقع والتطبيق'],
+  governorates: ['روابط صفحات المحافظات /halls.', 'الموقع فقط'],
+  blog: ['أحدث المقالات المنشورة.', 'الموقع والتطبيق'],
+  faq: ['أول الأسئلة الشائعة الظاهرة لكل فئة.', 'الموقع والتطبيق'],
+  trust: ['خطوات الحجز الثلاث.', 'الموقع فقط'],
+};
+
+const homeLayout = () => state.data.homeLayout || { banner: {}, sections: [] };
+const saveHomeLayout = (layout) => api('/api/admin/home-layout', { method: 'PUT', body: layout });
+
 function home() {
+  const layout = homeLayout();
   const items = state.data.homeHighlights || [];
-  return `${head('أقسام الصفحة الرئيسية', '<button class="btn primary" type="button" data-action="edit-highlights">تعديل «لماذا الحجز من أنس»</button>')}
-    ${panel('لماذا الحجز من أنس', `<div class="highlight-grid">${items.map((item) => `<div class="highlight-card"><span class="highlight-icon">${h(HIGHLIGHT_ICON_LABELS[item.icon] || '')}</span><strong>${h(item.title)}</strong><p>${h(item.text)}</p></div>`).join('') || '<p>لا توجد نقاط.</p>'}</div>`)}
-    ${panel('أقسام تتحدث تلقائيًا', `<ul class="plain-list"><li><strong>أحدث الإضافات:</strong> آخر القاعات التي نُشرت.</li><li><strong>تصفح حسب المحافظة:</strong> روابط صفحات المحافظات <bdi>/halls</bdi>.</li><li><strong>من المدونة:</strong> أحدث ٣ مقالات منشورة (يظهر عند وجود مقالات).</li><li><strong>الأسئلة الشائعة:</strong> أول ٥ أسئلة ظاهرة.</li></ul>`)}`;
+  const b = layout.banner || {};
+  const sections = layout.sections || [];
+  return `${head('أقسام الصفحة الرئيسية', '<a class="btn" href="/" target="_blank" rel="noopener">عرض الموقع</a>')}
+    <p class="list-note"><span>رتّب أقسام الصفحة الرئيسية بالأسهم، وأخفِ ما لا تريده، وعدّل العناوين والأعداد. التغيير يظهر في الموقع والتطبيق بعد تحديث الصفحة. الأقسام الفارغة (مثل قاعات بها عروض بلا عروض) لا تظهر حتى لو كانت مفعّلة.</span></p>
+    ${panel('البانر أعلى الصفحة', `<ul class="plain-list"><li><strong>السطر الصغير:</strong> ${h(b.eyebrow || '—')}</li><li><strong>العنوان:</strong> ${h(b.title || '—')}</li><li><strong>الوصف:</strong> ${h(b.subtitle || 'النص الافتراضي')}</li></ul><p>${btn('تعديل البانر', 'edit-home-banner')}</p>`)}
+    ${panel('الأقسام بالترتيب', table(['#', 'القسم', 'المحتوى', 'يظهر في', 'العدد', 'الحالة', ''], sections.map((s, index) => `<tr>
+      <td>${index + 1}</td><td style="white-space:normal"><strong>${h(s.title)}</strong>${s.description ? `<small>${h(s.description)}</small>` : ''}</td>
+      <td style="white-space:normal"><small>${h(HOME_SECTION_INFO[s.key]?.[0] || '')}</small></td><td>${h(HOME_SECTION_INFO[s.key]?.[1] || '')}</td>
+      <td>${s.limit ? h(String(s.limit)) : '—'}</td><td>${s.visible ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
+      <td class="actions">${index ? btn('↑', 'move-home-section', { key: s.key, direction: 'up' }) : ''}${index < sections.length - 1 ? btn('↓', 'move-home-section', { key: s.key, direction: 'down' }) : ''}${btn('تعديل', 'edit-home-section', { key: s.key })}${btn(s.visible ? 'إخفاء' : 'إظهار', 'toggle-home-section', { key: s.key })}${s.key === 'why' ? btn('النقاط', 'edit-highlights') : ''}</td></tr>`)))}
+    ${panel('نقاط «لماذا الحجز من أنس»', `<div class="highlight-grid">${items.map((item) => `<div class="highlight-card"><span class="highlight-icon">${h(HIGHLIGHT_ICON_LABELS[item.icon] || '')}</span><strong>${h(item.title)}</strong><p>${h(item.text)}</p></div>`).join('') || '<p>لا توجد نقاط.</p>'}</div><p>${btn('تعديل النقاط', 'edit-highlights')}</p>`)}`;
+}
+
+function homeSectionDialog(key) {
+  const layout = homeLayout();
+  const s = layout.sections.find((item) => item.key === key);
+  openDialog({
+    title: `تعديل قسم «${s.title}»`,
+    body: `${field({ name: 'title', label: 'العنوان', value: s.title, required: true })}
+      ${field({ name: 'description', label: 'الوصف تحت العنوان (اختياري)', value: s.description })}
+      ${field({ name: 'title_en', label: 'العنوان بالإنجليزية (اختياري)', value: s.title_en })}
+      ${field({ name: 'description_en', label: 'الوصف بالإنجليزية (اختياري)', value: s.description_en })}
+      ${s.limit ? field({ name: 'limit', label: 'عدد العناصر', type: 'number', value: s.limit, min: 1, max: 12, required: true }) : ''}
+      <label class="check"><input type="checkbox" name="visible" ${s.visible ? 'checked' : ''} /> <span>القسم ظاهر</span></label>`,
+    onOpen: (form) => form.querySelectorAll('input[name$="_en"]').forEach((input) => input.setAttribute('dir', 'ltr')),
+    onSubmit: async (form) => {
+      const updated = {
+        ...s, title: String(form.get('title')).trim(), description: String(form.get('description') || '').trim(),
+        title_en: String(form.get('title_en') || '').trim(), description_en: String(form.get('description_en') || '').trim(),
+        visible: form.get('visible') === 'on', limit: s.limit ? Number(form.get('limit')) : 0,
+      };
+      await saveHomeLayout({ ...layout, sections: layout.sections.map((item) => (item.key === key ? updated : item)) });
+      toast('تم حفظ القسم.');
+    },
+  });
+}
+
+function homeBannerDialog() {
+  const layout = homeLayout();
+  const b = layout.banner || {};
+  openDialog({
+    title: 'البانر أعلى الصفحة الرئيسية',
+    body: `${field({ name: 'eyebrow', label: 'السطر الصغير (اختياري)', value: b.eyebrow })}
+      ${field({ name: 'title', label: 'العنوان', value: b.title, required: true })}
+      ${field({ name: 'subtitle', label: 'الوصف (اتركه فارغًا للنص الافتراضي)', type: 'textarea', rows: 2, value: b.subtitle })}
+      <fieldset class="check-group"><legend>بالإنجليزية (اختياري)</legend>
+      ${field({ name: 'eyebrow_en', label: 'Eyebrow', value: b.eyebrow_en })}${field({ name: 'title_en', label: 'Title', value: b.title_en })}${field({ name: 'subtitle_en', label: 'Subtitle', value: b.subtitle_en })}</fieldset>`,
+    onOpen: (form) => form.querySelectorAll('input[name$="_en"]').forEach((input) => input.setAttribute('dir', 'ltr')),
+    onSubmit: async (form) => {
+      const banner = Object.fromEntries(['eyebrow', 'title', 'subtitle', 'eyebrow_en', 'title_en', 'subtitle_en'].map((name) => [name, String(form.get(name) || '').trim()]));
+      await saveHomeLayout({ ...layout, banner });
+      toast('تم حفظ البانر.');
+    },
+  });
 }
 
 function highlightsDialog() {
@@ -3690,6 +3780,22 @@ const handlers = {
   'move-help': ({ id, direction }) => act(() => post(`/api/admin/help-articles/${id}/move`, { direction }), 'تم الترتيب.'),
   'delete-help': ({ id }) => confirmDialog('حذف هذا السؤال من مركز المساعدة نهائيًا؟', () => api(`/api/admin/help-articles/${id}`, { method: 'DELETE' }), 'حذف'),
   'edit-contact': () => contactDialog(),
+  'edit-home-section': ({ key }) => homeSectionDialog(key),
+  'edit-home-banner': () => homeBannerDialog(),
+  'toggle-home-section': ({ key }) => {
+    const layout = homeLayout();
+    const sections = layout.sections.map((item) => (item.key === key ? { ...item, visible: !item.visible } : item));
+    return act(() => saveHomeLayout({ ...layout, sections }), 'تم التحديث.');
+  },
+  'move-home-section': ({ key, direction }) => {
+    const layout = homeLayout();
+    const sections = [...layout.sections];
+    const index = sections.findIndex((item) => item.key === key);
+    const target = index + (direction === 'up' ? -1 : 1);
+    if (target < 0 || target >= sections.length) return undefined;
+    [sections[index], sections[target]] = [sections[target], sections[index]];
+    return act(() => saveHomeLayout({ ...layout, sections }), 'تم الترتيب.');
+  },
   'add-policy-item': () => policyItemDialog(),
   'edit-policy-item': ({ id }) => policyItemDialog(id),
   'toggle-policy-item': ({ id, active }) => act(() => api(`/api/admin/venue-policy-items/${id}`, { method: 'PATCH', body: { active: active === '1' } }), 'تم التحديث.'),

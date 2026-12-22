@@ -324,7 +324,10 @@ class _DiscoverTabState extends State<DiscoverTab> {
         .toList();
     final advertised = {for (final ad in ads) ad['venue_id']};
     final organic = venues.where((venue) => !advertised.contains(venue['id'])).toList();
-    final sections = <Widget>[];
+    // Venue groups by key ('results' when sorted); the admin's layout places them below.
+    final groups = <String, Widget>{};
+    final searching = _activeFilters > 0 || _query.trim().isNotEmpty;
+    bool shown(String key) => homeSection(state, key)['visible'] != false;
     if (_sort.isNotEmpty) {
       organic.sort((a, b) => switch (_sort) {
             'asc' => numberOf(a['price']).compareTo(numberOf(b['price'])),
@@ -334,7 +337,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
             _ => _descending(a, b, ['bookings_count', 'rating']),
           });
       if (organic.isNotEmpty) {
-        sections.add(_section(
+        groups['results'] = _section(
             'نتائج القاعات',
             switch (_sort) {
               'asc' => 'النتائج مرتبة من الأقل سعرًا إلى الأعلى.',
@@ -343,7 +346,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               _ => 'النتائج مرتبة من الأكثر حجزًا على أنس.',
             },
             organic,
-            favorites));
+            favorites);
       }
     } else {
       final used = <dynamic>{};
@@ -355,21 +358,33 @@ class _DiscoverTabState extends State<DiscoverTab> {
 
       final today = isoDate(DateTime.now());
       final luxury = RegExp('قصر|فاخر|فخم|luxury|palace', caseSensitive: false);
-      final groups = [
-        ('قاعات مميزة', 'اختيارات مميزة من إدارة أنس.', take((venue) => venue['is_featured'] == true || venue['is_featured'] == 1)),
-        ('قاعات فاخرة', 'قصور وقاعات بتصنيف فاخر.',
-            take((venue) => luxury.hasMatch([venue['name'], venue['type'], ...(venue['features'] as List? ?? const [])].join(' ')))),
-        ('قاعات بها عروض', 'عروض سارية من أصحاب القاعات.', take((venue) {
-          final expires = text(venue['offer_expires_at']);
-          return text(venue['offer_title']).isNotEmpty && (expires.isEmpty || expires.compareTo(today) >= 0);
-        })),
-        ('أحدث القاعات', 'أحدث القاعات المضافة إلى أنس.',
-            organic.where((venue) => !used.contains(venue['id'])).toList()..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at'])))),
+      // A hidden group takes no venues, so they show in the next one; while searching, "newest" always shows.
+      final picked = [
+        ('featured', shown('featured') ? take((venue) => venue['is_featured'] == true || venue['is_featured'] == 1) : <Map<String, dynamic>>[]),
+        ('luxury', shown('luxury')
+            ? take((venue) => luxury.hasMatch([venue['name'], venue['type'], ...(venue['features'] as List? ?? const [])].join(' ')))
+            : <Map<String, dynamic>>[]),
+        ('offers', shown('offers')
+            ? take((venue) {
+                final expires = text(venue['offer_expires_at']);
+                return text(venue['offer_title']).isNotEmpty && (expires.isEmpty || expires.compareTo(today) >= 0);
+              })
+            : <Map<String, dynamic>>[]),
+        ('newest', shown('newest') || searching
+            ? (organic.where((venue) => !used.contains(venue['id'])).toList()..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at']))))
+            : <Map<String, dynamic>>[]),
       ];
-      for (final (title, detail, items) in groups) {
-        if (items.isNotEmpty) sections.add(_section(title, detail, items, favorites));
+      for (final (key, items) in picked) {
+        final section = homeSection(state, key);
+        if (items.isNotEmpty) groups[key] = _section(homeText(section, 'title'), homeText(section, 'description'), items, favorites);
       }
     }
+    const venueKeys = ['featured', 'luxury', 'offers', 'newest'];
+    final firstVenueKey = homeLayoutSections(state).map((section) => section['key']).firstWhere(venueKeys.contains, orElse: () => 'featured');
+    final banner = state.data['homeLayout'] is Map && (state.data['homeLayout'] as Map)['banner'] is Map
+        ? Map<String, dynamic>.from((state.data['homeLayout'] as Map)['banner'] as Map)
+        : <String, dynamic>{};
+    final bannerEyebrow = banner.containsKey('eyebrow') ? homeText(banner, 'eyebrow') : 'منصة الحجز في عُمان';
     return RefreshIndicator(
       onRefresh: state.reload,
       child: ListView(
@@ -382,12 +397,14 @@ class _DiscoverTabState extends State<DiscoverTab> {
               borderRadius: BorderRadius.circular(20),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Text('منصة الحجز في عُمان', style: TextStyle(color: Color(0xFFE1C186), fontSize: 12, fontWeight: FontWeight.w700)),
+              if (bannerEyebrow.isNotEmpty)
+                Text(bannerEyebrow, style: const TextStyle(color: Color(0xFFE1C186), fontSize: 12, fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
-              const Text('لمناسبتك الحلوة… لقينا لك المكان.',
-                  style: TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, height: 1.4)),
+              Text(homeText(banner, 'title').isEmpty ? 'لمناسبتك الحلوة… لقينا لك المكان.' : homeText(banner, 'title'),
+                  style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, height: 1.4)),
               const SizedBox(height: 4),
-              const Text('ابحث عن القاعة المناسبة حسب الموقع والنوع والسعر.', style: TextStyle(color: Colors.white70)),
+              Text(homeText(banner, 'subtitle').isEmpty ? 'ابحث عن القاعة المناسبة حسب الموقع والنوع والسعر.' : homeText(banner, 'subtitle'),
+                  style: const TextStyle(color: Colors.white70)),
               const SizedBox(height: 14),
               TextField(
                 decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: tr('ابحث باسم القاعة أو المدينة')),
@@ -435,12 +452,21 @@ class _DiscoverTabState extends State<DiscoverTab> {
               ),
             ),
           ],
-          AdCards(state: state, ads: ads, title: 'إعلانات القاعات المعتمدة'),
-          const SizedBox(height: 8),
-          if (venues.isEmpty)
-            const EmptyState('لم نعثر على قاعات بهذه المواصفات', detail: 'عدّل خيارات السعر أو الموقع.', icon: Icons.search_off),
-          ...sections,
-          HomeContentSections(state: state),
+          // Sections in the admin's order. Sorted results and "nothing found" take the place of the first venue group.
+          for (final section in homeLayoutSections(state))
+            if (venueKeys.contains(section['key'])) ...[
+              if (venues.isEmpty && section['key'] == firstVenueKey)
+                const EmptyState('لم نعثر على قاعات بهذه المواصفات', detail: 'عدّل خيارات السعر أو الموقع.', icon: Icons.search_off),
+              if (section['key'] == firstVenueKey && groups['results'] != null) groups['results']!,
+              if (groups[section['key']] != null) groups[section['key']]!,
+            ] else if (section['visible'] != false) ...[
+              if (section['key'] == 'ads') ...[
+                AdCards(state: state, ads: ads, title: homeText(section, 'title')),
+                const SizedBox(height: 8),
+              ] else if (const ['why', 'latest', 'blog', 'faq'].contains(section['key']))
+                HomeContentSection(state: state, section: section),
+            ],
+          const SizedBox(height: 12),
         ],
       ),
     );

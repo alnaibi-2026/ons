@@ -1113,7 +1113,10 @@ function serviceProviderCard(providerId, category, services, index = 0) {
   const provider = serviceProviderInfo(providerId);
   const options = services.filter((service) => service.provider_id === providerId && service.category === category);
   const fromPrice = Math.min(...options.map((service) => Number(service.price)));
-  const cover = provider.images[0];
+  // A picture of one of this section's services first, so a provider in several sections shows the right work in each.
+  const optionIds = new Set(options.map((service) => service.id));
+  const cover = (state.data.providerPortfolio || []).find((item) => item.provider_id === providerId && optionIds.has(item.service_id))?.path
+    || provider.images[0];
   const label = PROVIDER_CATEGORIES.find(([id]) => id === category)?.[1] || category;
   const open = `data-action="service-provider" data-id="${h(providerId)}" data-category="${h(category)}"`;
   const featured = options.some((service) => service.promoted) ? '<span class="featured-tag">مميز</span>' : '';
@@ -1810,9 +1813,9 @@ function matchesVenue(venue) {
   return !term || [venue.name, venue.governorate, venue.city, venue.area, venue.type, venue.owner_id].join(' ').toLocaleLowerCase('ar').includes(term);
 }
 
-function renderCustomerAdSection(ads, title) {
+function renderCustomerAdSection(ads, title, description = 'تظهر هنا الإعلانات المعتمدة والفعّالة فقط.') {
   if (!ads.length) return '';
-  return `<section class="ad-section"><div class="section-heading"><div><h2>${h(title)}</h2><p>تظهر هنا الإعلانات المعتمدة والفعّالة فقط.</p></div></div><div class="ad-grid">${ads.map((ad) => {
+  return `<section class="ad-section"><div class="section-heading"><div><h2>${h(title)}</h2>${description ? `<p>${h(description)}</p>` : ''}</div></div><div class="ad-grid">${ads.map((ad) => {
     const venue = state.data.venues.find((item) => item.id === ad.venue_id);
     if (!venue) return '';
     const currency = state.data.markets.find((market) => market.code === venue.market_code)?.currency_code;
@@ -1830,7 +1833,7 @@ function customerVenueSections(venues, advertisedVenueIds, sortPrice = '') {
       rating: 'النتائج مرتبة من الأعلى تقييمًا.',
       popular: 'النتائج مرتبة من الأكثر حجزًا على أنس.',
     }[sortPrice] || '';
-    return organicVenues.length ? [{ title: 'نتائج القاعات', description, venues: organicVenues }] : [];
+    return organicVenues.length ? [{ key: 'results', title: 'نتائج القاعات', description, venues: organicVenues }] : [];
   }
   const usedVenueIds = new Set();
   const take = (matches) => {
@@ -1838,23 +1841,24 @@ function customerVenueSections(venues, advertisedVenueIds, sortPrice = '') {
     section.forEach((venue) => usedVenueIds.add(venue.id));
     return section;
   };
+  // A group the admin hid takes no venues, so they show in the next group instead. During a search the
+  // last group ("newest") always shows, so no result is left out.
+  const shown = (key) => homeSection(key).visible !== false;
+  const group = (key, venuesOf) => ({ key, title: homeText(homeSection(key), 'title'), description: homeText(homeSection(key), 'description'), venues: venuesOf() });
   // Venues with a running subscription come first among the featured ones.
-  const featured = take((venue) => venue.is_featured).sort((a, b) => Number(Boolean(b.promoted)) - Number(Boolean(a.promoted)));
-  const luxury = take((venue) => /قصر|فاخر|فخم|luxury|palace/i.test(
+  const featured = group('featured', () => (shown('featured') ? take((venue) => venue.is_featured) : [])
+    .sort((a, b) => Number(Boolean(b.promoted)) - Number(Boolean(a.promoted))));
+  const luxury = group('luxury', () => (shown('luxury') ? take((venue) => /قصر|فاخر|فخم|luxury|palace/i.test(
     [venue.name, venue.type, ...(venue.features || [])].join(' '),
-  ));
-  const offers = take((venue) => venue.offer_title
-    && (!venue.offer_expires_at || venue.offer_expires_at >= localFutureDate(0)));
-  const newest = organicVenues
+  )) : []));
+  const offers = group('offers', () => (shown('offers') ? take((venue) => venue.offer_title
+    && (!venue.offer_expires_at || venue.offer_expires_at >= localFutureDate(0))) : []));
+  const searching = state.discoveryResultIds !== null;
+  const newest = group('newest', () => (shown('newest') || searching ? organicVenues
     .filter((venue) => !usedVenueIds.has(venue.id))
-    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) : []));
 
-  return [
-    { title: 'قاعات مميزة', description: 'اختيارات مميزة من إدارة أنس.', venues: featured },
-    { title: 'قاعات فاخرة', description: 'قصور وقاعات بتصنيف فاخر.', venues: luxury },
-    { title: 'قاعات بها عروض', description: 'عروض سارية من أصحاب القاعات.', venues: offers },
-    { title: 'أحدث القاعات', description: 'أحدث القاعات المضافة إلى أنس.', venues: newest },
-  ].filter((section) => section.venues.length);
+  return [featured, luxury, offers, newest].filter((section) => section.venues.length);
 }
 
 function renderCustomerVenueSection({ title, description, venues }) {
@@ -1915,7 +1919,9 @@ function renderCustomerDiscovery() {
   const comparisonBar = state.compareVenueIds.length
     ? `<section class="comparison-bar"><div><strong>مقارنة القاعات</strong><span>${number(state.compareVenueIds.length)} من ٣ مختارة · اختر قاعتين على الأقل</span></div><button class="button button-primary button-small" data-action="compare-venues" ${state.compareVenueIds.length < 2 ? 'disabled' : ''}>عرض المقارنة</button><button class="panel-link" data-action="clear-comparison">مسح الاختيارات</button></section>`
     : '';
-  const searchForm = `<section class="customer-banner"><div class="customer-banner-copy"><span class="eyebrow" style="color:#e1c186">منصة الحجز في عُمان</span><h1>لمناسبتك الحلوة… لقينا لك المكان.</h1><p>ابحث عن قاعات متاحة في يوم واحد على الأقل ضمن الفترة التي تحددها.</p></div><form class="banner-search" id="venue-search-form">
+  const banner = state.data.homeLayout?.banner || {};
+  const bannerEyebrow = banner.eyebrow === undefined ? 'منصة الحجز في عُمان' : homeText(banner, 'eyebrow');
+  const searchForm = `<section class="customer-banner"><div class="customer-banner-copy">${bannerEyebrow ? `<span class="eyebrow" style="color:#e1c186">${h(bannerEyebrow)}</span>` : ''}<h1>${h(homeText(banner, 'title') || 'لمناسبتك الحلوة… لقينا لك المكان.')}</h1><p>${h(homeText(banner, 'subtitle') || 'ابحث عن قاعات متاحة في يوم واحد على الأقل ضمن الفترة التي تحددها.')}</p></div><form class="banner-search" id="venue-search-form">
     <label><span>المحافظة</span><select id="governorate-search"><option value="">كل المحافظات</option>${governorates.map((item) => `<option value="${h(item)}" ${filters.governorate === item ? 'selected' : ''}>${h(item)}</option>`).join('')}</select></label>
     <label><span>الولاية</span><select id="city-search">${wilayaOptions('OM', filters.governorate, filters.city, 'كل الولايات')}</select></label>
     <label><span>نوع القاعة</span><select id="type-search"><option value="">كل القاعات</option>${types.map((type) => `<option value="${h(type)}" ${filters.type === type ? 'selected' : ''}>${h(type)}</option>`).join('')}</select></label>
@@ -1929,9 +1935,27 @@ function renderCustomerDiscovery() {
     <button class="button button-soft" type="button" data-action="venues-map">عرض على الخريطة</button>
   </form></section>`;
   const emptyResults = '<article class="panel empty-state"><span>⌕</span><strong>لم نعثر على قاعات بهذه المواصفات</strong><p>عدّل خيارات السعر أو الموقع أو التاريخ.</p></article>';
-  const venueSectionsMarkup = venueSections.map(renderCustomerVenueSection).join('');
-  const results = venues.length ? venueSectionsMarkup : emptyResults;
-  return `${searchForm}${renderCustomerAdSection(ads, 'إعلانات القاعات المعتمدة')}${comparisonBar}${results}${renderHomeSections(activeVenues, advertisedVenueIds)}<article class="panel" style="margin-top:16px"><div class="panel-header"><div class="panel-heading"><h2>كيف تحجز بثقة؟</h2><p>بيانات التوفر والدفع يتحقق منها الخادم</p></div></div><div class="activity-list"><div class="activity-item"><span class="activity-icon">1</span><span class="activity-text"><strong>أرسل طلب الحجز</strong><small>يُتحقق من السعة والموعد قبل حفظ الطلب.</small></span></div><div class="activity-item"><span class="activity-icon gold">2</span><span class="activity-text"><strong>انتظر موافقة القاعة</strong><small>لا يمكن الدفع قبل موافقة صاحب القاعه.</small></span></div><div class="activity-item"><span class="activity-icon">3</span><span class="activity-text"><strong>${paymentText('أكمل الدفع التجريبي', 'أكمل الدفع')}</strong><small>${paymentText('هذه النسخة لا تخصم أموالًا حقيقية.', 'بالبطاقة عبر صفحة ثواني الآمنة.')}</small></span></div></div></article>`;
+  // Sections in the admin's order. Sorted results, and "nothing found", take the place of the first venue group.
+  const venueKeys = ['featured', 'luxury', 'offers', 'newest'];
+  const layout = homeLayoutSections();
+  const firstVenueKey = layout.find((section) => venueKeys.includes(section.key))?.key;
+  const body = layout.map((section) => {
+    if (venueKeys.includes(section.key)) {
+      if (!venues.length) return section.key === firstVenueKey ? emptyResults : '';
+      const results = venueSections.filter((item) => item.key === section.key || (item.key === 'results' && section.key === firstVenueKey));
+      return results.map(renderCustomerVenueSection).join('');
+    }
+    // The comparison bar stays just under the ads, even when the admin hides them.
+    if (section.key === 'ads') return `${section.visible === false ? '' : renderCustomerAdSection(ads, homeText(section, 'title'), homeText(section, 'description'))}${comparisonBar}`;
+    if (section.visible === false) return '';
+    if (section.key === 'trust') return trustPanel(section);
+    return renderHomeSection(section, activeVenues, advertisedVenueIds);
+  }).join('');
+  return `${searchForm}${body}`;
+}
+
+function trustPanel(section) {
+  return `<article class="panel" style="margin-top:16px"><div class="panel-header"><div class="panel-heading"><h2>${h(homeText(section, 'title'))}</h2>${homeText(section, 'description') ? `<p>${h(homeText(section, 'description'))}</p>` : ''}</div></div><div class="activity-list"><div class="activity-item"><span class="activity-icon">1</span><span class="activity-text"><strong>أرسل طلب الحجز</strong><small>يُتحقق من السعة والموعد قبل حفظ الطلب.</small></span></div><div class="activity-item"><span class="activity-icon gold">2</span><span class="activity-text"><strong>انتظر موافقة القاعة</strong><small>لا يمكن الدفع قبل موافقة صاحب القاعه.</small></span></div><div class="activity-item"><span class="activity-icon">3</span><span class="activity-text"><strong>${paymentText('أكمل الدفع التجريبي', 'أكمل الدفع')}</strong><small>${paymentText('هذه النسخة لا تخصم أموالًا حقيقية.', 'بالبطاقة عبر صفحة ثواني الآمنة.')}</small></span></div></div></article>`;
 }
 
 function renderCustomerBookings() {

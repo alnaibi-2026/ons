@@ -42,20 +42,63 @@ Widget _heading(String title, {String detail = '', VoidCallback? onMore, String 
     );
 
 /// The content sections at the bottom of the search tab: why Ons, latest venues, blog and questions.
-class HomeContentSections extends StatelessWidget {
-  const HomeContentSections({super.key, required this.state});
+/// The home page sections in the default order; the admin reorders, renames and hides them.
+const _homeDefaults = <(String, String, String, int)>[
+  ('ads', 'إعلانات القاعات المعتمدة', 'تظهر هنا الإعلانات المعتمدة والفعّالة فقط.', 0),
+  ('featured', 'قاعات مميزة', 'اختيارات مميزة من إدارة أنس.', 0),
+  ('luxury', 'قاعات فاخرة', 'قصور وقاعات بتصنيف فاخر.', 0),
+  ('offers', 'قاعات بها عروض', 'عروض سارية من أصحاب القاعات.', 0),
+  ('newest', 'أحدث القاعات', 'أحدث القاعات المضافة إلى أنس.', 0),
+  ('why', 'لماذا الحجز من أنس؟', '', 0),
+  ('latest', 'أحدث الإضافات', 'قاعات انضمت مؤخرًا إلى أنس.', 4),
+  ('governorates', 'تصفح حسب المحافظة', 'قاعات كل محافظة في صفحة واحدة.', 0),
+  ('blog', 'من المدونة', 'نصائح لتنظيم مناسبتك.', 3),
+  ('faq', 'الأسئلة الشائعة', '', 5),
+  ('trust', 'كيف تحجز بثقة؟', '', 0),
+];
+
+/// The home sections as the admin arranged them (admin → home page sections).
+List<Map<String, dynamic>> homeLayoutSections(AppState state) {
+  final layout = state.data['homeLayout'];
+  final saved = layout is Map ? listOf(layout['sections']) : <Map<String, dynamic>>[];
+  if (saved.isNotEmpty) return saved;
+  return [
+    for (final (key, title, description, limit) in _homeDefaults)
+      {'key': key, 'visible': true, 'title': title, 'description': description, 'limit': limit},
+  ];
+}
+
+Map<String, dynamic> homeSection(AppState state, String key) =>
+    homeLayoutSections(state).firstWhere((section) => section['key'] == key, orElse: () => {'key': key, 'visible': true, 'title': '', 'description': ''});
+
+/// The admin's text, in English when English is chosen and the admin wrote it.
+String homeText(Map? item, String field) {
+  final english = text(item?['${field}_en']);
+  return isEnglish && english.isNotEmpty ? english : text(item?[field]);
+}
+
+/// One content section of the home page (why, latest, blog or faq); venue lists are drawn by the discovery page.
+class HomeContentSection extends StatelessWidget {
+  const HomeContentSection({super.key, required this.state, required this.section});
 
   final AppState state;
+  final Map<String, dynamic> section;
 
   @override
   Widget build(BuildContext context) {
-    final highlights = listOf(state.data['homeHighlights']);
-    final latest = [...state.activeVenues]..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at'])));
-    final posts = _posts(state).take(3).toList();
-    final faqs = _faqs(state).take(4).toList();
+    final key = text(section['key']);
+    final limit = (section['limit'] as num?)?.toInt() ?? 0;
+    final title = homeText(section, 'title');
+    final detail = homeText(section, 'description');
+    final highlights = key == 'why' ? listOf(state.data['homeHighlights']) : <Map<String, dynamic>>[];
+    final latest = key == 'latest'
+        ? ([...state.activeVenues]..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at'])))).take(limit > 0 ? limit : 6).toList()
+        : <Map<String, dynamic>>[];
+    final posts = key == 'blog' ? _posts(state).take(limit > 0 ? limit : 3).toList() : <Map<String, dynamic>>[];
+    final faqs = key == 'faq' ? _faqs(state).take(limit > 0 ? limit : 4).toList() : <Map<String, dynamic>>[];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (highlights.isNotEmpty) ...[
-        _heading('لماذا الحجز من أنس؟'),
+        _heading(title, detail: detail),
         LayoutBuilder(
           builder: (context, constraints) {
             final width = (constraints.maxWidth - 10) / 2;
@@ -84,12 +127,12 @@ class HomeContentSections extends StatelessWidget {
         ),
       ],
       if (latest.isNotEmpty) ...[
-        _heading('أحدث الإضافات', detail: 'قاعات انضمت مؤخرًا إلى أنس.'),
+        _heading(title, detail: detail),
         SizedBox(
           height: 196,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            itemCount: latest.take(6).length,
+            itemCount: latest.length,
             separatorBuilder: (context, index) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
               final venue = latest[index];
@@ -119,17 +162,16 @@ class HomeContentSections extends StatelessWidget {
         ),
       ],
       if (posts.isNotEmpty) ...[
-        _heading('من المدونة',
-            detail: 'نصائح لتنظيم مناسبتك.',
+        _heading(title,
+            detail: detail,
             more: 'كل المقالات',
             onMore: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BlogListPage(state: state)))),
         for (final post in posts) _PostTile(state: state, post: post),
       ],
       if (faqs.isNotEmpty) ...[
-        _heading('الأسئلة الشائعة', more: 'كل الأسئلة', onMore: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FaqPage(state: state)))),
+        _heading(title, detail: detail, more: 'كل الأسئلة', onMore: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FaqPage(state: state)))),
         for (final item in faqs) _FaqTile(item),
       ],
-      const SizedBox(height: 12),
     ]);
   }
 }

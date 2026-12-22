@@ -1,4 +1,10 @@
+import { statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { HttpError } from './http-error.js';
+
+/** Drawn sample pictures served from /samples (marked "صورة تجريبية"); JPEG so the app can show them too. */
+export const SAMPLE_IMAGES = [...Array.from({ length: 10 }, (_, index) => `venue-${index + 1}.jpg`), ...Array.from({ length: 10 }, (_, index) => `service-${index + 1}.jpg`)];
+const sampleSize = (name) => { try { return statSync(fileURLToPath(new URL(`./samples/${name}`, import.meta.url))).size; } catch { return 1; } };
 
 /**
  * Sample venues and services for trying the site and the app before the real launch.
@@ -98,7 +104,7 @@ export function createTestData({ db, getNow, transaction, passwordHash, nextVenu
       const fallbackType = [...types][0] || 'قاعة مناسبات';
       const insertVenue = db.prepare(`INSERT INTO venues(id,venue_number,governorate,name,city,area,capacity,price,type,features,packages,
           market_code,owner_id,status,image_path,policies,bank_name,bank_account_name,bank_iban,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,'OM',?,'active','/hall-hero.svg',?,?,?,?,?,?)`);
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,'OM',?,'active',?,?,?,?,?,?,?)`);
       const venueIds = VENUES.map(([name, governorate, city, area, capacity, price, type], index) => {
         const id = `test-venue-${randomId(6)}`;
         insertVenue.run(id, nextVenueNumber(db), governorate, `${TAG} ${name}`, city, area, capacity, price, types.has(type) ? type : fallbackType,
@@ -107,7 +113,7 @@ export function createTestData({ db, getNow, transaction, passwordHash, nextVenu
             { name: 'الباقة الأساسية', price, includes: ['القاعة', 'الكراسي والطاولات'] },
             { name: 'الباقة الكاملة', price: price + 150, includes: ['القاعة', 'الكوشة', 'الضيافة'] },
           ]),
-          ownerId, 'قاعة تجريبية لاختبار الموقع قبل الإطلاق، وأي حجز عليها للتجربة فقط.',
+          ownerId, `/samples/venue-${index + 1}.jpg`, 'قاعة تجريبية لاختبار الموقع قبل الإطلاق، وأي حجز عليها للتجربة فقط.',
           'بنك تجريبي', 'حساب تجريبي', 'OM00TEST0000000000000001', timestamp, timestamp);
         return id;
       });
@@ -120,9 +126,14 @@ export function createTestData({ db, getNow, transaction, passwordHash, nextVenu
         .run(providerId, 'مقدم خدمات تجريبي لاختبار الموقع قبل الإطلاق.', '[]', timestamp);
       const insertService = db.prepare(`INSERT INTO provider_services(id,provider_id,category,name,description,vehicle_type,decoration_package,price,
           start,end,cancellation_policy,cancellation_days,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'16:00','23:00','deadline',3,1,?,?)`);
-      const serviceIds = SERVICES.map(([category, name, description, price, vehicle = '', decoration = '']) => {
+      // Each service gets its own approved picture in the provider's portfolio.
+      const insertPicture = db.prepare(`INSERT INTO provider_portfolio_media(id,provider_id,service_id,name,path,mime_type,size,status,created_at,reviewed_at)
+        VALUES(?,?,?,?,?,'image/jpeg',?,'approved',?,?)`);
+      const serviceIds = SERVICES.map(([category, name, description, price, vehicle = '', decoration = ''], index) => {
         const id = `test-service-${randomId(6)}`;
         insertService.run(id, providerId, category, `${TAG} ${name}`, description, vehicle, decoration, price, timestamp, timestamp);
+        const picture = `service-${index + 1}.jpg`;
+        insertPicture.run(`test-media-${randomId(6)}`, providerId, id, picture, `/samples/${picture}`, sampleSize(picture), timestamp, timestamp);
         return id;
       });
 

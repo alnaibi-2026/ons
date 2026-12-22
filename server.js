@@ -23,7 +23,7 @@ import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
 import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
-import { createTestData } from './test-data.js';
+import { createTestData, SAMPLE_IMAGES } from './test-data.js';
 import { AUDIENCES as PUSH_AUDIENCES, createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
 import { createFirebasePush } from './firebase-push.js';
 
@@ -1841,6 +1841,7 @@ function renderStaticFile(res, pathname, host = '') {
     '/hall-hero.svg': ['hall-hero.svg', 'image/svg+xml; charset=utf-8'],
     '/ons-logo.jpg': ['ons-logo.jpg', 'image/jpeg'],
     '/ons-logo-transparent.png': ['ons-logo-transparent.png', 'image/png'],
+    ...Object.fromEntries(SAMPLE_IMAGES.map((name) => [`/samples/${name}`, [`samples/${name}`, 'image/jpeg']])),
     '/OneSignalSDKWorker.js': ['OneSignalSDKWorker.js', 'application/javascript; charset=utf-8'],
   };
   // With RIWAQ_ADMIN_HOST set, the panel lives only on that host (served at "/");

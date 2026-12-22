@@ -134,6 +134,12 @@ class ServiceProviderCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = ServiceProvider.of(state, providerId);
     final from = options.map((service) => numberOf(service['price'])).reduce((a, b) => a < b ? a : b);
+    // A picture of one of this section's services first, so a provider in several sections shows the right work in each.
+    final optionIds = {for (final service in options) text(service['id'])};
+    final sectionPicture = listOf(state.data['providerPortfolio'])
+        .where((item) => text(item['provider_id']) == providerId && optionIds.contains(text(item['service_id'])))
+        .map((item) => text(item['path']))
+        .firstOrNull;
     return Card(
       key: ValueKey('service-provider-$providerId-$category'),
       clipBehavior: Clip.antiAlias,
@@ -144,7 +150,7 @@ class ServiceProviderCard extends StatelessWidget {
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Stack(children: [
-            NetImage(state.api, provider.images.firstOrNull),
+            NetImage(state.api, sectionPicture ?? provider.images.firstOrNull),
             // A provider with a running subscription for one of these services is featured.
             if (options.any((service) => service['promoted'] == true))
               PositionedDirectional(

@@ -180,10 +180,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('قاعة اللؤلؤة'), findsOneWidget);
     expect(find.text('تأكيد فوري'), findsOneWidget);
+    // Each home section is its own item in the list, built as it scrolls into view.
+    await tester.scrollUntilVisible(find.text('لماذا الحجز من أنس؟'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('أحدث الإضافات'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('كيف تختار القاعة؟'), 300, scrollable: find.byType(Scrollable).first);
     await tester.scrollUntilVisible(find.text('كيف أحجز قاعة عبر أنس؟'), 300, scrollable: find.byType(Scrollable).first);
-    expect(find.text('لماذا الحجز من أنس؟'), findsOneWidget);
-    expect(find.text('أحدث الإضافات'), findsOneWidget);
-    expect(find.text('كيف تختار القاعة؟'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('منصة الحجز في عُمان'), -300, scrollable: find.byType(Scrollable).first);
     expect(find.text('حجوزاتي'), findsOneWidget);
     expect(find.text('الإعدادات'), findsOneWidget);

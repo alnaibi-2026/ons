@@ -38,6 +38,43 @@ const DEFAULT_HELP = [
 
 const DEFAULT_CONTACT = { emails: [], phones: [], whatsapp: '', address: '', hours: '', form: true };
 
+/**
+ * The home page sections in their default order: key, title, description, and how many items it
+ * shows (0 = not a list the admin sizes). "trust" and "governorates" exist on the website only.
+ */
+export const HOME_SECTIONS = [
+  ['ads', 'إعلانات القاعات المعتمدة', 'تظهر هنا الإعلانات المعتمدة والفعّالة فقط.', 0],
+  ['featured', 'قاعات مميزة', 'اختيارات مميزة من إدارة أنس.', 0],
+  ['luxury', 'قاعات فاخرة', 'قصور وقاعات بتصنيف فاخر.', 0],
+  ['offers', 'قاعات بها عروض', 'عروض سارية من أصحاب القاعات.', 0],
+  ['newest', 'أحدث القاعات', 'أحدث القاعات المضافة إلى أنس.', 0],
+  ['why', 'لماذا الحجز من أنس؟', '', 0],
+  ['latest', 'أحدث الإضافات', 'قاعات انضمت مؤخرًا إلى أنس.', 4],
+  ['governorates', 'تصفح حسب المحافظة', 'قاعات كل محافظة في صفحة واحدة.', 0],
+  ['blog', 'من المدونة', 'نصائح لتنظيم مناسبتك.', 3],
+  ['faq', 'الأسئلة الشائعة', '', 5],
+  ['trust', 'كيف تحجز بثقة؟', 'بيانات التوفر والدفع يتحقق منها الخادم', 0],
+];
+const DEFAULT_BANNER = { eyebrow: 'منصة الحجز في عُمان', title: 'لمناسبتك الحلوة… لقينا لك المكان.', subtitle: '', eyebrow_en: '', title_en: '', subtitle_en: '' };
+
+/** The home page as the admin arranged it; sections the admin never saw are added in their default place. */
+export function loadHomeLayout(db) {
+  const row = db.prepare("SELECT value FROM site_info WHERE key='home'").get();
+  const saved = row ? parse(row.value, {}) : {};
+  const savedSections = Array.isArray(saved.sections) ? saved.sections : [];
+  const defaults = Object.fromEntries(HOME_SECTIONS.map(([key, title, description, limit]) => [key, {
+    key, visible: true, title, description, title_en: '', description_en: '', limit,
+  }]));
+  const sections = savedSections.filter((item) => defaults[item?.key]).map((item) => ({ ...defaults[item.key], ...item, limit: defaults[item.key].limit ? item.limit : 0 }));
+  HOME_SECTIONS.forEach(([key], index) => {
+    if (sections.some((item) => item.key === key)) return;
+    const before = HOME_SECTIONS.slice(0, index).map(([previous]) => previous);
+    const after = sections.findLastIndex((item) => before.includes(item.key));
+    sections.splice(after + 1, 0, defaults[key]);
+  });
+  return { banner: { ...DEFAULT_BANNER, ...(saved.banner || {}) }, sections };
+}
+
 const parse = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
 const list = (text) => { const value = parse(text, []); return Array.isArray(value) ? value : []; };
 
@@ -180,7 +217,7 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
   };
 
   function bootstrap(user) {
-    return { helpArticles: helpArticles(user), contactInfo: loadContactInfo(db) };
+    return { helpArticles: helpArticles(user), contactInfo: loadContactInfo(db), homeLayout: loadHomeLayout(db) };
   }
 
   function readLegalMeta(body) {
@@ -229,6 +266,30 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
     };
   }
 
+  function readHomeLayout(body) {
+    failIf(!body || !Array.isArray(body.sections) || !body.banner || typeof body.banner !== 'object', 400, 'بيانات الصفحة الرئيسية غير صالحة.', 'invalid_home');
+    const keys = HOME_SECTIONS.map(([key]) => key);
+    failIf(body.sections.length !== keys.length || keys.some((key) => body.sections.filter((item) => item?.key === key).length !== 1),
+      400, 'يجب أن تحتوي القائمة على كل الأقسام مرة واحدة.', 'invalid_home');
+    const limits = Object.fromEntries(HOME_SECTIONS.map(([key, , , limit]) => [key, limit]));
+    const sections = body.sections.map((item) => {
+      const limit = Number(item.limit);
+      failIf(limits[item.key] && (!Number.isInteger(limit) || limit < 1 || limit > 12), 400, 'عدد العناصر في القسم من ١ إلى ١٢.', 'invalid_home');
+      return {
+        key: item.key,
+        visible: item.visible !== false,
+        title: text(item.title, 'عنوان القسم', { min: 2, max: 80 }),
+        description: text(item.description ?? '', 'وصف القسم', { min: 0, max: 200 }),
+        title_en: text(item.title_en ?? '', 'العنوان بالإنجليزية', { min: 0, max: 80 }),
+        description_en: text(item.description_en ?? '', 'الوصف بالإنجليزية', { min: 0, max: 200 }),
+        limit: limits[item.key] ? limit : 0,
+      };
+    });
+    const banner = Object.fromEntries(Object.keys(DEFAULT_BANNER).map((key) => [key,
+      text(body.banner[key] ?? '', 'نص البانر', { min: key === 'title' ? 5 : 0, max: key.startsWith('subtitle') ? 200 : 100 })]));
+    return { banner, sections };
+  }
+
   function move(table, idColumn, id, direction) {
     failIf(!['up', 'down'].includes(direction), 400, 'اتجاه الترتيب غير صالح.', 'invalid_direction');
     const order = db.prepare(`SELECT ${idColumn} AS id FROM ${table} ORDER BY position,created_at`).all().map((item) => item.id);
@@ -240,7 +301,8 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
 
   /** Handles the admin routes for these pages; returns the response, or undefined when the route is not ours. */
   async function handle({ method, pathname, user, readBody }) {
-    if (!pathname.startsWith('/api/admin/legal-documents') && !pathname.startsWith('/api/admin/help-articles') && pathname !== '/api/admin/contact-info') return undefined;
+    if (!pathname.startsWith('/api/admin/legal-documents') && !pathname.startsWith('/api/admin/help-articles')
+      && pathname !== '/api/admin/contact-info' && pathname !== '/api/admin/home-layout') return undefined;
     failIf(user.role !== 'admin', 403, 'هذا الإجراء للإدارة فقط.', 'forbidden');
 
     if (method === 'POST' && pathname === '/api/admin/legal-documents') {
@@ -307,6 +369,13 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       }
     }
 
+    if (method === 'PUT' && pathname === '/api/admin/home-layout') {
+      const layout = readHomeLayout(await readBody());
+      db.prepare(`INSERT INTO site_info(key,value,updated_at) VALUES('home',?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(JSON.stringify(layout), now());
+      audit(db, user.id, 'تحديث ترتيب أقسام الصفحة الرئيسية');
+      return { status: 200, body: { homeLayout: loadHomeLayout(db) } };
+    }
     if (method === 'PUT' && pathname === '/api/admin/contact-info') {
       const contact = readContact(await readBody());
       db.prepare(`INSERT INTO site_info(key,value,updated_at) VALUES('contact',?,?)

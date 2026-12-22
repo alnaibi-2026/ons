@@ -1332,3 +1332,29 @@ test('questions and help articles are shown only to the groups the admin ticks, 
   assert.doesNotMatch(page, /أرسل رسالة/);
   assert.ok((await (await fetch(`${f.baseUrl}/sitemap.xml`)).text()).includes('/contact</loc>'));
 });
+
+test('the admin arranges the home page sections and banner', async (t) => {
+  const f = await setup(t);
+  const guest = async () => (await (await fetch(`${f.baseUrl}/api/bootstrap`, { headers: { 'x-ons-guest': '1' } })).json()).homeLayout;
+  const layout = await guest();
+  assert.equal(layout.sections[0].key, 'ads');
+  assert.equal(layout.sections.find((item) => item.key === 'blog').limit, 3);
+  assert.equal(layout.banner.title, 'لمناسبتك الحلوة… لقينا لك المكان.');
+
+  const sections = [...layout.sections].reverse().map((item) => (item.key === 'luxury' ? { ...item, visible: false }
+    : item.key === 'faq' ? { ...item, title: 'أسئلتكم', limit: 2 } : item));
+  const saved = await f.admin('/api/admin/home-layout', { banner: { ...layout.banner, title: 'احجز قاعتك بسهولة' }, sections }, 'PUT');
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const after = await guest();
+  assert.equal(after.sections[0].key, 'trust');
+  assert.equal(after.sections.find((item) => item.key === 'luxury').visible, false);
+  assert.deepEqual(after.sections.find((item) => item.key === 'faq'), { ...layout.sections.find((item) => item.key === 'faq'), title: 'أسئلتكم', limit: 2 });
+  assert.equal(after.banner.title, 'احجز قاعتك بسهولة');
+
+  // Every section once, sensible counts and titles; only the admin may save.
+  assert.equal((await f.admin('/api/admin/home-layout', { banner: layout.banner, sections: sections.slice(1) }, 'PUT')).status, 400);
+  assert.equal((await f.admin('/api/admin/home-layout', { banner: layout.banner, sections: sections.map((item) => (item.key === 'blog' ? { ...item, limit: 50 } : item)) }, 'PUT')).status, 400);
+  assert.equal((await f.admin('/api/admin/home-layout', { banner: { ...layout.banner, title: '' }, sections }, 'PUT')).status, 400);
+  const customer = await f.register('home-customer@example.test', 'customer');
+  assert.equal((await customer.request('/api/admin/home-layout', { banner: layout.banner, sections }, 'PUT')).status, 403);
+});
