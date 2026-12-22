@@ -11,6 +11,7 @@ import 'venue_detail.dart';
 import 'format.dart';
 import 'map_view.dart';
 import 'service_directory.dart';
+import 'venue_carousel.dart';
 import 'widgets.dart';
 
 /// Guests can look around; booking and favourites need an account, as on the website.
@@ -218,8 +219,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
                 icon: const Icon(Icons.date_range),
                 label: Text(dates == null ? 'تاريخ الحجز: أي تاريخ' : 'من ${isoDate(dates!.start)} إلى ${isoDate(dates!.end)}'),
               ),
-              if (dates != null)
-                TextButton(onPressed: () => setSheet(() => dates = null), child: const Text('إلغاء التاريخ')),
+              if (dates != null) TextButton(onPressed: () => setSheet(() => dates = null), child: const Text('إلغاء التاريخ')),
               const Text('تظهر القاعات المتاحة في يوم واحد على الأقل ضمن الفترة التي تحددها.', style: TextStyle(color: muted, fontSize: 12)),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
@@ -282,18 +282,26 @@ class _DiscoverTabState extends State<DiscoverTab> {
     });
   }
 
-  Widget _section(String title, String detail, List<Map<String, dynamic>> venues, Set<String> favorites) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const SizedBox(height: 8),
-        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: ink)),
-        Text(detail, style: const TextStyle(color: muted, fontSize: 12)),
-        const SizedBox(height: 10),
-        for (final venue in venues)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: VenueCard(state: state, venue: venue, favorite: favorites.contains(venue['id'])),
+  // Home groups slide sideways on their own; sorted results stay a list to read down.
+  Widget _section(String title, String detail, List<Map<String, dynamic>> venues, Set<String> favorites, {bool strip = true}) => FadeSlideIn(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SectionHeader(
+            title: title,
+            detail: detail,
+            onMore: strip && venues.length > 1
+                ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => VenueGroupPage(state: state, title: title, venues: venues)))
+                : null,
           ),
-      ]);
+          if (strip)
+            VenueCarousel(state: state, venues: venues)
+          else
+            for (final venue in venues)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: VenueCard(state: state, venue: venue, favorite: favorites.contains(venue['id'])),
+              ),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -319,9 +327,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
       return '${venue['name']} ${venue['city']} ${venue['governorate']} ${venue['type']}'.toLowerCase().contains(query);
     }).toList();
     final visible = {for (final venue in venues) venue['id']};
-    final ads = state.ads
-        .where((ad) => visible.contains(ad['venue_id']) && (ad['placement'] == 'search_top' || ad['placement'] == 'search_inline'))
-        .toList();
+    final ads = state.ads.where((ad) => visible.contains(ad['venue_id']) && (ad['placement'] == 'search_top' || ad['placement'] == 'search_inline')).toList();
     final advertised = {for (final ad in ads) ad['venue_id']};
     final organic = venues.where((venue) => !advertised.contains(venue['id'])).toList();
     // Venue groups by key ('results' when sorted); the admin's layout places them below.
@@ -346,7 +352,8 @@ class _DiscoverTabState extends State<DiscoverTab> {
               _ => 'النتائج مرتبة من الأكثر حجزًا على أنس.',
             },
             organic,
-            favorites);
+            favorites,
+            strip: false);
       }
     } else {
       final used = <dynamic>{};
@@ -361,18 +368,27 @@ class _DiscoverTabState extends State<DiscoverTab> {
       // A hidden group takes no venues, so they show in the next one; while searching, "newest" always shows.
       final picked = [
         ('featured', shown('featured') ? take((venue) => venue['is_featured'] == true || venue['is_featured'] == 1) : <Map<String, dynamic>>[]),
-        ('luxury', shown('luxury')
-            ? take((venue) => luxury.hasMatch([venue['name'], venue['type'], ...(venue['features'] as List? ?? const [])].join(' ')))
-            : <Map<String, dynamic>>[]),
-        ('offers', shown('offers')
-            ? take((venue) {
-                final expires = text(venue['offer_expires_at']);
-                return text(venue['offer_title']).isNotEmpty && (expires.isEmpty || expires.compareTo(today) >= 0);
-              })
-            : <Map<String, dynamic>>[]),
-        ('newest', shown('newest') || searching
-            ? (organic.where((venue) => !used.contains(venue['id'])).toList()..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at']))))
-            : <Map<String, dynamic>>[]),
+        (
+          'luxury',
+          shown('luxury')
+              ? take((venue) => luxury.hasMatch([venue['name'], venue['type'], ...(venue['features'] as List? ?? const [])].join(' ')))
+              : <Map<String, dynamic>>[]
+        ),
+        (
+          'offers',
+          shown('offers')
+              ? take((venue) {
+                  final expires = text(venue['offer_expires_at']);
+                  return text(venue['offer_title']).isNotEmpty && (expires.isEmpty || expires.compareTo(today) >= 0);
+                })
+              : <Map<String, dynamic>>[]
+        ),
+        (
+          'newest',
+          shown('newest') || searching
+              ? (organic.where((venue) => !used.contains(venue['id'])).toList()..sort((a, b) => text(b['created_at']).compareTo(text(a['created_at']))))
+              : <Map<String, dynamic>>[]
+        ),
       ];
       for (final (key, items) in picked) {
         final section = homeSection(state, key);
@@ -397,8 +413,7 @@ class _DiscoverTabState extends State<DiscoverTab> {
               borderRadius: BorderRadius.circular(20),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (bannerEyebrow.isNotEmpty)
-                Text(bannerEyebrow, style: const TextStyle(color: Color(0xFFE1C186), fontSize: 12, fontWeight: FontWeight.w700)),
+              if (bannerEyebrow.isNotEmpty) Text(bannerEyebrow, style: const TextStyle(color: Color(0xFFE1C186), fontSize: 12, fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
               Text(homeText(banner, 'title').isEmpty ? 'لمناسبتك الحلوة… لقينا لك المكان.' : homeText(banner, 'title'),
                   style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, height: 1.4)),
@@ -568,8 +583,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
   bool _busy = false;
 
   Map<String, dynamic> get venue => widget.venue;
-  Map<String, dynamic>? get _market =>
-      listOf(widget.state.data['markets']).where((market) => market['code'] == venue['market_code']).firstOrNull;
+  Map<String, dynamic>? get _market => listOf(widget.state.data['markets']).where((market) => market['code'] == venue['market_code']).firstOrNull;
 
   @override
   void initState() {
@@ -578,7 +592,11 @@ class _BookVenuePageState extends State<BookVenuePage> {
     _packages = packages.isNotEmpty
         ? packages
         : [
-            {'name': 'الباقة الأساسية', 'price': venue['price'], 'includes': ['استخدام القاعة']}
+            {
+              'name': 'الباقة الأساسية',
+              'price': venue['price'],
+              'includes': ['استخدام القاعة']
+            }
           ];
     final capacity = numberOf(venue['capacity']).toInt();
     _guests = TextEditingController(text: '${capacity < 150 ? capacity : 150}');
@@ -607,8 +625,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
       _available = false;
     });
     try {
-      final result = await widget.state.api.get(
-          '/api/venues/${Uri.encodeComponent(text(venue['id']))}/availability?date=${isoDate(picked)}');
+      final result = await widget.state.api.get('/api/venues/${Uri.encodeComponent(text(venue['id']))}/availability?date=${isoDate(picked)}');
       if (!mounted || _date != picked) return;
       setState(() {
         _available = result['available'] == true;
@@ -642,9 +659,8 @@ class _BookVenuePageState extends State<BookVenuePage> {
       await widget.state.reload();
       if (!mounted) return;
       final booking = result['booking'] as Map? ?? {};
-      widget.state.onMessage?.call(booking['status'] == 'awaiting_payment'
-          ? 'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع من حجوزاتي.'
-          : 'أُرسل طلبك. انتظر موافقة صاحب القاعة قبل الدفع.');
+      widget.state.onMessage?.call(
+          booking['status'] == 'awaiting_payment' ? 'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع من حجوزاتي.' : 'أُرسل طلبك. انتظر موافقة صاحب القاعة قبل الدفع.');
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (failure) {
       if (mounted) showMessage(context, '$failure', error: true);
@@ -672,8 +688,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
             initialValue: _package,
             decoration: InputDecoration(labelText: tr('الباقة')),
             items: [
-              for (final (index, item) in _packages.indexed)
-                DropdownMenuItem(value: index, child: Text('${item['name']} · ${money(item['price'], currency)}')),
+              for (final (index, item) in _packages.indexed) DropdownMenuItem(value: index, child: Text('${item['name']} · ${money(item['price'], currency)}')),
             ],
             onChanged: (value) => setState(() => _package = value ?? 0),
           ),
@@ -1038,8 +1053,7 @@ class _BookServicePageState extends State<BookServicePage> {
       _availability = 'جارٍ التحقق من التوفر…';
     });
     try {
-      final result = await widget.state.api.get(
-          '/api/services/${Uri.encodeComponent(text(service['id']))}/availability?date=${isoDate(date)}');
+      final result = await widget.state.api.get('/api/services/${Uri.encodeComponent(text(service['id']))}/availability?date=${isoDate(date)}');
       if (!mounted || _date != date) return;
       setState(() {
         _available = result['available'] == true;
@@ -1082,9 +1096,8 @@ class _BookServicePageState extends State<BookServicePage> {
       });
       await widget.state.reload();
       if (!mounted) return;
-      widget.state.onMessage?.call(result['status'] == 'awaiting_payment'
-          ? 'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع.'
-          : 'أُرسل الطلب بانتظار موافقة مقدم الخدمة.');
+      widget.state.onMessage
+          ?.call(result['status'] == 'awaiting_payment' ? 'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع.' : 'أُرسل الطلب بانتظار موافقة مقدم الخدمة.');
       Navigator.pop(context);
     } catch (failure) {
       if (mounted) showMessage(context, '$failure', error: true);
@@ -1112,11 +1125,13 @@ class _BookServicePageState extends State<BookServicePage> {
                 InfoRow('الوقت', '${service['start']} – ${service['end']}'),
                 if (text(service['vehicle_type']).isNotEmpty) InfoRow('السيارة', text(service['vehicle_type'])),
                 if (text(service['decoration_package']).isNotEmpty) InfoRow('الزينة', text(service['decoration_package'])),
-                InfoRow('الإلغاء', service['cancellation_allowed'] == false
-                    ? 'غير متاح'
-                    : service['cancellation_policy'] == 'deadline'
-                        ? 'استرداد قبل الموعد بـ${service['cancellation_days']} أيام'
-                        : 'غير قابل للاسترداد بعد الدفع'),
+                InfoRow(
+                    'الإلغاء',
+                    service['cancellation_allowed'] == false
+                        ? 'غير متاح'
+                        : service['cancellation_policy'] == 'deadline'
+                            ? 'استرداد قبل الموعد بـ${service['cancellation_days']} أيام'
+                            : 'غير قابل للاسترداد بعد الدفع'),
                 const Divider(),
                 InfoRow('السعر', money(service['price']), strong: true),
               ]),

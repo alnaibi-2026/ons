@@ -1690,4 +1690,5 @@ const Map<String, String> englishStrings = {
   'موثّق · اضغط لتغييره': 'Verified · tap to change',
   'غير موثّق · اضغط لتوثيقه برمز واتساب': 'Not verified · tap to verify with a WhatsApp code',
   'تغيير الرقم': 'Change number',
+  'مميزة': 'Featured',
 };

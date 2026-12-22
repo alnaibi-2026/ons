@@ -4,7 +4,7 @@ import 'i18n.dart';
 
 import 'app_state.dart';
 import 'format.dart';
-import 'venue_detail.dart';
+import 'venue_carousel.dart';
 import 'widgets.dart';
 
 const _faqCategories = <(String, String)>[
@@ -30,14 +30,23 @@ List<Map<String, dynamic>> _posts(AppState state) => listOf(state.data['blogPost
 
 Widget _heading(String title, {String detail = '', VoidCallback? onMore, String more = ''}) => Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 10),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      child: Row(children: [
+        Container(
+          width: 4,
+          height: 36,
+          margin: const EdgeInsetsDirectional.only(end: 10),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [gold, brand], begin: Alignment.topCenter, end: Alignment.bottomCenter),
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: ink)),
             if (detail.isNotEmpty) Text(detail, style: const TextStyle(color: muted, fontSize: 12)),
           ]),
         ),
-        if (onMore != null) TextButton(onPressed: onMore, child: Text(more)),
+        if (onMore != null) TextButton(onPressed: onMore, style: TextButton.styleFrom(foregroundColor: brand), child: Text(more)),
       ]),
     );
 
@@ -63,8 +72,7 @@ List<Map<String, dynamic>> homeLayoutSections(AppState state) {
   final saved = layout is Map ? listOf(layout['sections']) : <Map<String, dynamic>>[];
   if (saved.isNotEmpty) return saved;
   return [
-    for (final (key, title, description, limit) in _homeDefaults)
-      {'key': key, 'visible': true, 'title': title, 'description': description, 'limit': limit},
+    for (final (key, title, description, limit) in _homeDefaults) {'key': key, 'visible': true, 'title': title, 'description': description, 'limit': limit},
   ];
 }
 
@@ -96,7 +104,8 @@ class HomeContentSection extends StatelessWidget {
         : <Map<String, dynamic>>[];
     final posts = key == 'blog' ? _posts(state).take(limit > 0 ? limit : 3).toList() : <Map<String, dynamic>>[];
     final faqs = key == 'faq' ? _faqs(state).take(limit > 0 ? limit : 4).toList() : <Map<String, dynamic>>[];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return FadeSlideIn(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (highlights.isNotEmpty) ...[
         _heading(title, detail: detail),
         LayoutBuilder(
@@ -128,51 +137,18 @@ class HomeContentSection extends StatelessWidget {
       ],
       if (latest.isNotEmpty) ...[
         _heading(title, detail: detail),
-        SizedBox(
-          height: 196,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: latest.length,
-            separatorBuilder: (context, index) => const SizedBox(width: 10),
-            itemBuilder: (context, index) {
-              final venue = latest[index];
-              return SizedBox(
-                width: 200,
-                child: Card(
-                  clipBehavior: Clip.antiAlias,
-                  margin: EdgeInsets.zero,
-                  child: InkWell(
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VenueDetailPage(state: state, venueId: text(venue['id'])))),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      NetImage(state.api, text(venue['image']), height: 110),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(text(venue['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
-                          Text(text(venue['city']), style: const TextStyle(color: muted, fontSize: 12)),
-                          Text('من ${money(venue['price'], venue['currency'])}', style: const TextStyle(color: brand, fontSize: 12, fontWeight: FontWeight.w700)),
-                        ]),
-                      ),
-                    ]),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
+        VenueCarousel(state: state, venues: latest, height: 190, fraction: 0.6, compact: true, interval: const Duration(milliseconds: 3200)),
       ],
       if (posts.isNotEmpty) ...[
         _heading(title,
-            detail: detail,
-            more: 'كل المقالات',
-            onMore: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BlogListPage(state: state)))),
+            detail: detail, more: 'كل المقالات', onMore: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BlogListPage(state: state)))),
         for (final post in posts) _PostTile(state: state, post: post),
       ],
       if (faqs.isNotEmpty) ...[
         _heading(title, detail: detail, more: 'كل الأسئلة', onMore: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FaqPage(state: state)))),
         for (final item in faqs) _FaqTile(item),
       ],
-    ]);
+    ]));
   }
 }
 
