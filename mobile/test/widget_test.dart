@@ -766,7 +766,7 @@ void main() {
     final state = AppState(OnsApi(
       baseUrl: 'https://example.test',
       client: MockClient((request) async {
-        if (request.url.path == '/api/public-config') return json({'oneSignalAppId': '12345678-1234-1234-1234-123456789abc'});
+        if (request.url.path == '/api/public-config') return json({'firebasePush': true});
         if (request.method == 'PUT' && request.url.path == '/api/account/push') {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           sent.add(body);

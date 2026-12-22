@@ -1,65 +1,99 @@
-import 'package:flutter/foundation.dart';
-import 'package:onesignal_flutter/onesignal_flutter.dart';
+import 'dart:async';
 
-/// Phone notifications through OneSignal. The app ID comes from the server's public settings,
-/// so the app starts sending notifications as soon as OneSignal is set up on the hosting,
-/// without a new version. Nothing here runs until that ID exists.
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+
+/// Sends a request to the Ons server; the app's API client fills it in.
+typedef PushRequest = Future<void> Function(String method, Map<String, dynamic> body);
+
+/// Phone notifications through Firebase Cloud Messaging. The phone's token is given to the Ons
+/// server, which sends notifications straight to Firebase: they arrive even when the app is closed.
+/// Nothing here runs until the server says Firebase is set up on the hosting (firebasePush).
 class PushService {
   static bool _ready = false;
-  static String? _user;
+  static bool _permitted = false;
+  static String? _token;
+  static String? _linked;
+  static String? _userId;
+  static PushRequest? _request;
+  static StreamSubscription<String>? _refresh;
 
   static bool get available => _ready;
+  static bool get permitted => _ready && _permitted;
 
   static bool get _supported => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
-  static Future<void> setup(String appId) async {
-    if (_ready || appId.isEmpty || !_supported) return;
+  /// [onMessage] runs when a notification arrives while the app is open, so the screen can refresh.
+  static Future<void> setup(bool enabled, {required PushRequest request, VoidCallback? onMessage}) async {
+    _request = request;
+    if (_ready || !enabled || !_supported) return;
     try {
-      await OneSignal.initialize(appId);
+      await Firebase.initializeApp();
+      final settings = await FirebaseMessaging.instance.getNotificationSettings();
+      _permitted = _allowed(settings.authorizationStatus);
+      FirebaseMessaging.onMessage.listen((_) => onMessage?.call());
       _ready = true;
     } catch (error) {
-      debugPrint('OneSignal setup failed: $error');
+      debugPrint('Firebase setup failed: $error');
     }
   }
 
-  /// Links this phone to the account, so the server's notifications for it reach this device.
-  static Future<void> signIn(String userId, String language) async {
+  static bool _allowed(AuthorizationStatus status) =>
+      status == AuthorizationStatus.authorized || status == AuthorizationStatus.provisional;
+
+  /// Gives this phone's token to the server for the signed-in account. Safe to call often.
+  static Future<void> signIn(String userId) async {
     if (!_ready || userId.isEmpty) return;
+    _userId = userId;
     try {
-      if (_user != userId) await OneSignal.login(userId);
-      _user = userId;
-      await OneSignal.User.setLanguage(language);
+      // The token API is still the one Firebase's HTTP v1 send accepts for Android and iOS.
+      // ignore: deprecated_member_use
+      _token ??= await FirebaseMessaging.instance.getToken();
+      // ignore: deprecated_member_use
+      _refresh ??= FirebaseMessaging.instance.onTokenRefresh.listen((token) {
+        _token = token;
+        final user = _userId;
+        if (user != null) unawaited(signIn(user));
+      });
+      final token = _token;
+      if (token == null || _linked == '$userId:$token') return;
+      await _request?.call('POST', {
+        'token': token,
+        'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
+        'device': defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : 'Android',
+        'app_version': appVersion,
+      });
+      _linked = '$userId:$token';
     } catch (error) {
-      debugPrint('OneSignal login failed: $error');
+      debugPrint('Push registration failed: $error');
     }
   }
 
+  /// Tells the server to stop sending to this phone. Call it before the session ends.
   static Future<void> signOut() async {
-    if (!_ready || _user == null) return;
-    _user = null;
+    final token = _token;
+    _linked = null;
+    _userId = null;
+    if (!_ready || token == null) return;
     try {
-      await OneSignal.logout();
+      await _request?.call('DELETE', {'token': token});
     } catch (_) {}
   }
 
-  static bool get permitted => _ready && OneSignal.Notifications.permission;
-
-  /// Asks the phone for permission and subscribes; false when the person refused it.
+  /// Asks the phone for permission; false when the person refused it.
   static Future<bool> enable() async {
     if (!_ready) return false;
     try {
-      final granted = await OneSignal.Notifications.requestPermission(true);
-      await OneSignal.User.pushSubscription.optIn();
-      return granted;
+      final settings = await FirebaseMessaging.instance.requestPermission();
+      _permitted = _allowed(settings.authorizationStatus);
+      return _permitted;
     } catch (_) {
       return false;
     }
   }
 
-  static Future<void> disable() async {
-    if (!_ready) return;
-    try {
-      await OneSignal.User.pushSubscription.optOut();
-    } catch (_) {}
-  }
+  static Future<void> disable() => signOut();
+
+  static const appVersion = '1.0.0';
 }

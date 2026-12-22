@@ -23,6 +23,7 @@ import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema 
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
 import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
 import { AUDIENCES as PUSH_AUDIENCES, createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
+import { createFirebasePush } from './firebase-push.js';
 
 export { HttpError };
 
@@ -1865,6 +1866,8 @@ export async function createRiwaqApp({
     publicUrl: process.env.RIWAQ_PUBLIC_URL || '',
   },
   oneSignalFetch = fetch,
+  firebaseServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT || '',
+  firebaseFetch = fetch,
   emailSender = process.env.NODE_ENV === 'production' ? sendEmail : null,
   hideSamples = process.env.NODE_ENV === 'production',
   paymentProvider,
@@ -1927,6 +1930,10 @@ export async function createRiwaqApp({
   if ((oneSignalAppId || oneSignalApiKey) && !oneSignalEnabled) {
     log('OneSignal push disabled: set a valid ONESIGNAL_APP_ID and ONESIGNAL_REST_API_KEY.');
   }
+  // Phones get notifications straight from Firebase; OneSignal is kept only for website browsers.
+  const firebase = createFirebasePush({ serviceAccount: firebaseServiceAccount, fetchImpl: firebaseFetch, now: () => clock().getTime(), log });
+  const pushConfigured = firebase.enabled || oneSignalEnabled;
+  const NO_DEVICE = 'لا يوجد جوال مشترك في الإشعارات لهذا الحساب: يجب أن يثبّت المستخدم آخر نسخة من التطبيق ويسجّل الدخول ويسمح بالإشعارات.';
   const deliverVerificationCode = verificationCodeSender || (async ({ channel, identifier, code, purpose }) => {
     if (channel === 'phone') {
       return sendTwilioSms({
@@ -1972,6 +1979,50 @@ export async function createRiwaqApp({
     return result;
   }
 
+  /**
+   * Sends one phone notification to every phone (Firebase) and browser (OneSignal) of these accounts.
+   * Phones whose app was removed are forgotten; other failures are kept on the device for the administrator.
+   */
+  async function deliverPush(userIds, title, detail) {
+    const ids = [...new Set((Array.isArray(userIds) ? userIds : [userIds]).map(String))];
+    const outcome = { phones: 0, delivered: 0, browsers: false, problems: [] };
+    if (firebase.enabled && ids.length) {
+      const tokens = [];
+      for (let index = 0; index < ids.length; index += 500) {
+        const part = ids.slice(index, index + 500);
+        tokens.push(...db.prepare(`SELECT d.token FROM push_devices d JOIN users u ON u.id=d.user_id
+          WHERE u.active=1 AND d.user_id IN (${part.map(() => '?').join(',')})`).all(...part).map((row) => row.token));
+      }
+      outcome.phones = tokens.length;
+      try {
+        const results = await firebase.send(tokens, title, detail, { link: oneSignalConfig.publicUrl || '' });
+        const at = getNow().toISOString();
+        for (const result of results) {
+          if (result.ok) {
+            outcome.delivered += 1;
+            db.prepare("UPDATE push_devices SET last_sent_at=?,last_error='' WHERE token=?").run(at, result.token);
+          } else if (result.stale) {
+            db.prepare('DELETE FROM push_devices WHERE token=?').run(result.token);
+          } else {
+            db.prepare('UPDATE push_devices SET last_error=? WHERE token=?').run(result.error, result.token);
+            outcome.problems.push(result.error);
+          }
+        }
+      } catch (error) {
+        outcome.problems.push(error.message);
+      }
+    }
+    if (oneSignalEnabled && ids.length) {
+      try {
+        await sendOneSignalPush(ids, title, detail);
+        outcome.browsers = true;
+      } catch (error) {
+        if (!firebase.enabled) outcome.problems.push(error.message);
+      }
+    }
+    return outcome;
+  }
+
   /** OneSignal's reason in words the administrator can act on. */
   function oneSignalProblem(result) {
     const errors = result?.errors;
@@ -2005,11 +2056,12 @@ export async function createRiwaqApp({
     if (setting && !loadPlatformSettings(dbConnection)[setting]) return;
     persistNotification(dbConnection, userId, title, detail);
     if (email) lifecycle.queueEmail(userId, title, detail);
-    if (!oneSignalEnabled) return;
+    if (!pushConfigured) return;
     if (dbConnection.prepare('SELECT push_enabled FROM users WHERE id=?').get(userId)?.push_enabled === 0) return;
     queueMicrotask(() => {
-      void sendOneSignalPush(userId, title.slice(0, 120), detail.slice(0, 500))
-        .catch((error) => log(`OneSignal push failed for user ${userId}: ${error.message}`));
+      void deliverPush(userId, title.slice(0, 120), detail.slice(0, 500))
+        .then((outcome) => { if (outcome.problems.length) log(`Push failed for user ${userId}: ${outcome.problems[0]}`); })
+        .catch((error) => log(`Push failed for user ${userId}: ${error.message}`));
     });
   }
 
@@ -2270,6 +2322,7 @@ export async function createRiwaqApp({
     if (method === 'GET' && pathname === '/api/public-config') {
       return jsonResponse(res, 200, {
         oneSignalAppId: oneSignalEnabled ? oneSignalAppId : '',
+        firebasePush: firebase.enabled,
         maintenanceMode: settings.maintenance_mode,
         passwordMinLength: settings.password_min_length,
         platformName: settings.platform_name,
@@ -2871,17 +2924,51 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { push_enabled: body.enabled });
     }
 
+    if (pathname === '/api/account/push/devices' && ['POST', 'DELETE'].includes(method)) {
+      httpErrorIf(user.is_guest, 403, 'سجّل الدخول لتفعيل الإشعارات.', 'guest_account');
+      const body = await readJson(req);
+      const token = String(body.token || '');
+      httpErrorIf(!/^[A-Za-z0-9:_-]{20,4096}$/.test(token), 400, 'رمز الجهاز غير صالح.', 'invalid_push_token');
+      if (method === 'DELETE') {
+        db.prepare('DELETE FROM push_devices WHERE token=? AND user_id=?').run(token, user.id);
+        return jsonResponse(res, 200, { ok: true });
+      }
+      const platform = body.platform === 'ios' ? 'ios' : 'android';
+      const device = String(body.device || '').replace(/[\u0000-\u001f]/g, '').slice(0, 80);
+      const appVersion = String(body.app_version || '').replace(/[^0-9A-Za-z.+-]/g, '').slice(0, 20);
+      const at = getNow().toISOString();
+      dbTransaction(db, () => {
+        // A phone belongs to whoever signed in on it last.
+        db.prepare('DELETE FROM push_devices WHERE token=? AND user_id<>?').run(token, user.id);
+        db.prepare(`INSERT INTO push_devices(token,user_id,platform,device,app_version,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)
+          ON CONFLICT(token) DO UPDATE SET platform=excluded.platform,device=excluded.device,app_version=excluded.app_version,last_seen_at=excluded.last_seen_at`)
+          .run(token, user.id, platform, device, appVersion, at, at);
+        // Keep the latest ten phones of an account.
+        db.prepare(`DELETE FROM push_devices WHERE user_id=? AND token NOT IN
+          (SELECT token FROM push_devices WHERE user_id=? ORDER BY last_seen_at DESC,rowid DESC LIMIT 10)`).run(user.id, user.id);
+      });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
     if (method === 'GET' && pathname === '/api/admin/push/devices') {
       requireRole(user, ['admin']);
-      httpErrorIf(!oneSignalEnabled, 409, 'أضف مفاتيح OneSignal في إعدادات الاستضافة أولًا.', 'push_not_configured');
+      httpErrorIf(!pushConfigured, 409, 'أضف إعدادات Firebase في الاستضافة أولًا.', 'push_not_configured');
       const target = db.prepare('SELECT id,name,push_enabled FROM users WHERE id=?').get(String(new URL(req.url, 'http://local').searchParams.get('user_id') || ''));
       httpErrorIf(!target, 404, 'الحساب غير موجود.', 'not_found');
-      return jsonResponse(res, 200, { name: target.name, push_enabled: target.push_enabled !== 0, devices: await oneSignalDevices(target.id) });
+      const devices = db.prepare('SELECT platform,device,app_version,last_seen_at,last_sent_at,last_error FROM push_devices WHERE user_id=? ORDER BY last_seen_at DESC').all(target.id)
+        .map((row) => ({ type: row.platform === 'ios' ? 'iOSPush' : 'AndroidPush', enabled: true, device: row.device, app_version: row.app_version,
+          last_seen_at: row.last_seen_at, last_sent_at: row.last_sent_at, error: row.last_error }));
+      if (oneSignalEnabled) {
+        // Only browsers: OneSignal no longer sends to phones.
+        const browsers = await oneSignalDevices(target.id).catch(() => []);
+        devices.push(...browsers.filter((item) => !['AndroidPush', 'iOSPush'].includes(item.type)));
+      }
+      return jsonResponse(res, 200, { name: target.name, push_enabled: target.push_enabled !== 0, devices });
     }
 
     if (method === 'POST' && pathname === '/api/admin/push/broadcast') {
       requireRole(user, ['admin']);
-      httpErrorIf(!oneSignalEnabled, 409, 'أضف مفاتيح OneSignal في إعدادات الاستضافة أولًا.', 'push_not_configured');
+      httpErrorIf(!pushConfigured, 409, 'أضف إعدادات Firebase في الاستضافة أولًا.', 'push_not_configured');
       const body = await readJson(req);
       const title = validateText(body.title, 'عنوان الإشعار', { min: 2, max: 80 });
       const message = validateText(body.message, 'نص الإشعار', { min: 2, max: 300 });
@@ -2903,12 +2990,22 @@ export async function createRiwaqApp({
       });
       void (async () => {
         try {
+          let delivered = 0;
+          let browsers = false;
+          const problems = [];
           for (let index = 0; index < recipients.length; index += 2000) {
-            await sendOneSignalPush(recipients.slice(index, index + 2000).map((item) => item.id), title, message);
+            const outcome = await deliverPush(recipients.slice(index, index + 2000).map((item) => item.id), title, message);
+            delivered += outcome.delivered;
+            browsers ||= outcome.browsers;
+            problems.push(...outcome.problems);
           }
-          db.prepare("UPDATE push_broadcasts SET status='sent' WHERE id=?").run(id);
+          if (delivered || browsers) {
+            db.prepare("UPDATE push_broadcasts SET status='sent',delivered=?,error=? WHERE id=?").run(delivered, String(problems[0] || '').slice(0, 200), id);
+          } else {
+            db.prepare("UPDATE push_broadcasts SET status='failed',delivered=0,error=? WHERE id=?").run(String(problems[0] || NO_DEVICE).slice(0, 200), id);
+          }
         } catch (failure) {
-          log(`OneSignal broadcast ${id} failed: ${failure.message}`);
+          log(`Push broadcast ${id} failed: ${failure.message}`);
           db.prepare("UPDATE push_broadcasts SET status='failed',error=? WHERE id=?").run(String(failure.message).slice(0, 200), id);
         }
       })();
@@ -2991,9 +3088,10 @@ export async function createRiwaqApp({
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         version: loadDataVersion(db, user),
         pushAdmin: user.role === 'admin' ? {
-          configured: oneSignalEnabled,
+          configured: pushConfigured,
+          firebase: firebase.enabled,
           audiences: Object.fromEntries(Object.keys(PUSH_AUDIENCES).map((key) => [key, pushAudience(key).length])),
-          broadcasts: db.prepare('SELECT id,title,message,audience,recipients,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC,rowid DESC LIMIT 20').all(),
+          broadcasts: db.prepare('SELECT id,title,message,audience,recipients,delivered,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC,rowid DESC LIMIT 20').all(),
         } : undefined,
         user: { ...user, roles, push_enabled: user.is_guest ? false : db.prepare('SELECT push_enabled FROM users WHERE id=?').get(user.id)?.push_enabled !== 0, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
         paymentMode: livePayments ? 'live' : 'sandbox',
@@ -4420,6 +4518,7 @@ export async function createRiwaqApp({
       dbTransaction(db, () => {
         db.prepare('DELETE FROM favorites WHERE customer_id=?').run(user.id);
         db.prepare('DELETE FROM notifications WHERE user_id=?').run(user.id);
+        db.prepare('DELETE FROM push_devices WHERE user_id=?').run(user.id);
         db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0 WHERE id=?`)
           .run(`deleted+${user.id}@invalid.local`, randomId(64), user.id);
         db.prepare(`UPDATE venues SET status='inactive' WHERE owner_id=?`).run(user.id);

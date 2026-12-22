@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { createRiwaqApp } from '../server.js';
+import { readServiceAccount } from '../firebase-push.js';
 
 const PASSWORD = 'correct-horse-battery-2026';
 const HOUR = 60 * 60 * 1000;
@@ -1112,6 +1114,92 @@ test('the administrator sees why a phone notification did not arrive, and which 
   latest = (await f.admin('/api/bootstrap')).body.pushAdmin.broadcasts[0];
   assert.equal(latest.status, 'sent');
   const found = (await devices(customer.id)).body;
-  assert.deepEqual(found.devices.map((d) => [d.type, d.enabled, d.device]), [['AndroidPush', true, 'Pixel 8 · 14'], ['ChromePush', false, '']]);
+  // OneSignal no longer sends to phones, so only its browsers are listed.
+  assert.deepEqual(found.devices.map((d) => [d.type, d.enabled, d.device]), [['ChromePush', false, '']]);
   assert.equal(found.push_enabled, true);
+});
+
+test('phones get notifications straight from Firebase, and phones whose app was removed are forgotten', async (t) => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const key = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const serviceAccount = JSON.stringify({ type: 'service_account', project_id: 'ons-test', client_email: 'push@ons-test.iam.gserviceaccount.com', private_key: key }, null, 2);
+  assert.equal(readServiceAccount(Buffer.from(serviceAccount).toString('base64')).projectId, 'ons-test', 'base64 works too');
+  assert.equal(readServiceAccount('{"project_id":"x"}'), null);
+  const sent = [];
+  let tokenRequests = 0;
+  const f = await setup(t, {
+    firebaseServiceAccount: serviceAccount,
+    firebaseFetch: async (url, request) => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        tokenRequests += 1;
+        assert.match(String(request.body), /grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=[\w-]+\.[\w-]+\.[\w-]+$/);
+        return Response.json({ access_token: 'google-access', expires_in: 3600 });
+      }
+      assert.equal(url, 'https://fcm.googleapis.com/v1/projects/ons-test/messages:send');
+      assert.equal(request.headers.Authorization, 'Bearer google-access');
+      const { message } = JSON.parse(request.body);
+      sent.push(message);
+      if (message.token.startsWith('removed')) return Response.json({ error: { status: 'NOT_FOUND', message: 'Requested entity was not found.', details: [{ errorCode: 'UNREGISTERED' }] } }, { status: 404 });
+      if (message.token.startsWith('broken')) return Response.json({ error: { message: 'Internal error' } }, { status: 500 });
+      return Response.json({ name: 'projects/ons-test/messages/1' });
+    },
+  });
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.equal((await (await fetch(`${f.baseUrl}/api/public-config`)).json()).firebasePush, true);
+  assert.equal((await f.admin('/api/bootstrap')).body.pushAdmin.firebase, true);
+
+  const customer = await f.register('fcm@example.test', 'customer');
+  const other = await f.register('fcm-other@example.test', 'customer');
+  const phone = `phone-${'a'.repeat(40)}`;
+  const register = (who, token, method = 'POST') => who.request('/api/account/push/devices', { token, platform: 'android', device: 'Galaxy S24', app_version: '1.0.0+5' }, method);
+  assert.equal((await register(customer, 'bad token!')).status, 400);
+  assert.equal((await register(customer, phone)).status, 200);
+  assert.equal((await register(customer, phone)).status, 200, 'registering twice keeps one row');
+
+  const broadcast = async (ids) => {
+    assert.equal((await f.admin('/api/admin/push/broadcast', { title: `تجربة ${Math.random()}`, message: 'وصل؟', user_ids: ids })).status, 201);
+    await settle();
+    return (await f.admin('/api/bootstrap')).body.pushAdmin.broadcasts[0];
+  };
+  let latest = await broadcast([customer.id]);
+  assert.equal(latest.status, 'sent');
+  assert.equal(latest.delivered, 1);
+  assert.equal(sent.at(-1).token, phone);
+  assert.equal(sent.at(-1).notification.body, 'وصل؟');
+  assert.equal(sent.at(-1).android.priority, 'HIGH');
+  let devices = (await f.admin(`/api/admin/push/devices?user_id=${customer.id}`)).body.devices;
+  assert.deepEqual(devices.map((d) => [d.type, d.device, d.app_version, Boolean(d.last_sent_at)]), [['AndroidPush', 'Galaxy S24', '1.0.0+5', true]]);
+
+  // A second notification goes out with the same Google access token.
+  const before = sent.length;
+  await f.admin('/api/admin/push/broadcast', { title: 'ثانٍ', message: 'نص', user_ids: [customer.id] });
+  await settle();
+  assert.equal(sent.length, before + 1);
+
+  // An account with no phone: the broadcast says why.
+  latest = await broadcast([other.id]);
+  assert.equal(latest.status, 'failed');
+  assert.match(latest.error, /لا يوجد جوال مشترك/);
+
+  // A phone whose app was removed is forgotten; another failure is kept for the administrator.
+  await register(other, `removed-${'b'.repeat(40)}`);
+  await register(other, `broken-${'c'.repeat(40)}`);
+  latest = await broadcast([other.id]);
+  assert.equal(latest.status, 'failed');
+  assert.equal(latest.error, 'Internal error');
+  devices = (await f.admin(`/api/admin/push/devices?user_id=${other.id}`)).body.devices;
+  assert.deepEqual(devices.map((d) => [d.device, d.error]), [['Galaxy S24', 'Internal error']]);
+
+  // The phone follows whoever signs in on it last; signing out removes it.
+  assert.equal((await register(other, phone)).status, 200);
+  assert.deepEqual((await f.admin(`/api/admin/push/devices?user_id=${customer.id}`)).body.devices, []);
+  assert.equal((await register(customer, phone, 'DELETE')).status, 200, 'someone else\'s phone is left alone');
+  assert.equal((await f.admin(`/api/admin/push/devices?user_id=${other.id}`)).body.devices.length, 2);
+  await register(other, phone, 'DELETE');
+  assert.equal((await f.admin(`/api/admin/push/devices?user_id=${other.id}`)).body.devices.length, 1);
+
+  // Deleting the account forgets its phones.
+  await other.request('/api/account/delete', { confirm: true });
+  assert.equal(f.app.db.prepare('SELECT COUNT(*) AS n FROM push_devices WHERE user_id=?').get(other.id).n, 0);
+  assert.equal(tokenRequests, 1, 'the Google access token is reused');
 });

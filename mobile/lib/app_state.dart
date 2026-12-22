@@ -135,7 +135,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       config = await api.get('/api/public-config');
     } catch (_) {}
-    await PushService.setup(text(config['oneSignalAppId']));
+    await _setupPush();
     if (api.hasSession) {
       try {
         await reload();
@@ -182,26 +182,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _setupPush() => PushService.setup(
+        config['firebasePush'] == true,
+        request: (method, body) async {
+          if (method == 'DELETE') {
+            await api.delete('/api/account/push/devices', body);
+          } else {
+            await api.post('/api/account/push/devices', body);
+          }
+        },
+        // A notification that arrives while the app is open: show it in the list straight away.
+        onMessage: () => unawaited(reload().then((_) {}, onError: (_) {})),
+      );
+
   bool get pushEnabled => !isGuest && user?['push_enabled'] != false;
   bool get pushAvailable => PushService.available && !isGuest;
 
   /// Links the phone after sign-in and asks for permission once, the first time.
   Future<void> _linkPhone() async {
     if (isGuest || !pushEnabled) return;
-    // OneSignal may have been set up on the hosting after the app opened: read the settings again.
+    // Firebase may have been set up on the hosting after the app opened: read the settings again.
     if (!PushService.available) {
       try {
         config = await api.get('/api/public-config');
       } catch (_) {}
-      await PushService.setup(text(config['oneSignalAppId']));
+      await _setupPush();
       if (!PushService.available) return;
       notifyListeners();
     }
-    await PushService.signIn(text(user?['id']), appLanguage);
+    await PushService.signIn(text(user?['id']));
     try {
       final preferences = await SharedPreferences.getInstance();
-      if (preferences.getBool('ons_push_asked') == true) return;
-      await preferences.setBool('ons_push_asked', true);
+      if (preferences.getBool('ons_push_asked_firebase') == true) return;
+      await preferences.setBool('ons_push_asked_firebase', true);
       await PushService.enable();
       notifyListeners();
     } catch (_) {}
@@ -211,7 +224,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setPush(bool enabled) async {
     if (enabled) {
       final granted = await PushService.enable();
-      await PushService.signIn(text(user?['id']), appLanguage);
+      await PushService.signIn(text(user?['id']));
       if (!granted) {
         onMessage?.call('اسمح لتطبيق أنس بالإشعارات من إعدادات الهاتف لتصلك.', error: true);
       }
@@ -231,11 +244,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> logout() async {
     page = '';
+    // Stop this phone's notifications while the session can still say so.
+    await PushService.signOut();
     try {
       await api.post('/api/auth/logout');
     } catch (_) {}
     await api.clear();
-    await PushService.signOut();
     _signedOut();
   }
 

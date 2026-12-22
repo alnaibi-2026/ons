@@ -596,6 +596,22 @@ export function createSchema(db) {
     created_by TEXT,
     created_at TEXT NOT NULL
   )`);
+  if (!db.prepare('PRAGMA table_info(push_broadcasts)').all().some((column) => column.name === 'delivered')) {
+    db.exec('ALTER TABLE push_broadcasts ADD COLUMN delivered INTEGER');
+  }
+  // Phones registered with Firebase Cloud Messaging: one row per app installation.
+  db.exec(`CREATE TABLE IF NOT EXISTS push_devices(
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL DEFAULT 'android' CHECK (platform IN ('android','ios')),
+    device TEXT NOT NULL DEFAULT '',
+    app_version TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    last_sent_at TEXT,
+    last_error TEXT NOT NULL DEFAULT ''
+  )`);
+  db.exec('CREATE INDEX IF NOT EXISTS push_devices_user ON push_devices(user_id)');
   if (!userColumnNames.has('phone')) {
     db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
   }

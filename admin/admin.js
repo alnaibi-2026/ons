@@ -260,6 +260,11 @@ const ENGLISH = {
   'تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.': 'Notifications reach the mobile app and the browser even when Ons is closed, for everyone who turned them on and has not turned them off.',
   'تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.': 'Booking, approval, rejection, payment and payout notices go out automatically. You can also send one by hand here.',
   'لربط OneSignal:': 'To connect OneSignal:',
+  'Firebase مربوط': 'Firebase connected', 'Firebase غير مربوط: لن تصل إشعارات الجوال': 'Firebase not connected: phone notifications will not arrive',
+  'لربط إشعارات الجوال:': 'To connect phone notifications:',
+  'في Firebase: Project settings ثم Service accounts ثم Generate new private key.': 'In Firebase: Project settings, then Service accounts, then Generate new private key.',
+  'أضف في إعدادات الاستضافة المتغير': 'In the hosting settings add the variable', 'وقيمته محتوى الملف كاملًا، ثم أعد تشغيل الموقع.': 'with the whole file as its value, then restart the site.',
+  'لا يوجد جوال ولا متصفح مربوط بهذا الحساب. اطلب منه تثبيت آخر نسخة من التطبيق وتسجيل الدخول والسماح بالإشعارات.': 'No phone or browser is linked to this account. Ask them to install the latest app, sign in and allow notifications.',
   'أنشئ تطبيقًا في OneSignal وفعّل منصة Android (ارفع ملف حساب الخدمة من Firebase) ومنصة Web بنطاق الموقع.': 'Create an app in OneSignal, enable Android (upload the Firebase service account file) and Web with the site domain.',
   'يقرأ التطبيق المعرّف من الموقع تلقائيًا، فلا يحتاج إلى نسخة جديدة.': 'The app reads the ID from the site, so it needs no new version.',
   'آخر الإشعارات اليدوية': 'Recent manual notifications', 'الإشعار': 'Notification', 'لم تُرسل إشعارات يدوية بعد.': 'No manual notifications yet.',
@@ -397,6 +402,9 @@ function translateText(value) {
     [/^طلبات حجز بانتظار الموافقة \((.+)\)$/, 'Bookings awaiting approval ($1)'],
     [/^حذف النوع «(.+)»؟$/, 'Delete type “$1”?'],
     [/^سطر الباقة غير صالح: (.+)$/, 'Invalid package line: $1'],
+    [/^وصل إلى (\d+) جوال$/, 'Reached $1 phones'],
+    [/^آخر إشعار (.+)$/, 'Last notification $1'],
+    [/^نسخة (.+)$/, 'Version $1'],
   ];
   for (const [pattern, replacement] of patterns) {
     if (pattern.test(text)) return text.replace(pattern, replacement);
@@ -1556,23 +1564,22 @@ function whatsappTemplateCard(t, w) {
 
 const PUSH_STATUS = { sending: ['جارٍ الإرسال', 'warn'], sent: ['أُرسل', 'ok'], failed: ['تعذر الإرسال', 'bad'] };
 
-/** Phone notifications through OneSignal: they reach the app and the browser even when Ons is closed. */
+/** Phone notifications: Firebase for the app, OneSignal for website browsers. They arrive even when Ons is closed. */
 function push() {
   const p = state.data.pushAdmin || {};
   const rows = (p.broadcasts || []).map((b) => {
     const [label, tone] = PUSH_STATUS[b.status] || [b.status, ''];
     return `<tr><td>${h(String(b.created_at).slice(0, 16).replace('T', ' '))}</td><td><b>${h(b.title)}</b><small>${h(b.message)}</small></td>
-      <td>${h(AUDIENCE_LABELS[b.audience] || b.audience)}</td><td>${h(b.recipients)}</td><td>${pill(label, tone)}${b.error ? `<small>${h(b.error)}</small>` : ''}</td></tr>`;
+      <td>${h(AUDIENCE_LABELS[b.audience] || b.audience)}</td><td>${h(b.recipients)}${b.delivered != null ? `<small>وصل إلى ${h(b.delivered)} جوال</small>` : ''}</td><td>${pill(label, tone)}${b.error ? `<small>${h(b.error)}</small>` : ''}</td></tr>`;
   });
   const setup = p.configured
-    ? `<p>${pill('OneSignal مربوط', 'ok')} تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.</p>
+    ? `<p>${p.firebase ? pill('Firebase مربوط', 'ok') : pill('Firebase غير مربوط: لن تصل إشعارات الجوال', 'warn')} تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.</p>
       <p>تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.</p>
       <p>${btn('إرسال إشعار', 'push-broadcast', {}, 'primary')} ${btn('فحص أجهزة حساب', 'push-devices')}</p>
       <p class="list-note"><span>إذا لم يصل إشعار لشخص، افحص أجهزة حسابه: يجب أن يظهر له جوال أو متصفح «مشترك».</span></p>`
-    : `<p>${pill('غير مربوط', 'warn')} لربط OneSignal:</p>
-      <ol><li>أنشئ تطبيقًا في OneSignal وفعّل منصة Android (ارفع ملف حساب الخدمة من Firebase) ومنصة Web بنطاق الموقع.</li>
-      <li>أضف في إعدادات الاستضافة المتغيرين <bdi>ONESIGNAL_APP_ID</bdi> و <bdi>ONESIGNAL_REST_API_KEY</bdi>، ثم أعد تشغيل الموقع.</li>
-      <li>يقرأ التطبيق المعرّف من الموقع تلقائيًا، فلا يحتاج إلى نسخة جديدة.</li></ol>`;
+    : `<p>${pill('غير مربوط', 'warn')} لربط إشعارات الجوال:</p>
+      <ol><li>في Firebase: Project settings ثم Service accounts ثم Generate new private key.</li>
+      <li>أضف في إعدادات الاستضافة المتغير <bdi>FIREBASE_SERVICE_ACCOUNT</bdi> وقيمته محتوى الملف كاملًا، ثم أعد تشغيل الموقع.</li></ol>`;
   return `${head('إشعارات الهاتف')}${panel('الربط', setup)}
     ${panel('آخر الإشعارات اليدوية', table(['الوقت', 'الإشعار', 'إلى', 'المستلمون', 'الحالة'], rows, 'لم تُرسل إشعارات يدوية بعد.'))}`;
 }
@@ -1588,11 +1595,12 @@ function pushDevicesDialog() {
     onSubmit: async (form) => {
       const result = await api(`/api/admin/push/devices?user_id=${encodeURIComponent(String(form.get('user_id')))}`);
       const push = result.devices.filter((d) => /Push$/.test(d.type));
-      const rows = result.devices.map((d) => `<tr><td>${h(PUSH_DEVICE_TYPES[d.type] || d.type)}</td><td>${h(d.device || '—')}</td><td>${d.enabled ? pill('مشترك', 'ok') : pill('غير مشترك', 'warn')}</td></tr>`);
+      const rows = result.devices.map((d) => `<tr><td>${h(PUSH_DEVICE_TYPES[d.type] || d.type)}</td><td>${h(d.device || '—')}${d.app_version ? `<small>نسخة ${h(d.app_version)}</small>` : ''}</td>
+        <td>${d.enabled ? pill('مشترك', 'ok') : pill('غير مشترك', 'warn')}${d.last_sent_at ? `<small>آخر إشعار ${h(String(d.last_sent_at).slice(0, 16).replace('T', ' '))}</small>` : ''}${d.error ? `<small>${h(d.error)}</small>` : ''}</td></tr>`);
       const advice = !result.push_enabled
         ? 'أوقف صاحب الحساب الإشعارات من إعداداته، فلا تُرسل له.'
         : !push.length
-          ? 'لا يوجد جوال ولا متصفح مربوط بهذا الحساب في OneSignal. اطلب منه تثبيت آخر نسخة من التطبيق وتسجيل الدخول والسماح بالإشعارات.'
+          ? 'لا يوجد جوال ولا متصفح مربوط بهذا الحساب. اطلب منه تثبيت آخر نسخة من التطبيق وتسجيل الدخول والسماح بالإشعارات.'
           : !push.some((d) => d.enabled)
             ? 'الجهاز مربوط لكن الإشعارات غير مسموحة عليه. اطلب منه السماح بإشعارات أنس من إعدادات الجوال أو المتصفح.'
             : 'الحساب مشترك، ويجب أن تصله الإشعارات.';

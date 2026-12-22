@@ -187,7 +187,7 @@ class PushSwitch extends StatefulWidget {
 
   final AppState state;
 
-  static bool shown(AppState state) => !state.isGuest && text(state.config['oneSignalAppId']).isNotEmpty;
+  static bool shown(AppState state) => !state.isGuest && state.config['firebasePush'] == true;
 
   @override
   State<PushSwitch> createState() => _PushSwitchState();
