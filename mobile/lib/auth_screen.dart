@@ -24,20 +24,31 @@ class _AuthScreenState extends State<AuthScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _code = TextEditingController();
+  final _phoneCode = TextEditingController();
   final _phone = TextEditingController();
   _Mode _mode = _Mode.login;
   bool _codeSent = false;
+  // A phone sign-in code found no account: the same code finishes a new one.
+  bool _finishing = false;
+  bool _provingPhone = false;
+  bool _byPhoneChoice = false;
   bool _busy = false;
   bool _hidden = true;
   String _error = '';
   String _devCode = '';
 
   OnsApi get api => widget.state.api;
-  int get _minLength => (widget.state.config['passwordMinLength'] as num?)?.toInt() ?? 8;
+  Map<String, dynamic> get _config => widget.state.config;
+  int get _minLength => (_config['passwordMinLength'] as num?)?.toInt() ?? 8;
+  bool get _phoneSignup => _config['phoneSignup'] == true;
+  bool get _phoneRequired => _config['phoneVerificationRequired'] == true;
+  bool get _whatsappCodes => _config['whatsappCodes'] == true;
+  bool get _byPhone => _phoneSignup && _byPhoneChoice && _mode != _Mode.reset;
+  String get _phoneNumber => '+968${_phone.text.trim()}';
 
   @override
   void dispose() {
-    for (final controller in [_name, _email, _password, _code, _phone]) {
+    for (final controller in [_name, _email, _password, _code, _phoneCode, _phone]) {
       controller.dispose();
     }
     super.dispose();
@@ -46,10 +57,18 @@ class _AuthScreenState extends State<AuthScreen> {
   void _switch(_Mode mode) => setState(() {
         _mode = mode;
         _codeSent = false;
+        _finishing = false;
+        _provingPhone = false;
         _error = '';
         _devCode = '';
         _code.clear();
+        _phoneCode.clear();
       });
+
+  void _choose(bool byPhone) {
+    _switch(_mode);
+    setState(() => _byPhoneChoice = byPhone);
+  }
 
   /// Browse venues and services without an account; booking asks to sign in.
   Future<void> _enterGuest() async {
@@ -66,6 +85,9 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  Future<Map<String, dynamic>> _askCode(String channel, String identifier, String purpose) =>
+      api.post('/api/auth/otp/request', {'channel': channel, 'identifier': identifier, 'purpose': purpose, 'role': ''});
+
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
     setState(() {
@@ -74,20 +96,23 @@ class _AuthScreenState extends State<AuthScreen> {
     });
     final email = _email.text.trim();
     try {
+      if (_byPhone) {
+        await _submitPhone();
+        return;
+      }
       switch (_mode) {
         case _Mode.login:
           final result = await api.post('/api/auth/login', {'email': email, 'password': _password.text});
           await widget.state.signedIn(result);
         case _Mode.register || _Mode.reset:
           if (!_codeSent) {
-            final result = await api.post('/api/auth/otp/request', {
-              'channel': 'email',
-              'identifier': email,
-              'purpose': _mode == _Mode.register ? 'register' : 'reset',
-              'role': '',
-            });
+            // An email sign-up with a phone number proves the number too, with a WhatsApp code.
+            final prove = _mode == _Mode.register && _whatsappCodes && _phone.text.trim().isNotEmpty;
+            if (prove) await _askCode('phone', _phoneNumber, 'phone');
+            final result = await _askCode('email', email, _mode == _Mode.register ? 'register' : 'reset');
             setState(() {
               _codeSent = true;
+              _provingPhone = prove;
               _devCode = '${result['dev_code'] ?? ''}';
             });
             break;
@@ -98,7 +123,8 @@ class _AuthScreenState extends State<AuthScreen> {
               'identifier': email,
               'code': _code.text.trim(),
               'name': _name.text.trim(),
-              if (_phone.text.trim().isNotEmpty) 'phone': '+968${_phone.text.trim()}',
+              if (_phone.text.trim().isNotEmpty) 'phone': _phoneNumber,
+              if (_provingPhone) 'phone_code': _phoneCode.text.trim(),
               'role': 'customer',
               'password': _password.text,
             });
@@ -121,16 +147,90 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  /// Phone sign-in: the number and password, or a WhatsApp code. Phone sign-up: always a code.
+  Future<void> _submitPhone() async {
+    if (_mode == _Mode.login && !_codeSent && _password.text.isNotEmpty) {
+      final result = await api.post('/api/auth/login', {'email': _phoneNumber, 'password': _password.text});
+      await widget.state.signedIn(result);
+      return;
+    }
+    if (!_codeSent) {
+      await _askCode('phone', _phoneNumber, _mode == _Mode.register ? 'register' : 'login');
+      setState(() {
+        _codeSent = true;
+        _devCode = '';
+      });
+      return;
+    }
+    if (_mode == _Mode.login) {
+      final result = await api.post('/api/auth/otp/verify', {'channel': 'phone', 'identifier': _phoneNumber, 'code': _code.text.trim()});
+      if (result['new_account'] == true) {
+        setState(() {
+          _mode = _Mode.register;
+          _finishing = true;
+          _error = '';
+        });
+        if (mounted) showMessage(context, 'لا يوجد حساب بهذا الرقم. أكمل بياناتك لإنشاء حساب جديد.');
+        return;
+      }
+      await widget.state.signedIn(result);
+      return;
+    }
+    final result = await api.post('/api/auth/otp/register', {
+      'channel': 'phone',
+      'identifier': _phoneNumber,
+      'code': _code.text.trim(),
+      'name': _name.text.trim(),
+      'role': 'customer',
+      'password': _password.text,
+    });
+    await widget.state.signedIn(result);
+  }
+
+  String? _phoneError(String? value, {required bool required}) {
+    final input = (value ?? '').trim();
+    if (input.isEmpty) return required ? 'أدخل رقم هاتفك' : null;
+    return RegExp(r'^[79]\d{7}$').hasMatch(input) ? null : 'أدخل 8 أرقام تبدأ بـ 7 أو 9';
+  }
+
+  Widget _phoneField({required bool required}) => TextFormField(
+        key: const ValueKey('auth-phone'),
+        controller: _phone,
+        enabled: !_codeSent,
+        keyboardType: TextInputType.phone,
+        maxLength: 8,
+        textDirection: TextDirection.ltr,
+        autofillHints: const [AutofillHints.telephoneNumberNational],
+        decoration: InputDecoration(
+          labelText: tr(required ? 'رقم الهاتف العُماني *' : 'رقم الهاتف العُماني (اختياري)'),
+          hintText: '9XXXXXXX',
+          counterText: '',
+          prefixText: '+968 ',
+        ),
+        validator: (value) => _phoneError(value, required: required),
+      );
+
+  Widget _codeField(TextEditingController controller, String label, Key key) => TextFormField(
+        key: key,
+        controller: controller,
+        keyboardType: TextInputType.number,
+        maxLength: 6,
+        autofillHints: const [AutofillHints.oneTimeCode],
+        decoration: InputDecoration(labelText: tr(label)),
+        validator: (value) => RegExp(r'^\d{6}$').hasMatch((value ?? '').trim()) ? null : 'الرمز 6 أرقام',
+      );
+
   @override
   Widget build(BuildContext context) {
-    final needsPassword = _mode != _Mode.reset || _codeSent;
+    final phoneLogin = _byPhone && _mode == _Mode.login;
+    final needsPassword = phoneLogin ? !_codeSent : _mode != _Mode.reset || _codeSent;
     final title = switch (_mode) {
       _Mode.login => 'تسجيل الدخول',
       _Mode.register => 'إنشاء حساب',
       _Mode.reset => 'استعادة كلمة المرور',
     };
     final action = switch (_mode) {
-      _Mode.login => 'دخول',
+      _Mode.login => phoneLogin && !_codeSent ? 'متابعة' : 'دخول',
       _Mode.register => _codeSent ? 'إنشاء الحساب' : 'إرسال رمز التحقق',
       _Mode.reset => _codeSent ? 'تغيير كلمة المرور' : 'إرسال رمز التحقق',
     };
@@ -159,16 +259,32 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 28),
                     Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 16),
+                    if (_phoneSignup && _mode != _Mode.reset && !_finishing) ...[
+                      SegmentedButton<bool>(
+                        key: const ValueKey('auth-method'),
+                        segments: [
+                          ButtonSegment(value: false, label: Text(tr('البريد الإلكتروني')), icon: const Icon(Icons.alternate_email_rounded)),
+                          ButtonSegment(value: true, label: Text(tr('رقم الهاتف (واتساب)')), icon: const Icon(Icons.phone_iphone_rounded)),
+                        ],
+                        selected: {_byPhone},
+                        onSelectionChanged: _busy ? null : (selection) => _choose(selection.first),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (_mode == _Mode.register) ...[
                       TextFormField(
                         controller: _name,
-                        enabled: !_codeSent,
+                        enabled: !_codeSent || _finishing,
                         autofillHints: const [AutofillHints.name],
                         decoration: InputDecoration(labelText: tr('الاسم الكامل *')),
                         validator: (value) => (value ?? '').trim().length < 2 ? 'اكتب اسمك الكامل' : null,
                       ),
                       const SizedBox(height: 12),
                     ],
+                    if (_byPhone) ...[
+                      _phoneField(required: true),
+                      Text(tr('يصلك رمز التحقق على واتساب هذا الرقم.'), style: const TextStyle(color: muted, fontSize: 12)),
+                    ] else
                     TextFormField(
                       controller: _email,
                       enabled: !_codeSent,
@@ -178,50 +294,36 @@ class _AuthScreenState extends State<AuthScreen> {
                       decoration: InputDecoration(labelText: _mode == _Mode.register ? 'البريد الإلكتروني *' : 'البريد الإلكتروني'),
                       validator: (value) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((value ?? '').trim()) ? null : 'أدخل بريدًا صحيحًا',
                     ),
-                    if (_mode == _Mode.register) ...[
+                    if (_mode == _Mode.register && !_byPhone) ...[
                       const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _phone,
-                        enabled: !_codeSent,
-                        keyboardType: TextInputType.phone,
-                        maxLength: 8,
-                        textDirection: TextDirection.ltr,
-                        autofillHints: const [AutofillHints.telephoneNumberNational],
-                        decoration: InputDecoration(
-                          labelText: tr('رقم الهاتف العُماني (اختياري)'),
-                          hintText: '00000000',
-                          counterText: '',
-                          prefixText: '+968 ',
-                        ),
-                        validator: (value) {
-                          final input = (value ?? '').trim();
-                          return input.isEmpty || RegExp(r'^\d{8}$').hasMatch(input) ? null : 'أدخل 8 أرقام عمانية فقط';
-                        },
-                      ),
+                      _phoneField(required: _phoneRequired),
+                      if (_whatsappCodes)
+                        Text(tr(_phoneRequired ? 'يصلك رمز على واتساب لتوثيق رقمك مع رمز البريد.' : 'إذا أضفت رقمك يصلك رمز على واتساب لتوثيقه.'),
+                            style: const TextStyle(color: muted, fontSize: 12)),
                     ],
-                    if (_codeSent) ...[
+                    if (_codeSent && !_finishing) ...[
                       const SizedBox(height: 12),
-                      Text('أرسلنا رمزًا من 6 أرقام إلى ${_email.text.trim()}.', style: const TextStyle(color: muted)),
+                      Text(_byPhone ? 'أرسلنا رمزًا من 6 أرقام على واتساب إلى $_phoneNumber.' : 'أرسلنا رمزًا من 6 أرقام إلى ${_email.text.trim()}.',
+                          style: const TextStyle(color: muted)),
                       if (_devCode.isNotEmpty) Text('رمز التجربة: $_devCode', style: const TextStyle(fontWeight: FontWeight.w700)),
                       const SizedBox(height: 8),
-                      TextFormField(
-                        controller: _code,
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
-                        autofillHints: const [AutofillHints.oneTimeCode],
-                        decoration: InputDecoration(labelText: tr('رمز التحقق')),
-                        validator: (value) => RegExp(r'^\d{6}$').hasMatch((value ?? '').trim()) ? null : 'الرمز 6 أرقام',
-                      ),
+                      _codeField(_code, _provingPhone ? 'رمز البريد الإلكتروني' : 'رمز التحقق', const ValueKey('auth-code')),
+                      if (_provingPhone) ...[
+                        Text('وأرسلنا رمزًا آخر على واتساب إلى $_phoneNumber.', style: const TextStyle(color: muted)),
+                        _codeField(_phoneCode, 'رمز واتساب', const ValueKey('auth-phone-code')),
+                      ],
                     ],
                     if (needsPassword) ...[
                       const SizedBox(height: 12),
                       TextFormField(
+                        key: const ValueKey('auth-password'),
                         controller: _password,
-                        enabled: !(_mode == _Mode.register && _codeSent),
+                        enabled: !(_mode == _Mode.register && _codeSent) || _finishing,
                         obscureText: _hidden,
                         autofillHints: [_mode == _Mode.login ? AutofillHints.password : AutofillHints.newPassword],
                         decoration: InputDecoration(
-                          labelText: _mode == _Mode.reset ? 'كلمة المرور الجديدة' : _mode == _Mode.register ? 'كلمة المرور *' : 'كلمة المرور',
+                          labelText: _mode == _Mode.reset ? 'كلمة المرور الجديدة' : _mode == _Mode.register ? 'كلمة المرور *' : phoneLogin ? 'كلمة المرور (اختياري)' : 'كلمة المرور',
+                          helperText: phoneLogin ? tr('اتركها فارغة ليصلك رمز على واتساب') : null,
                           suffixIcon: IconButton(
                             icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                             onPressed: () => setState(() => _hidden = !_hidden),
@@ -229,7 +331,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                         validator: (value) {
                           final input = value ?? '';
-                          if (input.isEmpty) return 'أدخل كلمة المرور';
+                          if (input.isEmpty) return phoneLogin ? null : 'أدخل كلمة المرور';
                           if (_mode != _Mode.login && input.length < _minLength) return 'كلمة المرور $_minLength أحرف على الأقل';
                           return null;
                         },
@@ -249,7 +351,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 12),
                     if (_mode == _Mode.login) ...[
                       TextButton(onPressed: () => _switch(_Mode.register), child: const Text('ليس لديك حساب؟ أنشئ حسابًا')),
-                      TextButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور؟')),
+                      if (!_byPhone) TextButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور؟')),
                       const SizedBox(height: 4),
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _enterGuest,

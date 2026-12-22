@@ -187,8 +187,8 @@ export function createBookingLifecycle({
 
   async function deliver(row) {
     const user = db.prepare('SELECT name,email,active FROM users WHERE id=?').get(row.user_id);
-    // Demo and deleted accounts use .local addresses that cannot receive mail.
-    if (!user?.active || user.email.endsWith('.local')) return;
+    // Demo and deleted accounts use .local addresses, and phone-only accounts .invalid ones: neither receives mail.
+    if (!user?.active || /\.(local|invalid)$/.test(user.email)) return;
     const platform = loadSettings(db).platform_name;
     let timer;
     try {

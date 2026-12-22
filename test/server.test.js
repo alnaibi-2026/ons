@@ -1085,7 +1085,7 @@ test('approved customer owners stay disabled after restart, stay assignable and 
   assert.equal(fixture.db.prepare('SELECT status FROM venues WHERE id=?').get(venueId).status, 'inactive');
 });
 
-test('email OTP registration rejects existing emails and uses email only', async (t) => {
+test('email OTP registration rejects existing emails and keeps an unproven phone unverified', async (t) => {
   const codes = new Map();
   const fixture = await createFixture({
     verificationCodeSender: ({ channel, identifier, code }) => {
@@ -1103,9 +1103,10 @@ test('email OTP registration rejects existing emails and uses email only', async
   assert.equal(emailRequest.status, 200);
   // Nothing derived from the code may reach the requester: six digits are trivially guessed offline.
   assert.deepEqual(Object.keys(emailRequest.body).sort(), ['channel', 'expires_in', 'sent']);
+  // No WhatsApp number is connected, so no code can go to a phone.
   assert.equal((await client.request('/api/auth/otp/request', {
     method: 'POST', body: { channel: 'phone', identifier: phone, purpose: 'verify' },
-  })).status, 400);
+  })).body.code, 'whatsapp_codes_unavailable');
 
   const registration = await client.request('/api/auth/otp/register', {
     method: 'POST',
@@ -1123,7 +1124,7 @@ test('email OTP registration rejects existing emails and uses email only', async
   assert.equal(registration.body.user.email, email);
   assert.equal(registration.body.user.phone, phone);
   assert.equal(registration.body.user.email_verified, true);
-  assert.equal(registration.body.user.phone_verified, true);
+  assert.equal(registration.body.user.phone_verified, false, 'typed but not proven with a code');
 
   const duplicateRequest = await client.request('/api/auth/otp/request', {
     method: 'POST',
@@ -1333,7 +1334,7 @@ test('OTP rejects incorrect, exhausted, and expired codes', async (t) => {
   assert.equal(expired.status, 400);
 });
 
-test('phone OTP is rejected without sending an SMS or storing a code', async (t) => {
+test('phone OTP is refused without a WhatsApp number, without sending an SMS or storing a code', async (t) => {
   let smsRequests = 0;
   const fixture = await createFixture({
     twilioConfig: { accountSid: `AC${'a'.repeat(32)}`, authToken: 'test-auth-token', fromNumber: '+15005550006', messagingServiceSid: '' },
@@ -1345,8 +1346,8 @@ test('phone OTP is rejected without sending an SMS or storing a code', async (t)
     const result = await client.request('/api/auth/otp/request', {
       method: 'POST', body: { channel: 'phone', identifier: '+96894567890', purpose },
     });
-    assert.equal(result.status, 400);
-    assert.equal(result.body.code, 'email_only');
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, 'whatsapp_codes_unavailable');
   }
   assert.equal(smsRequests, 0);
   assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM verification_codes').get().count, 0);

@@ -141,6 +141,8 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 
 .pill { display: inline-block; padding: 4px 9px; border-radius: 999px; font-size: var(--fs-xs); background: #f8ecef; color: var(--forest); }
 .pill.ok { background: #e6f2ec; color: #226349; }
+/* Account numbers (C-10001, H-20001, S-30001): easy to read out and to search. */
+.account-code { display: inline-block; margin-inline-start: 4px; padding: 1px 7px; border: 1px solid #e3d3d8; border-radius: 6px; font: 600 var(--fs-xs)/1.6 ui-monospace, Consolas, monospace; color: var(--forest); background: #fff; direction: ltr; unicode-bidi: isolate; }
 .pill.warn { background: #f9f0e1; color: #7a5115; }
 .pill.bad { background: #f9eae8; color: #97352d; }
 .pill.info { background: #e8eff8; color: #2c5687; }

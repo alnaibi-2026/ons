@@ -203,7 +203,7 @@ test('dialog errors show once and disappear after the notification timeout', asy
   assert.equal(notifications.length, 0);
 });
 
-test('login page keeps email-only login without Google or Apple', async () => {
+test('login page offers email, and the phone only when the administrator allows it, without Google or Apple', async () => {
   const context = await customerApp();
   context.location = { hostname: 'localhost', protocol: 'http:' };
   context.localStorage = { getItem: () => 'ar' };
@@ -217,9 +217,16 @@ test('login page keeps email-only login without Google or Apple', async () => {
   `, context);
 
   vm.runInContext('renderAuth()', context);
-  const html = elements['page-content'].innerHTML;
+  let html = elements['page-content'].innerHTML;
   assert.match(html, /data-auth-method="email"/);
-  assert.doesNotMatch(html, /data-auth-method="phone"/);
+  assert.match(html, /data-auth-method="phone"/);
+  vm.runInContext(`state.authMethod = 'phone'; renderAuth();`, context);
+  assert.match(elements['page-content'].innerHTML, /name="phone"[^>]*required/);
+  assert.match(elements['page-content'].innerHTML, /اتركها فارغة ليصلك رمز على واتساب/);
+  vm.runInContext(`state.phoneLoginEnabled = false; renderAuth();`, context);
+  html = elements['page-content'].innerHTML;
+  assert.doesNotMatch(html, /data-auth-method="phone"|name="phone"/);
+  assert.match(html, /name="email"/);
   // Sign-in needs no account type: users enter with their main role and switch roles in Settings.
   assert.doesNotMatch(html, /login-account-role|نوع الحساب/);
   assert.match(html, /الدخول كضيف/);

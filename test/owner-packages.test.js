@@ -555,3 +555,86 @@ test('the admin edits WhatsApp templates, sends them to Meta, and only approved 
   assert.equal((await f.admin('/api/admin/whatsapp/templates/review', undefined, 'DELETE')).body.code, 'template_required');
   assert.equal((await f.owner.request('/api/admin/whatsapp/templates/sync', {})).status, 403);
 });
+
+test('people sign up and sign in with their phone number and a WhatsApp code, when the administrator allows it', async (t) => {
+  const graph = fakeGraph();
+  // The real code sender, so the codes go out through the fake WhatsApp.
+  const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl, verificationCodeSender: undefined });
+  const config = async () => (await fetch(`${f.baseUrl}/api/public-config`)).json();
+  const guest = f.client();
+  const ask = (identifier, purpose, request = guest) => request('/api/auth/otp/request', { channel: 'phone', identifier, purpose });
+  const lastCode = () => graph.requests.filter((item) => item.body?.template?.name === 'ons_verification_code').at(-1)?.body.template.components[0].parameters[0].text;
+
+  // Not before a number is connected and Meta approved the code template.
+  assert.equal((await ask('91234567', 'register')).body.code, 'whatsapp_codes_unavailable');
+  assert.equal((await f.admin('/api/admin/whatsapp', { phone_number_id: '1234567890', waba_id: '9876543210', access_token: 'EAAG-test-token-1234567890' }, 'PUT')).status, 200);
+  assert.equal((await config()).phoneSignup, false);
+  const submitted = await f.admin('/api/admin/whatsapp/templates/otp/submit', {});
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+  const created = graph.requests.find((item) => item.body?.name === 'ons_verification_code');
+  assert.equal(created.body.category, 'AUTHENTICATION');
+  assert.deepEqual(created.body.components.map((item) => item.type), ['BODY', 'FOOTER', 'BUTTONS']);
+  assert.equal(created.body.components[2].buttons[0].otp_type, 'COPY_CODE');
+  graph.templates.set('ons_verification_code', 'APPROVED');
+  await f.admin('/api/admin/whatsapp/templates/sync', {});
+  assert.equal((await config()).phoneSignup, false, 'still off until the administrator turns the template on');
+  assert.equal((await f.admin('/api/admin/whatsapp/templates/otp/enabled', { enabled: true }, 'PUT')).status, 200);
+  assert.equal((await config()).phoneSignup, true);
+  assert.equal((await f.admin('/api/bootstrap')).body.whatsapp.codes_ready, true);
+
+  // A new account with only a phone number.
+  assert.equal((await ask('81234567', 'register')).body.code, 'invalid_phone');
+  const asked = await ask('91234567', 'register');
+  assert.equal(asked.status, 200, JSON.stringify(asked.body));
+  assert.equal(asked.body.dev_code, undefined);
+  const sent = graph.requests.at(-1).body;
+  assert.equal(sent.to, '96891234567');
+  assert.equal(sent.template.components[1].sub_type, 'url', 'the copy-code button carries the code too');
+  const code = lastCode();
+  assert.match(code, /^\d{6}$/);
+  assert.equal((await guest('/api/auth/otp/verify', { channel: 'phone', identifier: '91234567', code: '000000' })).body.code, 'invalid_verification_code');
+  assert.equal((await guest('/api/auth/otp/verify', { channel: 'phone', identifier: '91234567', code })).body.new_account, true);
+  const made = await guest('/api/auth/otp/register', { channel: 'phone', identifier: '91234567', code, name: 'سالم', role: 'customer', password: PASSWORD });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal(made.body.user.phone, '+96891234567');
+  assert.equal(made.body.user.phone_verified, true);
+  assert.match(made.body.user.email, /@phone\.invalid$/);
+
+  // Signing in: with the number and the password, or with a new WhatsApp code.
+  assert.equal((await f.client()('/api/auth/login', { email: '9123 4567', password: PASSWORD })).status, 200);
+  assert.equal((await f.client()('/api/auth/login', { email: '91234567', password: 'wrong-password-123' })).status, 401);
+  const phoneUser = f.client();
+  await ask('91234567', 'login', phoneUser);
+  const signedIn = await phoneUser('/api/auth/otp/verify', { channel: 'phone', identifier: '+96891234567', code: lastCode() });
+  assert.equal(signedIn.body.user.name, 'سالم');
+  assert.equal((await ask('91234567', 'register')).body.code, 'phone_exists');
+
+  // The administrator requires every new email account to prove a phone number on WhatsApp.
+  assert.equal((await f.admin('/api/admin/settings', { require_phone_verification: true }, 'PUT')).status, 200);
+  assert.equal((await config()).phoneVerificationRequired, true);
+  const emailUser = f.client();
+  const emailCode = (await emailUser('/api/auth/otp/request', { channel: 'email', identifier: 'mixed@example.test', purpose: 'register' })).body.dev_code;
+  const signUp = (extra) => emailUser('/api/auth/otp/register', { channel: 'email', identifier: 'mixed@example.test', code: emailCode, name: 'منى', role: 'customer', password: PASSWORD, ...extra });
+  assert.equal((await signUp({})).body.code, 'phone_verification_required');
+  assert.equal((await signUp({ phone: '97654321' })).body.code, 'phone_verification_required');
+  await ask('97654321', 'phone', emailUser);
+  const both = await signUp({ phone: '97654321', phone_code: lastCode() });
+  assert.equal(both.status, 201, JSON.stringify(both.body));
+  assert.equal(both.body.user.phone_verified, true);
+  assert.equal((await f.client()('/api/auth/register', { name: 'بدون رقم', email: 'nophone@example.test', password: PASSWORD, role: 'customer' })).body.code, 'phone_verification_required');
+
+  // An existing account proves its number from its settings; an account that only typed it loses it.
+  f.app.db.prepare("UPDATE users SET phone='+96899887766',phone_verified=0 WHERE id=?").run(f.owner.id);
+  await ask('99887766', 'phone', f.customer.request);
+  assert.equal((await f.customer.request('/api/account/phone', { phone: '99887766', code: '111111' }, 'PUT')).body.code, 'invalid_verification_code');
+  const proven = await f.customer.request('/api/account/phone', { phone: '99887766', code: lastCode() }, 'PUT');
+  assert.equal(proven.body.user.phone_verified, true, JSON.stringify(proven.body));
+  assert.equal(f.app.db.prepare('SELECT phone FROM users WHERE id=?').get(f.owner.id).phone, '');
+  assert.equal((await ask('99887766', 'phone', f.owner.request)).body.code, 'phone_exists');
+
+  // Turning phone sign-up off keeps proving numbers possible.
+  assert.equal((await f.admin('/api/admin/settings', { phone_signup: false }, 'PUT')).status, 200);
+  assert.equal((await ask('91234567', 'login')).body.code, 'phone_signup_disabled');
+  assert.equal((await config()).phoneSignup, false);
+  assert.equal((await ask('92223333', 'phone', f.customer.request)).status, 200);
+});

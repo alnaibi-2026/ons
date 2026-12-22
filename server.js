@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionKey } from './enterprise/thawani.js';
 import { HttpError } from './http-error.js';
-import { sendEmail, sendEmailOtp, sendTwilioSms } from './messaging.js';
+import { sendEmail, sendEmailOtp } from './messaging.js';
 import { backupDatabase } from './database-backup.js';
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
@@ -514,6 +514,38 @@ function userRoles(db, userId, primaryRole) {
   return [...new Set([primaryRole, 'customer', ...db.prepare('SELECT role FROM user_roles WHERE user_id=? ORDER BY role').all(userId).map((row) => row.role)])];
 }
 
+/** Prefix and first number of the account numbers for each role. */
+export const ACCOUNT_CODE_RULES = { customer: ['C', 10001], owner: ['H', 20001], provider: ['S', 30001] };
+
+/**
+ * Gives a number to every active account for its main role, and to every role the administrator granted,
+ * in the order they were made. Owners and providers waiting for approval get theirs once approved.
+ */
+function syncAccountCodes(db, now = new Date()) {
+  const missing = db.prepare(`SELECT id AS user_id, role, created_at AS since, rowid AS position FROM users u
+      WHERE u.role IN ('customer','owner','provider') AND u.active=1
+        AND NOT EXISTS (SELECT 1 FROM account_codes c WHERE c.user_id=u.id AND c.role=u.role)
+    UNION ALL
+    SELECT r.user_id, r.role, r.granted_at, r.rowid + 1000000000 FROM user_roles r JOIN users u ON u.id=r.user_id
+      WHERE u.role<>'admin' AND NOT EXISTS (SELECT 1 FROM account_codes c WHERE c.user_id=r.user_id AND c.role=r.role)
+    ORDER BY since, position`).all();
+  if (!missing.length) return;
+  const next = db.prepare('SELECT MAX(number) AS number FROM account_codes WHERE role=?');
+  const insert = db.prepare('INSERT OR IGNORE INTO account_codes(user_id,role,number,code,created_at) VALUES(?,?,?,?,?)');
+  dbTransaction(db, () => {
+    for (const row of missing) {
+      const [prefix, first] = ACCOUNT_CODE_RULES[row.role];
+      const number = Math.max(Number(next.get(row.role).number || 0) + 1, first);
+      insert.run(row.user_id, row.role, number, `${prefix}-${number}`, now.toISOString());
+    }
+  });
+}
+
+/** An account's numbers by role, e.g. { customer: 'C-10001', owner: 'H-20003' }. */
+function accountCodesOf(db, userId) {
+  return Object.fromEntries(db.prepare('SELECT role,code FROM account_codes WHERE user_id=? ORDER BY role').all(userId).map((row) => [row.role, row.code]));
+}
+
 function hasUserRole(db, userId, primaryRole, role) {
   return userRoles(db, userId, primaryRole).includes(role);
 }
@@ -808,6 +840,8 @@ const DEFAULT_PLATFORM_SETTINGS = {
   allow_registration: true,
   require_email_verification: false,
   require_phone_verification: false,
+  // Sign-up and sign-in with a phone number and a WhatsApp code, once Meta approves the code template.
+  phone_signup: true,
   maintenance_mode: false,
   auto_approve_venues: false,
   auto_approve_bookings: false,
@@ -1568,9 +1602,16 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
       ? db.prepare(`SELECT id,NULL AS booking_id,customer_id,message,status,created_at,resolved_at,reply,replied_at,? AS customer
           FROM contact_messages WHERE customer_id=? ORDER BY created_at DESC`).all(user.name, user.id)
       : [];
+  const codes = new Map();
+  if (user.role === 'admin') {
+    for (const row of db.prepare('SELECT user_id,role,code FROM account_codes').all()) {
+      codes.set(row.user_id, { ...codes.get(row.user_id), [row.role]: row.code });
+    }
+  }
   const users = user.role === 'admin'
     ? db.prepare(`SELECT id,name,email,phone,role,active,email_verified,phone_verified,created_at FROM users ORDER BY created_at DESC LIMIT 500`).all().map((row) => ({
         ...row,
+        codes: codes.get(row.id) || {},
         roles: userRoles(db, row.id, row.role),
         active: Boolean(row.active),
         email_verified: Boolean(row.email_verified),
@@ -1912,6 +1953,7 @@ export async function createRiwaqApp({
     demoAccounts = await seedDemoAccounts(db, log);
     if (hideSamples) hideSampleVenues(db);
     seedVenueTypes(db);
+    syncAccountCodes(db, clock());
   } catch (error) {
     db.close();
     throw error;
@@ -1935,15 +1977,8 @@ export async function createRiwaqApp({
   const pushConfigured = firebase.enabled || oneSignalEnabled;
   const NO_DEVICE = 'لا يوجد جوال مشترك في الإشعارات لهذا الحساب: يجب أن يثبّت المستخدم آخر نسخة من التطبيق ويسجّل الدخول ويسمح بالإشعارات.';
   const deliverVerificationCode = verificationCodeSender || (async ({ channel, identifier, code, purpose }) => {
-    if (channel === 'phone') {
-      return sendTwilioSms({
-        identifier,
-        code,
-        config: twilioConfig,
-        fetchImpl: twilioFetch,
-        allowDevelopmentCode: process.env.RIWAQ_SHOW_DEV_OTP === 'true',
-      });
-    }
+    // Phone codes go on WhatsApp, from the number connected in the admin panel.
+    if (channel === 'phone') return whatsapp.sendCode(identifier, code);
     if (process.env.NODE_ENV !== 'production' && process.env.RIWAQ_SHOW_DEV_OTP === 'true') {
       console.log(`Ons verification code for ${identifier}: ${code}`);
       return { sent: false, development: true };
@@ -2132,6 +2167,34 @@ export async function createRiwaqApp({
   };
   const refundAccountOf = (userId) => db.prepare('SELECT bank_name,account_name,account_number,iban,updated_at FROM customer_refund_accounts WHERE user_id=?').get(userId) || null;
   const limitCodes = createCodeLimiter(getNow, HttpError);
+  // Every WhatsApp code costs money, so one address may ask for only so many, whatever the numbers.
+  const limitPhoneCodes = createCodeLimiter(getNow, HttpError, 15);
+  const phoneCodesReady = () => whatsapp.codesReady();
+  const phoneSignupOpen = (current) => Boolean(current.phone_signup) && phoneCodesReady();
+  const phoneRequired = (current) => Boolean(current.require_phone_verification) && phoneCodesReady();
+  const OMAN_PHONE = /^\+968[79]\d{7}$/;
+
+  /** Checks a code sent to this email or number; counts a wrong try. Returns the stored code row. */
+  function matchCode(channel, identifier, code) {
+    httpErrorIf(!/^\d{6}$/.test(String(code || '')), 400, 'رمز التحقق مكوّن من 6 أرقام.', 'invalid_verification_code');
+    const record = db.prepare('SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1')
+      .get(channel, hash(`${channel}:${identifier}`), Math.floor(getNow().getTime() / 1000));
+    httpErrorIf(!record, 400, 'رمز التحقق منتهي أو غير موجود. اطلب رمزًا جديدًا.', 'otp_not_found');
+    httpErrorIf(record.attempts >= 5, 429, 'تجاوزت محاولات رمز التحقق. اطلب رمزًا جديدًا.', 'otp_attempts');
+    if (!secureEqual(hash(String(code)), record.code_hash)) {
+      db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
+      throw new HttpError(400, 'رمز التحقق غير صحيح.', 'invalid_verification_code');
+    }
+    return record;
+  }
+
+  /** A number proven by a code now belongs to this account: other accounts that only typed it lose it. */
+  function claimPhone(userId, phone) {
+    db.prepare("UPDATE users SET phone='',phone_verified=0,phone_verified_at='' WHERE phone=? AND id<>? AND phone_verified=0").run(phone, userId);
+    db.prepare('UPDATE users SET phone=?,phone_verified=1,phone_verified_at=? WHERE id=?').run(phone, getNow().toISOString(), userId);
+    db.prepare("DELETE FROM verification_codes WHERE channel='phone' AND identifier_hash=?").run(hash(`phone:${phone}`));
+  }
+  const verifiedPhoneOwner = (phone, exceptId = '') => db.prepare('SELECT id FROM users WHERE phone=? AND phone_verified=1 AND active=1 AND id<>?').get(phone, exceptId);
   const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
 
   /** Marks an awaiting booking as paid and tells everyone involved. Call inside a transaction. */
@@ -2323,6 +2386,9 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, {
         oneSignalAppId: oneSignalEnabled ? oneSignalAppId : '',
         firebasePush: firebase.enabled,
+        phoneSignup: phoneSignupOpen(settings),
+        phoneVerificationRequired: phoneRequired(settings),
+        whatsappCodes: phoneCodesReady(),
         maintenanceMode: settings.maintenance_mode,
         passwordMinLength: settings.password_min_length,
         platformName: settings.platform_name,
@@ -2346,23 +2412,37 @@ export async function createRiwaqApp({
     if (method === 'POST' && pathname === '/api/auth/otp/request') {
       const body = await readJson(req);
       const channel = body.channel;
-      httpErrorIf(channel === 'phone', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
-      const purpose = ['login', 'register', 'verify', 'reset'].includes(body.purpose) ? body.purpose : 'login';
-      httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
+      httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_channel');
+      // "phone" proves a number for an email sign-up or for an account's settings.
+      const purpose = ['login', 'register', 'verify', 'reset', 'phone'].includes(body.purpose) ? body.purpose : 'login';
       httpErrorIf(purpose === 'register' && !settings.allow_registration, 403, 'إنشاء الحسابات متوقف حاليًا.', 'registration_disabled');
-      const identifier = normalizeEmail(body.identifier);
-      if (purpose === 'register') {
+      httpErrorIf(purpose === 'phone' && channel !== 'phone', 400, 'اختر رقم الهاتف.', 'invalid_channel');
+      if (channel === 'phone') {
+        httpErrorIf(!phoneCodesReady(), 409, 'إرسال رموز التحقق عبر واتساب غير متاح حاليًا. استخدم البريد الإلكتروني.', 'whatsapp_codes_unavailable');
+        httpErrorIf(purpose === 'reset', 400, 'استعادة كلمة المرور بالبريد الإلكتروني. ويمكنك الدخول برمز واتساب بدلها.', 'email_only');
+        httpErrorIf(purpose !== 'phone' && !settings.phone_signup, 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
+        const phone = normalizePhone(body.identifier);
+        httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
+        if (purpose === 'register' || purpose === 'phone') {
+          httpErrorIf(verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر. سجّل الدخول به بدلًا من ذلك.', 'phone_exists');
+        }
+        if (purpose === 'login' || purpose === 'verify') {
+          httpErrorIf(db.prepare('SELECT 1 FROM users WHERE phone=? AND phone_verified=1 AND active=0').get(phone)
+            && !verifiedPhoneOwner(phone), 403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
+        }
+        limitPhoneCodes(`address:${clientAddress(req)}`);
+      }
+      const identifier = channel === 'phone' ? normalizePhone(body.identifier) : normalizeEmail(body.identifier);
+      if (purpose === 'register' && channel === 'email') {
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=1').get(identifier),
           409, 'يوجد حساب مسجل بهذا البريد بالفعل. سجّل الدخول بدلاً من إنشاء حساب جديد.', 'email_exists');
       }
-      if (purpose === 'login' || purpose === 'verify') {
+      if ((purpose === 'login' || purpose === 'verify') && channel === 'email') {
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=0').get(identifier),
           403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
       }
       httpErrorIf(channel === 'email' && (!EMAIL_PATTERN.test(identifier) || identifier.length > 254),
         400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
-      httpErrorIf(channel === 'phone' && !/^\+968\d{8}$/.test(identifier),
-        400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
       limitCodes(identifier);
       // The answer is the same whether or not the address has an account.
       if (purpose === 'reset' && !findRecoverableUser(db, identifier)) return jsonResponse(res, 200, { sent: true, channel, expires_in: 600 });
@@ -2373,7 +2453,7 @@ export async function createRiwaqApp({
       const now = getNow();
       const verificationId = randomId();
       db.prepare(`INSERT INTO verification_codes(id,channel,identifier_hash,code_hash,purpose,attempts,expires_at,created_at)
-        VALUES(?,?,?,?,?,?,?,?)`).run(verificationId, channel, identifierHash, codeHash, purpose === 'reset' ? 'verify' : purpose, 0, Math.floor(now.getTime() / 1000) + 600, now.toISOString());
+        VALUES(?,?,?,?,?,?,?,?)`).run(verificationId, channel, identifierHash, codeHash, ['reset', 'phone'].includes(purpose) ? 'verify' : purpose, 0, Math.floor(now.getTime() / 1000) + 600, now.toISOString());
       let delivery;
       try {
         delivery = await deliverVerificationCode({ channel, identifier, code, purpose });
@@ -2402,7 +2482,8 @@ export async function createRiwaqApp({
       const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier);
       const identifierHash = hash(`${channel}:${identifier}`);
       const code = String(body.code || '').trim();
-      httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
+      httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_channel');
+      httpErrorIf(channel === 'phone' && !phoneSignupOpen(settings), 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
       httpErrorIf(!/^\d{6}$/.test(code), 400, 'رمز التحقق مكوّن من 6 أرقام.', 'invalid_verification_code');
       if (channel === 'email') {
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=0').get(identifier),
@@ -2416,9 +2497,10 @@ export async function createRiwaqApp({
         db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
         throw new HttpError(400, 'رمز التحقق غير صحيح.', 'invalid_verification_code');
       }
+      // Only a number someone has already proven signs in to an account; a number merely typed at sign-up does not.
       let user = channel === 'email'
         ? db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(identifier)
-        : db.prepare('SELECT * FROM users WHERE phone=? AND active=1').get(identifier);
+        : db.prepare('SELECT * FROM users WHERE phone=? AND phone_verified=1 AND active=1').get(identifier);
       if (user) {
         httpErrorIf(user.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
         if (body.role) {
@@ -2427,7 +2509,6 @@ export async function createRiwaqApp({
         }
         db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
         if (channel === 'email') db.prepare('UPDATE users SET email_verified=1 WHERE id=?').run(user.id);
-        else db.prepare('UPDATE users SET phone_verified=1 WHERE id=?').run(user.id);
         user = db.prepare('SELECT * FROM users WHERE id=?').get(user.id);
         const activeRole = body.role || user.role;
         const session = startSession(db, user.id, 'public', activeRole);
@@ -2446,7 +2527,8 @@ export async function createRiwaqApp({
       const channel = body.channel;
       const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier);
       const code = String(body.code || '').trim();
-      httpErrorIf(channel !== 'email', 400, 'التسجيل والتحقق متاحان عبر البريد الإلكتروني فقط.', 'email_only');
+      httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_channel');
+      httpErrorIf(channel === 'phone' && !phoneSignupOpen(settings), 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
       httpErrorIf(!/^\d{6}$/.test(code), 400, 'رمز التحقق مكوّن من 6 أرقام.', 'invalid_verification_code');
       const identifierHash = hash(`${channel}:${identifier}`);
       const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=? AND expires_at>? ORDER BY created_at DESC LIMIT 1`)
@@ -2471,12 +2553,19 @@ export async function createRiwaqApp({
         providerApplication = validateProviderApplication(body.application);
       }
       let phone = '';
+      let phoneProven = channel === 'phone';
       if (channel === 'email') {
         if (body.phone !== undefined && String(body.phone).trim()) {
           phone = normalizePhone(body.phone);
-          httpErrorIf(!/^\+968\d{8}$/.test(phone),           400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
-          httpErrorIf(db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone), 409, 'يوجد حساب بهذا الرقم بالفعل.', 'phone_exists');
+          httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
+          httpErrorIf(verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر.', 'phone_exists');
+          // A WhatsApp code proves the number; without one it is kept but not verified.
+          if (body.phone_code) {
+            matchCode('phone', phone, String(body.phone_code).trim());
+            phoneProven = true;
+          }
         }
+        httpErrorIf(phoneRequired(settings) && !phoneProven, 400, 'أضف رقم هاتفك ووثّقه بالرمز الذي يصلك على واتساب.', 'phone_verification_required');
       }
       const id = randomId();
       const password = typeof body.password === 'string' ? body.password : randomId(24);
@@ -2486,10 +2575,11 @@ export async function createRiwaqApp({
       const email = channel === 'email' ? identifier : `${randomId(12)}@phone.invalid`;
       if (channel === 'phone') phone = identifier;
       httpErrorIf(channel === 'email' && db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
-      httpErrorIf(channel === 'phone' && db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone), 409, 'يوجد حساب بهذا الرقم بالفعل.', 'phone_exists');
+      httpErrorIf(channel === 'phone' && verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر. سجّل الدخول به بدلًا من ذلك.', 'phone_exists');
       try {
         db.prepare(`INSERT INTO users(id,name,email,password_hash,role,active,phone,email_verified,phone_verified,created_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, name, email, secret, body.role, (ownerApplication || providerApplication) ? 0 : 1, phone, channel === 'email' ? 1 : 0, channel === 'phone' || (channel === 'email' && phone) ? 1 : 0, created);
+          VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, name, email, secret, body.role, (ownerApplication || providerApplication) ? 0 : 1, phoneProven ? '' : phone, channel === 'email' ? 1 : 0, 0, created);
+        if (phoneProven) claimPhone(id, phone);
       } catch (error) {
         if (String(error.message).includes('UNIQUE constraint failed')) {
           throw new HttpError(409, channel === 'email' ? 'يوجد حساب بهذا البريد بالفعل.' : 'يوجد حساب بهذا الرقم بالفعل.', channel === 'email' ? 'email_exists' : 'phone_exists');
@@ -2529,6 +2619,7 @@ export async function createRiwaqApp({
     if (method === 'POST' && pathname === '/api/auth/register') {
       httpErrorIf(!settings.allow_registration, 403, 'إنشاء الحسابات متوقف حاليًا.', 'registration_disabled');
       httpErrorIf(settings.require_email_verification, 403, 'يجب التحقق من البريد الإلكتروني قبل إنشاء الحساب.', 'email_verification_required');
+      httpErrorIf(phoneRequired(settings), 403, 'أضف رقم هاتفك ووثّقه بالرمز الذي يصلك على واتساب.', 'phone_verification_required');
       const body = await readJson(req);
       const name = validateText(body.name, 'الاسم', { min: 2, max: 80 });
       const email = normalizeEmail(body.email);
@@ -2576,13 +2667,16 @@ export async function createRiwaqApp({
         addressAttempts.push(time);
         loginAttempts.set(addressKey, addressAttempts);
       };
+      // Customers may type their verified phone number instead of the email.
+      const phone = !adminPanel && !EMAIL_PATTERN.test(email) && OMAN_PHONE.test(normalizePhone(body.email)) ? normalizePhone(body.email) : '';
       const inactiveUser = EMAIL_PATTERN.test(email)
         ? db.prepare('SELECT id,role,active,email FROM users WHERE email=? AND active=0').get(email)
-        : null;
+        : phone && !verifiedPhoneOwner(phone) ? db.prepare('SELECT id FROM users WHERE phone=? AND phone_verified=1 AND active=0').get(phone) : null;
       if (inactiveUser && !adminPanel) {
         throw new HttpError(403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
       }
-      const user = EMAIL_PATTERN.test(email) ? db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(email) : null;
+      const user = EMAIL_PATTERN.test(email) ? db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(email)
+        : phone ? db.prepare('SELECT * FROM users WHERE phone=? AND phone_verified=1 AND active=1').get(phone) : null;
       const valid = user ? await passwordMatches(String(body.password || ''), user.password_hash) : false;
       if (valid && !adminPanel && body.role) {
         httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
@@ -2924,6 +3018,20 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { push_enabled: body.enabled });
     }
 
+    if (method === 'PUT' && pathname === '/api/account/phone') {
+      httpErrorIf(user.is_guest, 403, 'سجّل الدخول أولًا.', 'guest_account');
+      const body = await readJson(req);
+      const phone = normalizePhone(body.phone);
+      httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
+      httpErrorIf(verifiedPhoneOwner(phone, user.id), 409, 'هذا الرقم موثّق في حساب آخر.', 'phone_exists');
+      matchCode('phone', phone, String(body.code || '').trim());
+      dbTransaction(db, () => {
+        claimPhone(user.id, phone);
+        saveAudit(db, user.id, 'توثيق رقم الهاتف عبر واتساب');
+      });
+      return jsonResponse(res, 200, { user: asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(user.id)) });
+    }
+
     if (pathname === '/api/account/push/devices' && ['POST', 'DELETE'].includes(method)) {
       httpErrorIf(user.is_guest, 403, 'سجّل الدخول لتفعيل الإشعارات.', 'guest_account');
       const body = await readJson(req);
@@ -3078,6 +3186,8 @@ export async function createRiwaqApp({
     }
 
     if (method === 'GET' && pathname === '/api/bootstrap') {
+      // New accounts and newly approved owners and providers get their numbers here.
+      syncAccountCodes(db, getNow());
       const roles = user.is_guest ? ['customer'] : userRoles(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role);
       const loaded = loadBootstrap(db, user, getNow(), livePayments);
       packages.decorateVenues(loaded.venues);
@@ -3093,7 +3203,7 @@ export async function createRiwaqApp({
           audiences: Object.fromEntries(Object.keys(PUSH_AUDIENCES).map((key) => [key, pushAudience(key).length])),
           broadcasts: db.prepare('SELECT id,title,message,audience,recipients,delivered,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC,rowid DESC LIMIT 20').all(),
         } : undefined,
-        user: { ...user, roles, push_enabled: user.is_guest ? false : db.prepare('SELECT push_enabled FROM users WHERE id=?').get(user.id)?.push_enabled !== 0, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
+        user: { ...user, roles, codes: user.is_guest ? {} : accountCodesOf(db, user.id), push_enabled: user.is_guest ? false : db.prepare('SELECT push_enabled FROM users WHERE id=?').get(user.id)?.push_enabled !== 0, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
         paymentMode: livePayments ? 'live' : 'sandbox',
         thawaniCheckout: settings[thawaniSetting],
         thawaniPayments: user.role === 'admin' ? thawani.payments() : undefined,
@@ -3171,7 +3281,7 @@ export async function createRiwaqApp({
         next.default_language = body.default_language;
       }
       const booleanFields = [
-        'allow_registration', 'require_email_verification', 'require_phone_verification', 'maintenance_mode',
+        'allow_registration', 'require_email_verification', 'require_phone_verification', 'phone_signup', 'maintenance_mode',
         'auto_approve_venues', 'auto_approve_bookings', 'allow_guest_checkout', 'allow_cancellations',
         'service_booking_enabled', 'notify_admin_new_booking', 'notify_admin_new_venue', 'notify_admin_support',
         'notify_owner_booking', 'notify_customer_status', 'notify_email', 'thawani_checkout', 'thawani_live_checkout',
@@ -3398,7 +3508,7 @@ export async function createRiwaqApp({
         db.prepare('DELETE FROM favorites WHERE customer_id=?').run(target.id);
         db.prepare('DELETE FROM notifications WHERE user_id=?').run(target.id);
         db.prepare('DELETE FROM sessions WHERE user_id=?').run(target.id);
-        db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0 WHERE id=?`)
+        db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0,phone='',phone_verified=0,phone_verified_at='' WHERE id=?`)
           .run(`deleted+${target.id}@invalid.local`, randomId(64), target.id);
         db.prepare(`UPDATE venues SET status='inactive' WHERE owner_id=?`).run(target.id);
         db.prepare(`UPDATE provider_services SET active=0 WHERE provider_id=?`).run(target.id);
@@ -4519,7 +4629,7 @@ export async function createRiwaqApp({
         db.prepare('DELETE FROM favorites WHERE customer_id=?').run(user.id);
         db.prepare('DELETE FROM notifications WHERE user_id=?').run(user.id);
         db.prepare('DELETE FROM push_devices WHERE user_id=?').run(user.id);
-        db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0 WHERE id=?`)
+        db.prepare(`UPDATE users SET name='حساب محذوف',email=?,password_hash=?,active=0,phone='',phone_verified=0,phone_verified_at='' WHERE id=?`)
           .run(`deleted+${user.id}@invalid.local`, randomId(64), user.id);
         db.prepare(`UPDATE venues SET status='inactive' WHERE owner_id=?`).run(user.id);
         db.prepare('UPDATE provider_services SET active=0 WHERE provider_id=?').run(user.id);

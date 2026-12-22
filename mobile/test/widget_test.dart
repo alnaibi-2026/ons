@@ -17,6 +17,7 @@ import 'package:ons_mobile/format.dart';
 import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
 import 'package:ons_mobile/partner_packages.dart';
+import 'package:ons_mobile/phone_verify.dart';
 import 'package:ons_mobile/refund_account.dart';
 import 'package:ons_mobile/service_directory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -858,6 +859,108 @@ void main() {
     expect(find.textContaining('قبل الموعد بـ3 أيام'), findsOneWidget);
     await tester.scrollUntilVisible(find.textContaining('تصوير رائع'), 200, scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
     expect(find.textContaining('سارة'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('a new person signs in with a phone number and a WhatsApp code, and finishes the account with the same code', (tester) async {
+    final data = bootstrap('customer');
+    final calls = <String, Map<String, dynamic>>{};
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/public-config') return json({'passwordMinLength': 8, 'phoneSignup': true, 'whatsappCodes': true});
+        if (request.method == 'POST') calls[path] = jsonDecode(request.body.isEmpty ? '{}' : request.body) as Map<String, dynamic>;
+        if (path == '/api/auth/otp/request') return json({'sent': true, 'channel': 'phone', 'expires_in': 600});
+        if (path == '/api/auth/otp/verify') return json({'verified': true, 'channel': 'phone', 'new_account': true});
+        if (path == '/api/auth/otp/register') return json({'user': data['user'], 'csrf': 'token'}, status: 201);
+        return path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
+    await tester.runAsync(state.start);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('رقم الهاتف (واتساب)'));
+    await tester.pumpAndSettle();
+    expect(find.text('نسيت كلمة المرور؟'), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('auth-phone')), '91234567');
+    await tester.ensureVisible(find.text('متابعة'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('متابعة'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(calls['/api/auth/otp/request'], {'channel': 'phone', 'identifier': '+96891234567', 'purpose': 'login', 'role': ''});
+    expect(calls.containsKey('/api/auth/login'), isFalse, reason: 'no password, so a code instead');
+
+    await tester.enterText(find.byKey(const ValueKey('auth-code')), '123456');
+    await tester.ensureVisible(find.text('دخول'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('دخول'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('الاسم الكامل *'), findsOneWidget, reason: 'no account yet: finish one');
+    await tester.enterText(find.byType(TextFormField).first, 'سالم');
+    await tester.enterText(find.byKey(const ValueKey('auth-password')), 'secret-pass-2026');
+    await tester.ensureVisible(find.text('إنشاء الحساب'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('إنشاء الحساب'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(calls['/api/auth/otp/register'], {
+      'channel': 'phone', 'identifier': '+96891234567', 'code': '123456', 'name': 'سالم', 'role': 'customer', 'password': 'secret-pass-2026',
+    });
+    expect(state.user, isNotNull);
+    state.dispose();
+  });
+
+  testWidgets('an account verifies its phone number with a WhatsApp code from the settings', (tester) async {
+    final data = bootstrap('customer');
+    final calls = <String>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/public-config') return json({'whatsappCodes': true});
+        if (path == '/api/auth/otp/request' || path == '/api/account/phone') calls.add('${request.method} $path ${request.body}');
+        if (path == '/api/account/phone') {
+          (data['user'] as Map)..['phone'] = '+96891234567'..['phone_verified'] = true;
+          return json({'user': data['user']});
+        }
+        return path == '/api/bootstrap' ? json(data) : json({'sent': true});
+      }),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    expect(PhoneRow.shown(state), isTrue);
+    await tester.pumpWidget(MaterialApp(home: PhoneVerifyPage(state: state)));
+    await tester.enterText(find.byKey(const Key('phone-verify-number')), '81234567');
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('phone-verify-send')));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('phone-verify-number')), '91234567');
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('phone-verify-send')));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('phone-verify-code')), '654321');
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('phone-verify-save')));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(calls.first, contains('"purpose":"phone"'));
+    expect(calls.last, 'PUT /api/account/phone {"phone":"+96891234567","code":"654321"}');
+    expect(state.user?['phone_verified'], isTrue);
     state.dispose();
   });
 

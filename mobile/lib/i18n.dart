@@ -13,6 +13,8 @@ final List<(RegExp, String)> _patterns = [
   (RegExp(r'^تصبح المستحقات قابلة للتحويل بعد (\d+) (?:أيام|يومًا) من انتهاء المناسبة إذا لم يعترض العميل\.$'), r'Dues become payable $1 days after the event ends if the customer does not object.'),
   (RegExp(r'^الإشعارات، (\d+) غير مقروءة$'), r'Notifications, $1 unread'),
   (RegExp(r'^أرسلنا رمزًا من 6 أرقام إلى (.+)\.$'), r'We sent a 6-digit code to $1.'),
+  (RegExp(r'^أرسلنا رمزًا من 6 أرقام على واتساب إلى (.+)\.$'), r'We sent a 6-digit code on WhatsApp to $1.'),
+  (RegExp(r'^وأرسلنا رمزًا آخر على واتساب إلى (.+)\.$'), r'And another code on WhatsApp to $1.'),
   (RegExp(r'^رمز التجربة: (.+)$'), r'Test code: $1'),
   (RegExp(r'^كلمة المرور (\d+) أحرف على الأقل$'), r'Password must be at least $1 characters'),
   (RegExp(r'^اكتب (\d+) أحرف على الأقل$'), r'Write at least $1 characters'),

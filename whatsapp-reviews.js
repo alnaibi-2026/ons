@@ -17,6 +17,15 @@ const BATCH = 30;
 
 /** What each kind of message is for, and the values it is sent with, in order: {{1}}, {{2}}, ... */
 export const TEMPLATE_PURPOSES = {
+  otp: {
+    label: 'رمز التحقق', category: 'AUTHENTICATION', automatic: true,
+    when: 'عند التسجيل أو الدخول برقم الهاتف، وعند توثيق رقم الهاتف. يصل خلال ثوانٍ مع زر «نسخ الرمز».',
+    variables: ['رمز التحقق'],
+    sample: ['123456'],
+    name: 'ons_verification_code',
+    // Meta writes authentication messages itself; this text only shows the administrator what arrives.
+    body: '{{1}} هو رمز التحقق الخاص بك. لأمانك، لا تشاركه مع أحد.\nينتهي هذا الرمز خلال 10 دقائق.',
+  },
   review: {
     label: 'طلب تقييم', category: 'UTILITY', automatic: true,
     when: 'في اليوم التالي للمناسبة، من الساعة 10 صباحًا، مرة واحدة لكل حجز لم يُقيَّم.',
@@ -160,6 +169,8 @@ export function whatsappNumber(phone) {
 export function templateProblem(purpose, body) {
   const definition = TEMPLATE_PURPOSES[purpose];
   const text = String(body || '');
+  // Meta fixes the wording of verification codes, so only the code itself is checked.
+  if (definition.category === 'AUTHENTICATION') return text.includes('{{1}}') ? '' : 'أضف {{1}} (رمز التحقق) في النص.';
   if (text.trim().length < 10) return 'اكتب نص الرسالة.';
   if (text.length > 1024) return 'نص الرسالة أطول من 1024 حرفًا.';
   const used = [...text.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((match) => Number(match[1]));
@@ -250,6 +261,7 @@ export function createWhatsAppReviews({
       waba_id: settings?.waba_id || '',
       updated_at: row?.updated_at || null,
       email_fallback: Boolean(sendEmail),
+      codes_ready: codesReady(),
       sent: counts,
       sends,
       broadcasts,
@@ -388,7 +400,11 @@ export function createWhatsAppReviews({
     const existing = templateRow(id);
     failIf(!existing, 404, 'القالب غير موجود.', 'not_found');
     const definition = TEMPLATE_PURPOSES[existing.purpose];
-    const components = [{ type: 'BODY', text: existing.body, example: { body_text: [definition.sample] } }];
+    // Authentication templates have no text of their own: Meta adds the security note, the expiry and a copy button.
+    const components = definition.category === 'AUTHENTICATION'
+      ? [{ type: 'BODY', add_security_recommendation: true }, { type: 'FOOTER', code_expiration_minutes: 10 },
+        { type: 'BUTTONS', buttons: [{ type: 'OTP', otp_type: 'COPY_CODE' }] }]
+      : [{ type: 'BODY', text: existing.body, example: { body_text: [definition.sample] } }];
     let metaId = existing.meta_id;
     let metaStatus = 'PENDING';
     if (metaId) {
@@ -440,9 +456,30 @@ export function createWhatsAppReviews({
       template: {
         name: template.name,
         language: { code: template.language },
-        components: [{ type: 'body', parameters: values.map((value) => ({ type: 'text', text: String(value ?? '').slice(0, 300) || '-' })) }],
+        components: TEMPLATE_PURPOSES[template.purpose]?.category === 'AUTHENTICATION'
+          // The code goes in the text and again behind the copy button.
+          ? [{ type: 'body', parameters: [{ type: 'text', text: String(values[0]) }] },
+            { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: String(values[0]) }] }]
+          : [{ type: 'body', parameters: values.map((value) => ({ type: 'text', text: String(value ?? '').slice(0, 300) || '-' })) }],
       },
     });
+  }
+
+  /** True when verification codes can go out on WhatsApp: the number is on and Meta approved the code template. */
+  function codesReady() {
+    const row = db.prepare('SELECT enabled FROM whatsapp_settings WHERE id=1').get();
+    return Boolean(row?.enabled) && Boolean(automaticTemplate('otp')) && Boolean(readQuietly());
+  }
+
+  /** Sends a verification code. The caller has already limited how often a number and an address may ask. */
+  async function sendCode(phone, code) {
+    const settings = readQuietly();
+    const template = automaticTemplate('otp');
+    failIf(!settings?.enabled || !template, 409, 'إرسال رموز التحقق عبر واتساب غير متاح حاليًا. استخدم البريد الإلكتروني.', 'whatsapp_codes_unavailable');
+    const to = whatsappNumber(phone);
+    failIf(!to, 400, 'أدخل رقم هاتف صحيحًا.', 'invalid_phone');
+    await sendTemplate(settings, template, to, [code]);
+    return { sent: true };
   }
 
   async function sendTest(phone, templateId, actorId) {
@@ -560,7 +597,7 @@ export function createWhatsAppReviews({
       try {
         if (usable && to) {
           await sendTemplate(whatsapp, usable, to, [item.customer_name || 'عميلنا', item.item_name, link]);
-        } else if (sendEmail && item.email) {
+        } else if (sendEmail && item.email && !/\.(local|invalid)$/.test(item.email)) {
           await sendEmail({
             to: item.email,
             subject: `كيف كانت تجربتك مع ${item.item_name}؟`,
@@ -714,5 +751,5 @@ export function createWhatsAppReviews({
     return null;
   }
 
-  return { handle, run, status, optedIn };
+  return { handle, run, status, optedIn, codesReady, sendCode };
 }

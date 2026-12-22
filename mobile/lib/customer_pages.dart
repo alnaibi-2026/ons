@@ -11,6 +11,7 @@ import 'customer_screens.dart';
 import 'format.dart';
 import 'legal_screen.dart';
 import 'partner_packages.dart';
+import 'phone_verify.dart';
 import 'refund_account.dart';
 import 'venue_detail.dart';
 import 'widgets.dart';
@@ -701,7 +702,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
                 child: Text(text(user['name']).isEmpty ? '؟' : text(user['name']).substring(0, 1), style: const TextStyle(color: Colors.white)),
               ),
               title: Text(text(user['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text(guest ? 'تتصفح كضيف' : text(user['email']), textDirection: guest ? null : TextDirection.ltr, textAlign: TextAlign.right),
+              subtitle: Text(guest ? 'تتصفح كضيف' : accountSummary(user), textDirection: guest ? null : TextDirection.ltr, textAlign: TextAlign.right),
               trailing: guest ? null : OutlinedButton(onPressed: () => account.editName(context), child: const Text('تعديل')),
             ),
           ),
@@ -711,6 +712,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
           if (!guest) ...[
             _SettingsRow('المعلومات الشخصية', 'تعديل الاسم المرتبط بحسابك', icon: Icons.person_outline, onTap: () => account.editName(context)),
             _SettingsRow('تغيير كلمة المرور', 'حدّث كلمة المرور لحماية حسابك.', icon: Icons.key_outlined, onTap: () => account.changePassword(context)),
+            if (PhoneRow.shown(state)) PhoneRow(state: state),
             if (PushSwitch.shown(state)) PushSwitch(state: state),
             _SettingsRow(
               'حساب استرداد المبالغ',

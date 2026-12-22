@@ -262,6 +262,21 @@ const ENGLISH = {
   'لربط OneSignal:': 'To connect OneSignal:',
   'Firebase مربوط': 'Firebase connected', 'Firebase غير مربوط: لن تصل إشعارات الجوال': 'Firebase not connected: phone notifications will not arrive',
   'لربط إشعارات الجوال:': 'To connect phone notifications:',
+  'الاسم أو الرقم (مثل C-10001) أو البريد أو الهاتف أو الدور': 'Name, number (e.g. C-10001), email, phone or role',
+  'رمز التحقق': 'Verification code', 'مصادقة (Authentication)': 'Authentication', 'رموز التحقق تعمل': 'Verification codes on',
+  'رموز التحقق متوقفة': 'Verification codes off', 'إيقاف رموز التحقق': 'Turn off verification codes', 'تشغيل رموز التحقق': 'Turn on verification codes',
+  'عند التسجيل أو الدخول برقم الهاتف، وعند توثيق رقم الهاتف. يصل خلال ثوانٍ مع زر «نسخ الرمز».': 'When someone signs up or signs in with a phone number, or verifies their number. It arrives in seconds with a “Copy code” button.',
+  'نص رسائل التحقق تكتبه Meta بنفسها، ويُضاف إليه تنبيه أمان ومدة صلاحية الرمز وزر «نسخ الرمز». بعد اعتماده اضغط «تشغيل رموز التحقق»، ثم حدّد طريقة التوثيق من «إعدادات النظام».': 'Meta writes the text of verification messages itself, with a security note, the code\'s expiry and a “Copy code” button. Once approved, press “Turn on verification codes”, then choose how numbers are verified in “System settings”.',
+  'السماح بالتسجيل والدخول برقم الهاتف (رمز على واتساب)': 'Allow sign-up and sign-in with a phone number (WhatsApp code)',
+  'إلزام توثيق رقم الهاتف برمز واتساب عند إنشاء الحساب': 'Require a phone number verified by WhatsApp code at sign-up',
+  'رموز واتساب غير جاهزة': 'WhatsApp codes not ready', 'رموز واتساب جاهزة': 'WhatsApp codes ready',
+  'لا يعمل التسجيل برقم الهاتف ولا توثيقه حتى تربط رقم واتساب من صفحة «واتساب والقوالب»، وترسل قالب «رمز التحقق» لاعتماد Meta، ثم تضغط «تشغيل رموز التحقق». حتى ذلك الحين يسجّل الجميع بالبريد الإلكتروني ويبقى رقم الهاتف اختياريًا وغير موثّق.': 'Phone sign-up and phone verification stay off until you connect a WhatsApp number on the “WhatsApp & templates” page, send the “Verification code” template to Meta for approval, then press “Turn on verification codes”. Until then everyone signs up by email and the phone number stays optional and unverified.',
+  'بلا بريد': 'No email', 'الهاتف غير موثق': 'Phone not verified',
+  'يستطيع المستخدم التسجيل والدخول برقم هاتفه ورمز يصله على واتساب، أو بالبريد الإلكتروني.': 'People can sign up and sign in with their phone number and a WhatsApp code, or by email.',
+  'التسجيل والدخول بالبريد الإلكتروني فقط.': 'Sign-up and sign-in by email only.',
+  'ويجب على كل حساب جديد بالبريد أن يضيف رقم هاتفه ويوثّقه برمز واتساب.': 'Every new email account must add a phone number and verify it with a WhatsApp code.',
+  'ورقم الهاتف اختياري لمن يسجّل بالبريد، ويمكنه توثيقه لاحقًا من إعدادات حسابه.': 'The phone number is optional for email sign-ups, and can be verified later from account settings.',
+  'كل رسالة رمز تُحسب عليك من Meta.': 'Meta charges for every code message.',
   'في Firebase: Project settings ثم Service accounts ثم Generate new private key.': 'In Firebase: Project settings, then Service accounts, then Generate new private key.',
   'أضف في إعدادات الاستضافة المتغير': 'In the hosting settings add the variable', 'وقيمته محتوى الملف كاملًا، ثم أعد تشغيل الموقع.': 'with the whole file as its value, then restart the site.',
   'لا يوجد جوال ولا متصفح مربوط بهذا الحساب. اطلب منه تثبيت آخر نسخة من التطبيق وتسجيل الدخول والسماح بالإشعارات.': 'No phone or browser is linked to this account. Ask them to install the latest app, sign in and allow notifications.',
@@ -1162,15 +1177,15 @@ function bookings() {
   const d = state.data;
   const filter = state.filters.bookings || '';
   const list = paginate('bookings', d.bookings.filter((b) => (!filter || b.status === filter)
-    && matchesSearch('bookingSearch', [b.id, b.venue, b.customer, b.customer_email, b.date])));
+    && matchesSearch('bookingSearch', [b.id, b.venue, b.customer, b.customer_email, b.date, codeOf(b.customer_id, 'customer')])));
   const serviceList = paginate('serviceBookings', d.serviceBookings.filter((b) =>
-    matchesSearch('bookingSearch', [b.service_name, b.provider_name, b.customer_name, b.date])));
+    matchesSearch('bookingSearch', [b.service_name, b.provider_name, b.customer_name, b.date, codeOf(b.customer_id, 'customer'), codeOf(b.provider_id, 'provider')])));
   const total = Number(state.summary?.bookings || 0);
   const rows = list.items.map((b) =>
-    `<tr><td>${h(b.id)}</td><td>${h(b.venue)}<small>${h(b.customer)}</small></td><td>${h(b.date)}</td><td>${money(b.total, b.currency)}</td>
+    `<tr><td>${h(b.id)}</td><td>${h(b.venue)}<small>${h(b.customer)}${codeTag(b.customer_id, 'customer')}</small></td><td>${h(b.date)}</td><td>${money(b.total, b.currency)}</td>
      <td>${statusPill(BOOKING_STATUS, b.status)}${b.payment_review_status === 'pending_review' ? '<small>إيصال للمراجعة</small>' : ''}${disputeNote(b)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : ''}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`);
   const serviceRows = serviceList.items.map((b) =>
-    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}<small>${h(b.customer_name)}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}${disputeNote(b)}</td>
+    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}${codeTag(b.provider_id, 'provider')}<small>${h(b.customer_name)}${codeTag(b.customer_id, 'customer')}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}${disputeNote(b)}</td>
      <td class="actions">${serviceRefundAction(b)}</td></tr>`);
   return `${head('الحجوزات')}${chips([['', `الكل (${d.bookings.length})`], ...Object.entries(BOOKING_STATUS).map(([k, [label]]) => [k, `${label} (${d.bookings.filter((b) => b.status === k).length})`])], filter, 'filter-bookings')}
     ${searchBox('bookingSearch', 'البحث في الحجوزات', 'رقم الحجز أو القاعة أو العميل أو التاريخ')}
@@ -1205,14 +1220,14 @@ function users() {
       ${['customer','owner','provider','admin'].map((role) => `<div class="stat"><span>${h(ROLES[role])}</span><strong>${counts[role]}</strong></div>`).join('')}
     </div>
     <div class="panel account-toolbar">
-      <label class="field"><span>البحث في الحسابات</span><input type="search" data-account-search value="${h(state.filters.accounts || '')}" placeholder="الاسم أو البريد أو الهاتف أو الدور" /></label>
+      <label class="field"><span>البحث في الحسابات</span><input type="search" data-account-search value="${h(state.filters.accounts || '')}" placeholder="الاسم أو الرقم (مثل C-10001) أو البريد أو الهاتف أو الدور" /></label>
       <label class="field"><span>الدور</span><select data-account-role><option value="">كل الأدوار</option>${Object.entries(ROLES).map(([v,l]) => `<option value="${v}" ${roleFilter === v ? 'selected' : ''}>${h(l)}</option>`).join('')}</select></label>
       <label class="field"><span>الحالة</span><select data-account-status><option value="">جميع الحالات</option><option value="active" ${statusFilter === 'active' ? 'selected' : ''}>نشط</option><option value="inactive" ${statusFilter === 'inactive' ? 'selected' : ''}>غير نشط</option></select></label>
     </div>
     ${panel('', table(['الحساب', 'الدور والصلاحية', 'التحقق', 'الجلسات', 'الحالة', ''], accountList.items.map((u) =>
-      `<tr><td><strong>${h(u.name)}</strong><small>${h(u.email)}${u.phone ? ` · ${h(u.phone)}` : ''}</small><small>تسجيل: ${h(String(u.created_at).slice(0, 10))}</small></td>
+      `<tr><td><strong>${h(u.name)}</strong>${accountCodes(u).map((code) => ` <bdi class="account-code">${h(code)}</bdi>`).join('')}<small>${[contactEmail(u), u.phone].filter(Boolean).map((v) => `<bdi>${h(v)}</bdi>`).join(' · ')}</small><small>تسجيل: ${h(String(u.created_at).slice(0, 10))}</small></td>
        <td>${h(ROLES[u.role] || u.role)}<small>${u.role === 'admin' ? 'صلاحيات إدارة كاملة' : u.role === 'owner' ? 'إدارة القاعات والحجوزات' : u.role === 'provider' ? 'إدارة الخدمات والتحويلات' : 'البحث والحجز والتقييمات'}</small>${extraRoles(u).length ? `<small>أدوار إضافية: ${extraRoles(u).map((role) => h(ROLES[role])).join('، ')}</small>` : ''}</td>
-       <td>${u.email_verified ? pill('البريد موثق', 'ok') : pill('البريد غير موثق', 'warn')} ${u.phone_verified ? pill('الهاتف موثق', 'ok') : ''}</td>
+       <td>${!contactEmail(u) ? pill('بلا بريد', '') : u.email_verified ? pill('البريد موثق', 'ok') : pill('البريد غير موثق', 'warn')} ${u.phone_verified ? pill('الهاتف موثق', 'ok') : u.phone ? pill('الهاتف غير موثق', 'warn') : ''}</td>
        <td>${h(u.session_count || 0)} جلسة</td>
        <td>${u.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
        <td class="actions">${u.id === state.user.id ? '' : btn('تعديل', 'edit-user', { id: u.id })}${u.id === state.user.id ? '' : btn(u.active ? 'تعطيل' : 'تفعيل', 'toggle-user', { id: u.id, active: u.active ? '0' : '1' }, u.active ? 'danger' : 'primary')}
@@ -1345,7 +1360,7 @@ function ownerApplicationDialog(id) {
 function support() {
   const d = state.data;
   return `${head('الدعم والرسائل')}${panel('', table(['المعرّف', 'العميل', 'الرسالة', 'الحالة', ''], d.supportTickets.map((t) =>
-    `<tr><td>${h(t.id)}${t.booking_id ? `<small>الحجز ${h(t.booking_id)}</small>` : ''}</td><td>${h(t.customer)}</td><td style="white-space:normal">${h(t.message)}</td>
+    `<tr><td>${h(t.id)}${t.booking_id ? `<small>الحجز ${h(t.booking_id)}</small>` : ''}</td><td>${h(t.customer)}${codeTag(t.customer_id)}</td><td style="white-space:normal">${h(t.message)}</td>
      <td>${t.status === 'open' ? pill('مفتوحة', 'warn') : pill('مُعالَجة', 'ok')}${t.reply ? pill('تم الرد', 'ok') : ''}</td>
      <td class="actions">${btn(t.reply ? 'تعديل الرد' : 'رد', 'reply-support', { id: t.id }, t.reply ? '' : 'primary')}${t.status === 'open' ? btn('تمت المعالجة', 'resolve-support', { id: t.id }) : ''}</td></tr>${t.reply
       ? `<tr class="support-reply-row"><td></td><td colspan="4"><div class="support-reply"><strong>ردّ الإدارة</strong>${t.replied_at ? `<small>${h(String(t.replied_at).slice(0, 16).replace('T', ' '))}</small>` : ''}<p>${h(t.reply)}</p></div></td></tr>` : ''}`), 'لا توجد رسائل.'))}`;
@@ -1503,7 +1518,7 @@ function waiveRegistrationDialog() {
   const partners = (state.data.users || []).filter((u) => (u.roles || [u.role]).some((role) => ['owner', 'provider'].includes(role)) && !covered.has(u.id));
   if (!partners.length) { toast('كل الملاك ومقدمي الخدمات دفعوا الرسوم أو أُعفوا منها.', true); return; }
   simpleDialog('إعفاء حساب من رسوم التسجيل', [
-    { name: 'user_id', label: 'الحساب', options: partners.map((u) => [u.id, `${u.name} · ${u.email}`]) },
+    { name: 'user_id', label: 'الحساب', options: partners.map((u) => [u.id, `${u.name} · ${contactEmail(u) || u.phone}`]) },
     { name: 'days', label: 'مدة الإعفاء بالأيام (0 = دائم)', type: 'number', min: 0, max: 3650, value: 0, required: true },
     { name: 'reason', label: 'السبب (اختياري، للإدارة فقط)' },
   ], (v) => post(`/api/admin/users/${v.user_id}/registration-waiver`, { days: Number(v.days || 0), reason: v.reason }), 'إعفاء');
@@ -1534,27 +1549,32 @@ function whatsappTemplateCard(t, w) {
   let counts = '';
   if (t.purpose === 'review') {
     counts = `أُرسل بالواتساب: <b>${sent('whatsapp', 'sent')}</b> · بالبريد: <b>${sent('email', 'sent')}</b> · تعذر: <b>${sent('whatsapp', 'failed') + sent('email', 'failed')}</b>`;
-  } else if (t.automatic) {
+  } else if (t.automatic && t.category !== 'AUTHENTICATION') {
     counts = `أُرسل: <b>${sends('sent')}</b> · تعذر: <b>${sends('failed')}</b>`;
   }
+  const code = t.category === 'AUTHENTICATION';
   let auto = pill('يُرسل يدويًا', '');
-  if (t.automatic && t.enabled) auto = t.meta_status === 'APPROVED' ? pill('يُرسل تلقائيًا', 'ok') : pill('مفعّل، ينتظر الاعتماد', 'warn');
+  if (code) auto = w.codes_ready ? pill('رموز التحقق تعمل', 'ok') : t.enabled ? pill('مفعّل، ينتظر الاعتماد', 'warn') : pill('رموز التحقق متوقفة', '');
+  else if (t.automatic && t.enabled) auto = t.meta_status === 'APPROVED' ? pill('يُرسل تلقائيًا', 'ok') : pill('مفعّل، ينتظر الاعتماد', 'warn');
   else if (t.automatic) auto = pill('الإرسال التلقائي متوقف', '');
   const variables = t.variables.map((v, i) => `<bdi>{{${i + 1}}}</bdi> ${h(v)}`).join(' · ');
   const actions = [
-    btn('تعديل النص', 'whatsapp-template-edit', { id: t.id }, 'primary'),
-    t.automatic ? btn(t.enabled ? 'إيقاف التلقائي' : 'تشغيل التلقائي', 'whatsapp-template-toggle', { id: t.id, enable: t.enabled ? '0' : '1' }) : '',
+    // Meta writes verification messages itself, so their text is not edited here.
+    code ? '' : btn('تعديل النص', 'whatsapp-template-edit', { id: t.id }, 'primary'),
+    code ? btn(t.enabled ? 'إيقاف رموز التحقق' : 'تشغيل رموز التحقق', 'whatsapp-template-toggle', { id: t.id, enable: t.enabled ? '0' : '1' }, t.enabled ? '' : 'primary')
+      : t.automatic ? btn(t.enabled ? 'إيقاف التلقائي' : 'تشغيل التلقائي', 'whatsapp-template-toggle', { id: t.id, enable: t.enabled ? '0' : '1' }) : '',
     w.connected ? btn(t.meta_id ? 'إرسال التعديل للاعتماد' : 'إرسال لاعتماد Meta', 'whatsapp-template-submit', { id: t.id }) : '',
     w.connected ? btn('رسالة تجريبية', 'whatsapp-test', { id: t.id }) : '',
     MANUAL_TEMPLATES.includes(t.purpose) ? btn('إرسال لمجموعة أو أشخاص', 'whatsapp-broadcast', { id: t.id }, t.meta_status === 'APPROVED' ? 'primary' : '') : '',
     MANUAL_TEMPLATES.includes(t.purpose) ? btn('حذف', 'whatsapp-template-delete', { id: t.id }, 'danger') : '',
   ].join(' ');
   return `<article class="template-card">
-    <header><div><b>${h(t.label)}</b><small><bdi>${h(t.name)}</bdi> · ${h(t.language)} · ${t.category === 'MARKETING' ? 'تسويقي' : 'خدمي'}</small></div>
+    <header><div><b>${h(t.label)}</b><small><bdi>${h(t.name)}</bdi> · ${h(t.language)} · ${t.category === 'MARKETING' ? 'تسويقي' : code ? 'مصادقة (Authentication)' : 'خدمي'}</small></div>
       <div>${pill(statusLabel, tone)} ${auto}</div></header>
     <p class="template-body">${h(t.body).replace(/\n/g, '<br>')}</p>
     <small>${variables}</small>
     <small>${h(t.when)}</small>
+    ${code ? '<small>نص رسائل التحقق تكتبه Meta بنفسها، ويُضاف إليه تنبيه أمان ومدة صلاحية الرمز وزر «نسخ الرمز». بعد اعتماده اضغط «تشغيل رموز التحقق»، ثم حدّد طريقة التوثيق من «إعدادات النظام».</small>' : ''}
     ${t.meta_reason ? `<small class="danger-text">سبب Meta: ${h(t.meta_reason)}</small>` : ''}
     ${t.edited ? '<small class="danger-text">عدّلت النص بعد إرساله؛ أرسله للاعتماد من جديد حتى يصل النص الجديد.</small>' : ''}
     ${counts ? `<small>${counts}</small>` : ''}
@@ -1591,7 +1611,7 @@ function pushDevicesDialog() {
   openDialog({
     title: 'فحص أجهزة حساب',
     submit: 'فحص',
-    body: field({ name: 'user_id', label: 'الحساب', required: true, options: people.map((u) => [u.id, `${u.name} · ${u.email}`]) }),
+    body: field({ name: 'user_id', label: 'الحساب', required: true, options: people.map((u) => [u.id, `${u.name} · ${contactEmail(u) || u.phone}`]) }),
     onSubmit: async (form) => {
       const result = await api(`/api/admin/push/devices?user_id=${encodeURIComponent(String(form.get('user_id')))}`);
       const push = result.devices.filter((d) => /Push$/.test(d.type));
@@ -1680,6 +1700,22 @@ function bindVehicleFields(form) {
 const vehicleValues = (form) => (form.get('category') === 'wedding_cars'
   ? { vehicle_type: String(form.get('vehicle_type') || '').trim(), decoration_package: String(form.get('decoration_package') || '').trim() }
   : {});
+
+/** Accounts made with a phone number have a placeholder address that is never shown. */
+const contactEmail = (u) => (/@phone\.invalid$/.test(String(u.email || '')) ? '' : u.email);
+
+/** How phone numbers are verified, in words: it all waits on WhatsApp codes being ready. */
+function phoneVerificationNote(s) {
+  const ready = state.data.whatsapp?.codes_ready;
+  if (!ready) {
+    return `<p>${pill('رموز واتساب غير جاهزة', 'warn')} لا يعمل التسجيل برقم الهاتف ولا توثيقه حتى تربط رقم واتساب من صفحة «واتساب والقوالب»، وترسل قالب «رمز التحقق» لاعتماد Meta، ثم تضغط «تشغيل رموز التحقق». حتى ذلك الحين يسجّل الجميع بالبريد الإلكتروني ويبقى رقم الهاتف اختياريًا وغير موثّق.</p>`;
+  }
+  const signup = s.phone_signup ? 'يستطيع المستخدم التسجيل والدخول برقم هاتفه ورمز يصله على واتساب، أو بالبريد الإلكتروني.' : 'التسجيل والدخول بالبريد الإلكتروني فقط.';
+  const required = s.require_phone_verification
+    ? 'ويجب على كل حساب جديد بالبريد أن يضيف رقم هاتفه ويوثّقه برمز واتساب.'
+    : 'ورقم الهاتف اختياري لمن يسجّل بالبريد، ويمكنه توثيقه لاحقًا من إعدادات حسابه.';
+  return `<p>${pill('رموز واتساب جاهزة', 'ok')} <span>${signup}</span> <span>${required}</span> <span>كل رسالة رمز تُحسب عليك من Meta.</span></p>`;
+}
 
 function whatsapp() {
   const w = state.data.whatsapp || {};
@@ -1882,6 +1918,13 @@ function bankPayees() {
   return { ready, missing };
 }
 
+/** The transfer reference: the payee's account number (H-20003, S-30001), and the venue for owners. */
+function bankReference(b) {
+  const code = b.kind === 'venue' ? codeOf(b.owner_id, 'owner') : codeOf(b.id, 'provider');
+  const fallback = `${b.kind === 'venue' ? 'V' : 'P'}-${b.id}`;
+  return `ONS-${code ? (b.kind === 'venue' ? `${code}-${b.id}` : code) : fallback}`.slice(0, 35);
+}
+
 /** A bulk transfer sheet: the debit account and totals on top, one row per beneficiary below. */
 async function downloadBankFile(scope) {
   const settings = state.data.platformSettings;
@@ -1901,7 +1944,7 @@ async function downloadBankFile(scope) {
     header.map(bold),
     ...rows.map((b, index) => [
       index + 1, b.holder, b.account, ...(scope === 'within' ? [] : [bankNameEn(b.bank_name)]), b.remaining,
-      settings.payout_narration || 'Ons payout', `ONS-${b.kind === 'venue' ? 'V' : 'P'}-${b.id}`.slice(0, 35),
+      settings.payout_narration || 'Ons payout', bankReference(b),
     ].map(cell)),
   ];
   const blob = await window.writeXlsxFile([{ sheet: scope === 'within' ? 'Within Bank' : 'Other Banks', columns: header.map(() => ({ width: 26 })), data }]).toBlob();
@@ -1918,10 +1961,10 @@ async function downloadBankFile(scope) {
 function payouts() {
   const d = state.data;
   const owners = d.payoutBalances.map((b) =>
-    `<tr><td>${h(b.venue)}<small>${h(b.owner)}</small></td><td>${bankAccount(b)}</td><td>${money(b.earned, b.currency)}</td><td>${money(b.held, b.currency)}</td><td>${money(b.transferred, b.currency)}</td><td>${money(b.remaining, b.currency)}</td>
+    `<tr><td>${h(b.venue)}<small>${h(b.owner)}${codeTag(b.owner_id, 'owner')}</small></td><td>${bankAccount(b)}</td><td>${money(b.earned, b.currency)}</td><td>${money(b.held, b.currency)}</td><td>${money(b.transferred, b.currency)}</td><td>${money(b.remaining, b.currency)}</td>
      <td class="actions">${b.remaining > 0 ? btn('تسجيل تحويل', 'owner-payout', { id: b.venue_id }, 'primary') : ''}${btn('تعديل الحساب', 'edit-venue', { id: b.venue_id })}</td></tr>`);
   const providers = d.serviceBalances.map((b) =>
-    `<tr><td>${h(b.provider_name)}</td><td>${bankAccount(b)}</td><td>${money(b.net, 'OMR')}</td><td>${money(b.held, 'OMR')}</td><td>${money(b.transferred, 'OMR')}</td><td>${money(b.remaining, 'OMR')}</td>
+    `<tr><td>${h(b.provider_name)}${codeTag(b.provider_id, 'provider')}</td><td>${bankAccount(b)}</td><td>${money(b.net, 'OMR')}</td><td>${money(b.held, 'OMR')}</td><td>${money(b.transferred, 'OMR')}</td><td>${money(b.remaining, 'OMR')}</td>
      <td class="actions">${b.remaining > 0 ? btn('تسجيل تحويل', 'service-payout', { id: b.provider_id }, 'primary') : ''}${btn('تعديل الحساب', 'provider-payout-account', { id: b.provider_id })}</td></tr>`);
   const recent = [
     ...d.ownerPayouts.map((p) => `<tr><td>${h(p.venue)}</td><td>${money(p.amount, p.currency)}</td><td>${h(p.transfer_date)}</td><td>${h(p.reference)}</td></tr>`),
@@ -2093,12 +2136,14 @@ function settings() {
       <section class="panel"><h2>الحسابات والأمان</h2><div class="settings-toggle-grid">
         ${toggle('السماح بإنشاء حسابات جديدة', 'allow_registration', s.allow_registration)}
         ${toggle('إلزام توثيق البريد عند إنشاء الحساب', 'require_email_verification', s.require_email_verification)}
+        ${toggle('السماح بالتسجيل والدخول برقم الهاتف (رمز على واتساب)', 'phone_signup', s.phone_signup)}
+        ${toggle('إلزام توثيق رقم الهاتف برمز واتساب عند إنشاء الحساب', 'require_phone_verification', s.require_phone_verification)}
         ${toggle('تفعيل وضع الصيانة', 'maintenance_mode', s.maintenance_mode)}
       </div><div class="row">
         ${settingField('مدة الجلسة بالأيام', 'session_days', s.session_days, 'number')}
         ${settingField('حد محاولات تسجيل الدخول', 'login_attempt_limit', s.login_attempt_limit, 'number')}
         ${settingField('أقل طول لكلمة المرور', 'password_min_length', s.password_min_length, 'number', { min: 8, max: 32, step: 1 })}
-      </div></section>
+      </div>${phoneVerificationNote(s)}</section>
       <section class="panel"><h2>التحقق بخطوتين للمدير</h2>
         <p>فعّل التحقق باستخدام تطبيق مصادقة، واحتفظ برموز الاسترداد في مكان آمن.</p>
         ${state.data.adminTwoFactor?.enabled
@@ -2181,7 +2226,7 @@ function bookingDialog(id) {
   if (!b) return;
   const owned = Boolean(b.owner_id);
   const kv = [
-    ['العميل', `${b.customer} (${b.customer_email})`], ['القاعة', b.venue], ['التاريخ', `${b.date} (${b.start} - ${b.end})`], ['الضيوف', b.guests], ['الباقة', b.package],
+    ['العميل', `${b.customer}${codeOf(b.customer_id, 'customer') ? ` · ${codeOf(b.customer_id, 'customer')}` : ''} (${b.customer_email})`], ['القاعة', b.venue], ['التاريخ', `${b.date} (${b.start} - ${b.end})`], ['الضيوف', b.guests], ['الباقة', b.package],
     ['السعر', money(b.price, b.currency)], ['الضريبة', money(b.tax, b.currency)], ...(b.deposit > 0 ? [['التأمين', money(b.deposit, b.currency)]] : []),
     ['الإجمالي', money(b.total, b.currency)], ['العمولة', b.commission_rate === undefined ? '—' : `${b.commission_rate}%`],
     ['حالة الدفع', b.payment_status === 'paid' ? 'مدفوع' : b.payment_status === 'refunded' ? 'مُسترد' : 'غير مدفوع'],
@@ -2712,13 +2757,24 @@ const confirmDialog = (message, onConfirm, label = 'تأكيد') => openDialog({
 
 const post = (path, body = {}) => api(path, { method: 'POST', body });
 
+/** A person's account number for a role (C-10001, H-20001, S-30001), from the loaded accounts. */
+function codeOf(userId, role) {
+  const codes = (state.data.users || []).find((u) => u.id === userId)?.codes || {};
+  return role ? codes[role] || '' : codes.customer || codes.owner || codes.provider || '';
+}
+const codeTag = (userId, role) => {
+  const code = codeOf(userId, role);
+  return code ? ` <bdi class="account-code">${h(code)}</bdi>` : '';
+};
+const accountCodes = (u) => Object.values(u.codes || {});
+
 function filteredAccountRows() {
   const d = state.data;
   const q = String(state.filters.accounts || '').trim().toLowerCase();
   const roleFilter = state.filters.accountRole || '';
   const statusFilter = state.filters.accountStatus || '';
   return d.users.filter((u) =>
-    (!q || `${u.name} ${u.email} ${u.phone || ''} ${u.role}`.toLowerCase().includes(q))
+    (!q || `${u.name} ${u.email} ${u.phone || ''} ${u.role} ${accountCodes(u).join(' ')}`.toLowerCase().includes(q))
     && (!roleFilter || holdsRole(u, roleFilter))
     && (!statusFilter || (statusFilter === 'active' ? u.active : !u.active)));
 }
@@ -3461,7 +3517,7 @@ document.addEventListener('submit', async (event) => {
     const form = new FormData(event.target);
     const body = { ...Object.fromEntries([...form.entries()].filter(([key]) => !['__proto__'].includes(key))) };
     const booleanKeys = [
-      'allow_registration','require_email_verification','maintenance_mode',
+      'allow_registration','require_email_verification','require_phone_verification','phone_signup','maintenance_mode',
       'auto_approve_venues','auto_approve_bookings','allow_cancellations',
       'service_booking_enabled','notify_admin_new_booking','notify_admin_new_venue','notify_admin_support',
       'notify_owner_booking','notify_customer_status','notify_email',

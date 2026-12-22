@@ -6,6 +6,7 @@ import 'api.dart';
 import 'app_state.dart';
 import 'format.dart';
 import 'legal_screen.dart';
+import 'phone_verify.dart';
 import 'refund_account.dart';
 import 'widgets.dart';
 
@@ -136,7 +137,7 @@ class AccountTab extends StatelessWidget {
             contentPadding: const EdgeInsets.all(16),
             leading: const CircleAvatar(backgroundColor: goldSoft, child: Icon(Icons.person, color: brand)),
             title: Text(text(user['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
-            subtitle: Text(text(user['email']), textDirection: TextDirection.ltr, textAlign: TextAlign.right),
+            subtitle: Text(accountSummary(user), textDirection: TextDirection.ltr, textAlign: TextAlign.right),
             trailing: IconButton(tooltip: tr('تعديل الاسم'), icon: const Icon(Icons.edit_outlined), onPressed: () => actions.editName(context)),
           ),
         ),
@@ -144,6 +145,7 @@ class AccountTab extends StatelessWidget {
         Card(
           child: Column(children: [
             ListTile(leading: const Icon(Icons.key_outlined), title: const Text('تغيير كلمة المرور'), onTap: () => actions.changePassword(context)),
+            if (PhoneRow.shown(state)) PhoneRow(state: state),
             if (PushSwitch.shown(state)) PushSwitch(state: state),
             if (state.role == 'provider')
               ListTile(

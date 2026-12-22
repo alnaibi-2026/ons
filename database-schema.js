@@ -599,6 +599,17 @@ export function createSchema(db) {
   if (!db.prepare('PRAGMA table_info(push_broadcasts)').all().some((column) => column.name === 'delivered')) {
     db.exec('ALTER TABLE push_broadcasts ADD COLUMN delivered INTEGER');
   }
+  // Short account numbers the administrator and the support team use: C for customers, H for venue owners,
+  // S for service providers. A number is never reused, and one account holds one per role it has.
+  db.exec(`CREATE TABLE IF NOT EXISTS account_codes(
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('customer','owner','provider')),
+    number INTEGER NOT NULL,
+    code TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, role),
+    UNIQUE (role, number)
+  )`);
   // Phones registered with Firebase Cloud Messaging: one row per app installation.
   db.exec(`CREATE TABLE IF NOT EXISTS push_devices(
     token TEXT PRIMARY KEY,
@@ -620,6 +631,11 @@ export function createSchema(db) {
   }
   if (!userColumnNames.has('phone_verified')) {
     db.exec("ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0 CHECK (phone_verified IN (0,1))");
+  }
+  if (!userColumnNames.has('phone_verified_at')) {
+    db.exec("ALTER TABLE users ADD COLUMN phone_verified_at TEXT NOT NULL DEFAULT ''");
+    // Until now a number typed at sign-up was marked verified without any code: none of them was checked.
+    db.exec('UPDATE users SET phone_verified=0');
   }
   const venueColumns = db.prepare('PRAGMA table_info(venues)').all();
   if (!venueColumns.some((column) => column.name === 'governorate')) {

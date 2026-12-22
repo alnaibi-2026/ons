@@ -1203,3 +1203,36 @@ test('phones get notifications straight from Firebase, and phones whose app was 
   assert.equal(f.app.db.prepare('SELECT COUNT(*) AS n FROM push_devices WHERE user_id=?').get(other.id).n, 0);
   assert.equal(tokenRequests, 1, 'the Google access token is reused');
 });
+
+test('every account gets a short number by role: C for customers, H for venue owners, S for service providers', async (t) => {
+  const f = await setup(t);
+  const codesOf = async (who) => (await who.request('/api/bootstrap')).body.user.codes;
+  const first = await f.register('codes-1@example.test', 'customer');
+  const second = await f.register('codes-2@example.test', 'customer');
+  const one = (await codesOf(first)).customer;
+  const two = (await codesOf(second)).customer;
+  assert.match(one, /^C-\d{5}$/);
+  assert.equal(Number(two.slice(2)), Number(one.slice(2)) + 1, 'numbered in the order accounts were made');
+
+  // An owner waiting for approval has no H number yet; it comes with the approval.
+  const now = new Date().toISOString();
+  f.app.db.prepare(`INSERT INTO users(id,name,email,password_hash,role,active,created_at) VALUES('pending-owner','مالك','pending@example.test','x','owner',0,?)`).run(now);
+  await f.admin('/api/bootstrap');
+  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM account_codes WHERE user_id='pending-owner'").get().n, 0);
+  f.app.db.prepare("UPDATE users SET active=1 WHERE id='pending-owner'").run();
+  // A customer who also becomes a service provider keeps C and gains S.
+  f.app.db.prepare(`INSERT INTO user_roles(user_id,role,granted_at) VALUES(?, 'provider', ?)`).run(first.id, now);
+  const admin = (await f.admin('/api/bootstrap')).body;
+  const owner = admin.users.find((u) => u.id === 'pending-owner');
+  assert.match(owner.codes.owner, /^H-2\d{4}$/);
+  assert.equal(owner.codes.customer, undefined);
+  const both = await codesOf(first);
+  assert.equal(both.customer, one);
+  assert.match(both.provider, /^S-3\d{4}$/);
+  assert.equal(admin.users.find((u) => u.id === first.id).codes.provider, both.provider);
+
+  // A deleted account keeps its number, so it is never given to someone else.
+  await second.request('/api/account/delete', { confirm: true });
+  const third = await f.register('codes-3@example.test', 'customer');
+  assert.equal(Number((await codesOf(third)).customer.slice(2)), Number(two.slice(2)) + 1);
+});
