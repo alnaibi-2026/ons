@@ -12,7 +12,12 @@ import 'customer_pages.dart';
 import 'format.dart';
 import 'widgets.dart';
 
-const _placements = {'search_top': 'أعلى نتائج البحث', 'search_inline': 'ضمن نتائج البحث', 'offers': 'قسم العروض'};
+const _placements = {
+  'search_top': 'أعلى نتائج البحث',
+  'search_inline': 'ضمن نتائج البحث',
+  'offers': 'قسم العروض',
+  'services_top': 'أعلى صفحة خدمات المناسبات',
+};
 
 /// Ads, subscriptions and the registration fee for venue owners and service providers, as on the website.
 class PartnerPackagesTab extends StatelessWidget {
@@ -61,14 +66,12 @@ class PartnerPackagesTab extends StatelessWidget {
               trailing: FilledButton(onPressed: () => _payRegistration(context), child: const Text('ادفع')),
             ),
           ),
-        if (owner) ...[
-          const SizedBox(height: 8),
-          const Text('الإعلانات المدفوعة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-          ..._offers(context, catalog.where((item) => item['kind'] == 'ad').toList(), 'لا توجد باقات إعلانات متاحة حاليًا.'),
-          const SizedBox(height: 12),
-          const Text('الاشتراكات', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-          ..._offers(context, catalog.where((item) => item['kind'] == 'subscription').toList(), 'لا توجد اشتراكات متاحة حاليًا.'),
-        ],
+        const SizedBox(height: 8),
+        const Text('الإعلانات المدفوعة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        ..._offers(context, catalog.where((item) => item['kind'] == 'ad').toList(), 'لا توجد باقات إعلانات متاحة حاليًا.'),
+        const SizedBox(height: 12),
+        const Text('الاشتراكات', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        ..._offers(context, catalog.where((item) => item['kind'] == 'subscription').toList(), 'لا توجد اشتراكات متاحة حاليًا.'),
         const SizedBox(height: 12),
         const Text('طلباتي', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
         if (orders.isEmpty) const EmptyState('لم تطلب أي باقة بعد', icon: Icons.local_offer_outlined),
@@ -79,7 +82,7 @@ class PartnerPackagesTab extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(
                   '${order['kind'] == 'registration' ? tr('رسوم التسجيل') : text(order['package_name'])}'
-                  '${text(order['venue_name']).isEmpty ? '' : ' · ${order['venue_name']}'}',
+                  '${_target(order).isEmpty ? '' : ' · ${_target(order)}'}',
                   style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 4),
@@ -127,6 +130,9 @@ class PartnerPackagesTab extends StatelessWidget {
     );
   }
 
+  /// The venue or the service an order is for.
+  String _target(Map<String, dynamic> order) => text(order['venue_name']).isNotEmpty ? text(order['venue_name']) : text(order['service_name']);
+
   Future<void> _renew(BuildContext context, Map<String, dynamic> order) async {
     try {
       final created = await state.api.post('/api/package-orders/${Uri.encodeComponent(text(order['id']))}/renew');
@@ -150,7 +156,9 @@ class PartnerPackagesTab extends StatelessWidget {
           child: ListTile(
             title: Text(text(item['name']), style: const TextStyle(fontWeight: FontWeight.w800)),
             subtitle: Text([
-              item['kind'] == 'ad' ? '${tr('إعلان في')} ${tr(_placements[item['placement']] ?? '')}' : tr('تظهر قاعتك ضمن المميزة وتتقدم في نتائج البحث'),
+              item['kind'] == 'ad'
+                  ? '${tr('إعلان في')} ${tr(_placements[item['placement']] ?? '')}'
+                  : tr(state.role == 'provider' ? 'تظهر خدمتك «مميزة» ويتقدم اسمك في قائمة مقدمي الخدمات' : 'تظهر قاعتك ضمن المميزة وتتقدم في نتائج البحث'),
               if (text(item['description']).isNotEmpty) text(item['description']),
               '${money(item['price'])} · ${item['duration_days']} ${tr('يوم')}',
             ].join('\n')),
@@ -162,12 +170,19 @@ class PartnerPackagesTab extends StatelessWidget {
   }
 
   Future<void> _order(BuildContext context, Map<String, dynamic> item) async {
-    final venues = state.venues.where((venue) => venue['owner_id'] == state.user?['id'] && venue['status'] == 'active').toList();
-    if (venues.isEmpty) {
-      state.onMessage?.call('يمكن طلب الباقات لقاعة منشورة فقط.', error: true);
+    // An owner buys a package for a published venue, a provider for a running service.
+    final provider = state.role == 'provider';
+    final targets = provider
+        ? state.services.where((service) => service['provider_id'] == state.user?['id'] && (service['active'] == 1 || service['active'] == true)).toList()
+        : state.venues.where((venue) => venue['owner_id'] == state.user?['id'] && venue['status'] == 'active').toList();
+    if (targets.isEmpty) {
+      state.onMessage?.call(provider ? 'يمكن طلب الباقات لخدمة مفعّلة فقط.' : 'يمكن طلب الباقات لقاعة منشورة فقط.', error: true);
       return;
     }
-    final result = await showDialog<Map<String, String>>(context: context, builder: (_) => _OrderDialog(state: state, item: item, venues: venues));
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => _OrderDialog(state: state, item: item, venues: targets, forService: provider),
+    );
     if (result == null || !context.mounted) return;
     try {
       final created = await state.api.post('/api/package-orders', {'package_id': item['id'], ...result});
@@ -307,11 +322,14 @@ Future<String?> pickImageDataUrl(AppState state, {required int maxMegabytes}) as
 }
 
 class _OrderDialog extends StatefulWidget {
-  const _OrderDialog({required this.state, required this.item, required this.venues});
+  const _OrderDialog({required this.state, required this.item, required this.venues, this.forService = false});
 
   final AppState state;
   final Map<String, dynamic> item;
+
+  /// The owner's venues, or the provider's services when [forService] is true.
   final List<Map<String, dynamic>> venues;
+  final bool forService;
 
   @override
   State<_OrderDialog> createState() => _OrderDialogState();
@@ -339,7 +357,7 @@ class _OrderDialogState extends State<_OrderDialog> {
           DropdownButtonFormField<String>(
             isExpanded: true,
             initialValue: _venue,
-            decoration: InputDecoration(labelText: tr('القاعة')),
+            decoration: InputDecoration(labelText: tr(widget.forService ? 'الخدمة' : 'القاعة')),
             items: [for (final venue in widget.venues) DropdownMenuItem(value: text(venue['id']), child: Text(text(venue['name'])))],
             onChanged: (value) => setState(() => _venue = value ?? _venue),
           ),
@@ -369,7 +387,10 @@ class _OrderDialogState extends State<_OrderDialog> {
                 if (picture != null && mounted) setState(() => _picture = picture);
               },
             ),
-            const Text('بدون صورة يظهر الإعلان بصورة قاعتك.', style: TextStyle(color: muted, fontSize: 12)),
+            Text(
+              widget.forService ? 'بدون صورة يظهر الإعلان بأول صورة من أعمالك.' : 'بدون صورة يظهر الإعلان بصورة قاعتك.',
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
             const SizedBox(height: 8),
           ],
           Text(
@@ -383,7 +404,7 @@ class _OrderDialogState extends State<_OrderDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
         FilledButton(
           onPressed: () => Navigator.pop(context, {
-            'venue_id': _venue,
+            widget.forService ? 'service_id' : 'venue_id': _venue,
             'starts_on': isoDate(_start),
             if (ad) 'title': _title.text.trim(),
             if (ad && _picture != null) 'image_data_url': _picture!,

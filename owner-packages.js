@@ -11,7 +11,11 @@ import { HttpError } from './http-error.js';
  */
 
 export const AD_PLACEMENTS = ['search_top', 'search_inline', 'offers'];
+/** Where a service provider's ad can appear: the top of the customers' event services page. */
+export const SERVICE_AD_PLACEMENTS = ['services_top'];
 const PACKAGE_KINDS = ['ad', 'subscription'];
+/** Who a package is sold to: venue owners (for a venue) or service providers (for a service). */
+const PACKAGE_AUDIENCES = ['owner', 'provider'];
 const SETTINGS_KEY = 'owner_packages';
 const DEFAULT_SETTINGS = {
   registration_fee: 0, registration_roles: ['owner', 'provider'], registration_days: 0, renewal_reminder_days: 7,
@@ -75,6 +79,11 @@ export function ensureOwnerPackagesSchema(db) {
   if (!columns.has('renews_order_id')) db.exec("ALTER TABLE package_orders ADD COLUMN renews_order_id TEXT NOT NULL DEFAULT ''");
   if (!columns.has('reminded_at')) db.exec("ALTER TABLE package_orders ADD COLUMN reminded_at TEXT NOT NULL DEFAULT ''");
   if (!columns.has('image_path')) db.exec("ALTER TABLE package_orders ADD COLUMN image_path TEXT NOT NULL DEFAULT ''");
+  // service_id: the provider's service a provider package is bought for (venue_id stays empty).
+  if (!columns.has('service_id')) db.exec("ALTER TABLE package_orders ADD COLUMN service_id TEXT NOT NULL DEFAULT ''");
+  const packageColumns = new Set(db.prepare('PRAGMA table_info(owner_packages)').all().map((column) => column.name));
+  if (!packageColumns.has('audience')) db.exec("ALTER TABLE owner_packages ADD COLUMN audience TEXT NOT NULL DEFAULT 'owner'");
+  db.exec("CREATE INDEX IF NOT EXISTS package_orders_service ON package_orders(service_id, kind, status) WHERE service_id<>''");
   const adColumns = new Set(db.prepare('PRAGMA table_info(ads)').all().map((column) => column.name));
   if (adColumns.size && !adColumns.has('image_path')) db.exec("ALTER TABLE ads ADD COLUMN image_path TEXT NOT NULL DEFAULT ''");
   db.exec("CREATE INDEX IF NOT EXISTS package_orders_renews ON package_orders(renews_order_id) WHERE renews_order_id<>''");
@@ -140,8 +149,11 @@ export function createOwnerPackages({
   function validatePackage(body, existing) {
     const kind = String(body.kind ?? existing?.kind ?? '');
     failIf(!PACKAGE_KINDS.includes(kind), 400, 'نوع الباقة غير صالح.', 'invalid_package_kind');
+    const audience = String(body.audience ?? existing?.audience ?? 'owner');
+    failIf(!PACKAGE_AUDIENCES.includes(audience), 400, 'اختر لمن الباقة: أصحاب القاعات أو مقدمو الخدمات.', 'invalid_package_audience');
+    const placements = audience === 'provider' ? SERVICE_AD_PLACEMENTS : AD_PLACEMENTS;
     const placement = kind === 'ad' ? String(body.placement ?? existing?.placement ?? '') : '';
-    failIf(kind === 'ad' && !AD_PLACEMENTS.includes(placement), 400, 'اختر موضع ظهور الإعلان.', 'invalid_ad_placement');
+    failIf(kind === 'ad' && !placements.includes(placement), 400, 'اختر موضع ظهور الإعلان.', 'invalid_ad_placement');
     const duration = Number(body.duration_days ?? existing?.duration_days);
     failIf(!Number.isInteger(duration) || duration < 1 || duration > 730, 400, 'المدة بالأيام بين 1 و730.', 'invalid_package_duration');
     const price = Number(body.price ?? existing?.price);
@@ -151,7 +163,7 @@ export function createOwnerPackages({
     failIf(!Number.isInteger(sortOrder) || Math.abs(sortOrder) > 10000, 400, 'ترتيب الباقة غير صالح.', 'invalid_package_order');
     const active = typeof body.active === 'boolean' ? body.active : existing ? Boolean(existing.active) : true;
     return {
-      kind, placement, duration_days: duration, price: money(price), sort_order: sortOrder, active: active ? 1 : 0,
+      kind, audience, placement, duration_days: duration, price: money(price), sort_order: sortOrder, active: active ? 1 : 0,
       name: text(body.name ?? existing?.name, 'اسم الباقة', { min: 2, max: 80 }),
       description: text(body.description ?? existing?.description ?? '', 'وصف الباقة', { min: 0, max: 400 }),
     };
@@ -161,8 +173,8 @@ export function createOwnerPackages({
     const values = validatePackage(body);
     const id = newId('PKG');
     const now = getNow().toISOString();
-    db.prepare(`INSERT INTO owner_packages(id,kind,name,description,placement,duration_days,price,active,sort_order,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(id, values.kind, values.name, values.description, values.placement, values.duration_days,
+    db.prepare(`INSERT INTO owner_packages(id,kind,audience,name,description,placement,duration_days,price,active,sort_order,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, values.kind, values.audience, values.name, values.description, values.placement, values.duration_days,
       values.price, values.active, values.sort_order, now, now);
     audit(db, actorId, `إنشاء باقة «${values.name}»`);
     return db.prepare('SELECT * FROM owner_packages WHERE id=?').get(id);
@@ -171,7 +183,8 @@ export function createOwnerPackages({
   function updatePackage(id, body, actorId) {
     const existing = db.prepare('SELECT * FROM owner_packages WHERE id=?').get(id);
     failIf(!existing, 404, 'الباقة غير موجودة.', 'not_found');
-    const values = validatePackage({ ...body, kind: existing.kind }, existing);
+    // Kind and audience are fixed once the package exists, so its orders keep meaning the same thing.
+    const values = validatePackage({ ...body, kind: existing.kind, audience: existing.audience }, existing);
     db.prepare(`UPDATE owner_packages SET name=?,description=?,placement=?,duration_days=?,price=?,active=?,sort_order=?,updated_at=? WHERE id=?`)
       .run(values.name, values.description, values.placement, values.duration_days, values.price, values.active, values.sort_order,
         getNow().toISOString(), id);
@@ -214,7 +227,7 @@ export function createOwnerPackages({
 
   function requireRegistration(userId, role) {
     failIf(registrationDue(userId, role), 402,
-      `ادفع رسوم التسجيل (${loadSettings().registration_fee} ر.ع.) من «الباقات والإعلانات» قبل النشر.`, 'registration_fee_required');
+      `ادفع رسوم التسجيل (${loadSettings().registration_fee} ر.ع.) من «${role === 'provider' ? 'الباقات والرسوم' : 'الباقات والإعلانات'}» قبل النشر.`, 'registration_fee_required');
   }
 
   /** Waives the fee for good, or for a number of days (then it has to be paid or waived again). */
@@ -277,28 +290,38 @@ export function createOwnerPackages({
       audit(db, user.id, `طلب ${current ? 'تجديد' : 'دفع'} رسوم التسجيل ${id}`);
       return orderRow(id);
     }
-    failIf(user.role !== 'owner', 403, 'باقات الإعلانات والاشتراكات متاحة لأصحاب القاعات.', 'forbidden');
-    const pack = db.prepare('SELECT * FROM owner_packages WHERE id=? AND active=1').get(String(body.package_id || ''));
+    const pack = db.prepare('SELECT * FROM owner_packages WHERE id=? AND active=1 AND audience=?').get(String(body.package_id || ''), user.role);
     failIf(!pack, 404, 'الباقة غير متاحة.', 'package_not_found');
-    const venue = db.prepare('SELECT id,name,status,owner_id FROM venues WHERE id=?').get(String(body.venue_id || ''));
-    failIf(!venue || venue.owner_id !== user.id, 403, 'اختر قاعة من قاعاتك.', 'forbidden');
-    failIf(venue.status !== 'active', 409, 'يمكن الإعلان عن قاعة منشورة فقط.', 'venue_not_active');
+    // An owner buys a package for one of their published venues, a provider for one of their running services.
+    const provider = user.role === 'provider';
+    const target = provider
+      ? db.prepare('SELECT id,name,active,provider_id FROM provider_services WHERE id=?').get(String(body.service_id || ''))
+      : db.prepare('SELECT id,name,status,owner_id FROM venues WHERE id=?').get(String(body.venue_id || ''));
+    if (provider) {
+      failIf(!target || target.provider_id !== user.id, 403, 'اختر خدمة من خدماتك.', 'forbidden');
+      failIf(!target.active, 409, 'يمكن طلب الباقات لخدمة مفعّلة فقط.', 'service_not_active');
+    } else {
+      failIf(!target || target.owner_id !== user.id, 403, 'اختر قاعة من قاعاتك.', 'forbidden');
+      failIf(target.status !== 'active', 409, 'يمكن الإعلان عن قاعة منشورة فقط.', 'venue_not_active');
+    }
+    const venue = provider ? null : target;
+    const service = provider ? target : null;
     const startsOn = String(body.starts_on || today());
     failIf(!isIsoDate(startsOn) || startsOn < today() || startsOn > addDays(today(), 180), 400,
       'اختر تاريخ بداية من اليوم وحتى 180 يومًا.', 'invalid_package_start');
     const endsOn = addDays(startsOn, pack.duration_days - 1);
     if (pack.kind === 'subscription') {
-      failIf(Boolean(db.prepare(`SELECT 1 FROM package_orders WHERE venue_id=? AND kind='subscription' AND status='active'
-        AND starts_on<=? AND ends_on>=? LIMIT 1`).get(venue.id, endsOn, startsOn)), 409,
-      'للقاعة اشتراك فعّال يتداخل مع هذه الفترة. اختر بداية بعد انتهائه.', 'subscription_overlap');
+      failIf(Boolean(db.prepare(`SELECT 1 FROM package_orders WHERE ${provider ? 'service_id' : 'venue_id'}=? AND kind='subscription' AND status='active'
+        AND starts_on<=? AND ends_on>=? LIMIT 1`).get(target.id, endsOn, startsOn)), 409,
+      `${provider ? 'للخدمة' : 'للقاعة'} اشتراك فعّال يتداخل مع هذه الفترة. اختر بداية بعد انتهائه.`, 'subscription_overlap');
     }
-    const title = text(body.title ?? venue.name, 'عنوان الإعلان', { min: 2, max: 120 });
+    const title = text(body.title ?? target.name, 'عنوان الإعلان', { min: 2, max: 120 });
     const id = newId('PO');
-    db.prepare(`INSERT INTO package_orders(id,kind,package_id,package_name,placement,owner_id,owner_role,venue_id,title,price,duration_days,
-      starts_on,ends_on,renews_order_id,image_path,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(id, pack.kind, pack.id, pack.name, pack.placement, user.id, user.role, venue.id, title, pack.price, pack.duration_days,
+    db.prepare(`INSERT INTO package_orders(id,kind,package_id,package_name,placement,owner_id,owner_role,venue_id,service_id,title,price,duration_days,
+      starts_on,ends_on,renews_order_id,image_path,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, pack.kind, pack.id, pack.name, pack.placement, user.id, user.role, venue?.id || null, service?.id || '', title, pack.price, pack.duration_days,
         startsOn, endsOn, renews?.id || '', pack.kind === 'ad' ? (imagePath || renews?.image_path || '') : '', now, now);
-    audit(db, user.id, `${renews ? 'تجديد' : 'طلب'} باقة «${pack.name}» لقاعة «${venue.name}» (${id})`);
+    audit(db, user.id, `${renews ? 'تجديد' : 'طلب'} باقة «${pack.name}» ${provider ? 'لخدمة' : 'لقاعة'} «${target.name}» (${id})`);
     if (!(pack.price > 0)) {
       transaction(db, () => activate(id, { method: 'free', reference: '', actorId: user.id }));
     }
@@ -322,7 +345,8 @@ export function createOwnerPackages({
       endsOn = addDays(startsOn, order.duration_days - 1);
     }
     let adId = null;
-    if (order.kind === 'ad') {
+    // A venue ad goes into the ads list; a service ad is shown straight from its order.
+    if (order.kind === 'ad' && order.venue_id) {
       adId = `AD-${randomBytes(6).toString('hex').toUpperCase()}`;
       db.prepare(`INSERT INTO ads (id,venue_id,title,description,placement,starts_on,ends_on,status,image_path,created_at,updated_at)
         VALUES (?,?,?,?,?,?,?,'active',?,?,?)`).run(adId, order.venue_id, order.title, '', order.placement, startsOn, endsOn, order.image_path || '', now, now);
@@ -356,9 +380,10 @@ export function createOwnerPackages({
     }
     const pack = db.prepare('SELECT active FROM owner_packages WHERE id=?').get(order.package_id);
     if (!pack?.active) return 'package_unavailable';
-    // Only the newest order of this package for this venue offers renewal.
-    const newer = db.prepare(`SELECT 1 FROM package_orders WHERE venue_id=? AND package_id=? AND status IN ('awaiting_payment','active')
-      AND id<>? AND created_at>? LIMIT 1`).get(order.venue_id, order.package_id, order.id, order.created_at);
+    // Only the newest order of this package for this venue or service offers renewal.
+    const newer = db.prepare(`SELECT 1 FROM package_orders WHERE ${order.service_id ? 'service_id' : 'venue_id'}=? AND package_id=?
+      AND status IN ('awaiting_payment','active') AND id<>? AND created_at>? LIMIT 1`)
+      .get(order.service_id || order.venue_id, order.package_id, order.id, order.created_at);
     return newer ? 'already_renewed' : '';
   }
 
@@ -373,7 +398,7 @@ export function createOwnerPackages({
     failIf(block, 409, `يمكن التجديد خلال ${RENEW_BEFORE_DAYS} يومًا قبل الانتهاء.`, 'not_renewable');
     if (order.kind === 'registration') return createOrder(user, { kind: 'registration' });
     const startsOn = order.ends_on >= today() ? addDays(order.ends_on, 1) : today();
-    return createOrder(user, { package_id: order.package_id, venue_id: order.venue_id, starts_on: startsOn, title: order.title }, order);
+    return createOrder(user, { package_id: order.package_id, venue_id: order.venue_id, service_id: order.service_id, starts_on: startsOn, title: order.title }, order);
   }
 
   /** Tells owners, in the app and by email, that a package or a registration fee ends soon. */
@@ -527,19 +552,47 @@ export function createOwnerPackages({
     return venues;
   }
 
+  /** Services with a running subscription are featured, and their providers listed first. */
+  function decorateServices(services) {
+    if (!Array.isArray(services) || !services.length) return services;
+    const day = today();
+    const promoted = new Set(db.prepare(`SELECT service_id FROM package_orders WHERE kind='subscription' AND status='active'
+      AND service_id<>'' AND starts_on<=? AND ends_on>=?`).all(day, day).map((row) => row.service_id));
+    for (const service of services) {
+      if (promoted.has(service.id)) service.promoted = true;
+    }
+    return services;
+  }
+
+  /** Running ads for providers' services, for the customers' event services page. */
+  function serviceAds() {
+    const day = today();
+    return db.prepare(`SELECT o.id,o.title,o.image_path,o.placement,o.service_id,s.provider_id,s.category,s.name AS service_name,u.name AS provider_name
+      FROM package_orders o JOIN provider_services s ON s.id=o.service_id JOIN users u ON u.id=s.provider_id
+      JOIN provider_commissions c ON c.provider_id=s.provider_id
+      JOIN provider_categories pc ON pc.user_id=s.provider_id AND pc.category=s.category
+      WHERE o.kind='ad' AND o.status='active' AND o.service_id<>'' AND o.starts_on<=? AND o.ends_on>=? AND s.active=1 AND u.active=1
+      ORDER BY o.paid_at DESC, o.id`).all(day, day);
+  }
+
   function bootstrap(user) {
+    if (user && user.role === 'customer') return { serviceAds: serviceAds() };
     if (!user || user.is_guest || !['owner', 'provider', 'admin'].includes(user.role)) return {};
     const settings = loadSettings();
-    const catalog = db.prepare(`SELECT * FROM owner_packages ${user.role === 'admin' ? '' : 'WHERE active=1'} ORDER BY kind,sort_order,price`).all()
+    const catalog = (user.role === 'admin'
+      ? db.prepare('SELECT * FROM owner_packages ORDER BY audience,kind,sort_order,price').all()
+      : db.prepare('SELECT * FROM owner_packages WHERE active=1 AND audience=? ORDER BY kind,sort_order,price').all(user.role))
       .map((row) => ({ ...row, active: Boolean(row.active) }));
     const orders = user.role === 'admin'
-      ? db.prepare(`SELECT o.*,u.name AS owner_name,u.email AS owner_email,v.name AS venue_name FROM package_orders o
-          JOIN users u ON u.id=o.owner_id LEFT JOIN venues v ON v.id=o.venue_id ORDER BY o.created_at DESC LIMIT 500`).all()
-      : db.prepare(`SELECT o.*,v.name AS venue_name FROM package_orders o LEFT JOIN venues v ON v.id=o.venue_id
+      ? db.prepare(`SELECT o.*,u.name AS owner_name,u.email AS owner_email,v.name AS venue_name,s.name AS service_name FROM package_orders o
+          JOIN users u ON u.id=o.owner_id LEFT JOIN venues v ON v.id=o.venue_id LEFT JOIN provider_services s ON s.id=o.service_id
+          ORDER BY o.created_at DESC LIMIT 500`).all()
+      : db.prepare(`SELECT o.*,v.name AS venue_name,s.name AS service_name FROM package_orders o LEFT JOIN venues v ON v.id=o.venue_id
+          LEFT JOIN provider_services s ON s.id=o.service_id
           WHERE o.owner_id=? ORDER BY o.created_at DESC`).all(user.id)
         .map((order) => ({ ...order, can_renew: !renewBlock(order) }));
     return {
-      ownerPackages: user.role === 'provider' ? [] : catalog,
+      ownerPackages: catalog,
       packageOrders: orders,
       packageSettings: {
         ...(user.role === 'admin' ? settings : {
@@ -632,7 +685,7 @@ export function createOwnerPackages({
   }
 
   return {
-    handle, bootstrap, decorateVenues, activate, remindRenewals, saveAdImage, saveImage, requireRegistration, registrationDue, receiptOwner, loadSettings,
+    handle, bootstrap, decorateVenues, decorateServices, activate, remindRenewals, saveAdImage, saveImage, requireRegistration, registrationDue, receiptOwner, loadSettings,
     confirmPayment: (orderId, reference) => activate(orderId, { method: 'bank_card', reference }),
   };
 }

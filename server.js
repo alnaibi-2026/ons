@@ -22,6 +22,7 @@ import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
 import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
+import { createTestData } from './test-data.js';
 import { AUDIENCES as PUSH_AUDIENCES, createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
 import { createFirebasePush } from './firebase-push.js';
 
@@ -2140,6 +2141,9 @@ export async function createRiwaqApp({
     thawaniEnabled: () => Boolean(loadPlatformSettings(db)[thawaniSetting]),
     publicOrigin: (host) => publicOrigin(host), contact: (userId) => customerContact(userId),
   });
+  const testData = createTestData({
+    db, getNow, transaction: dbTransaction, passwordHash, nextVenueNumber, randomId, audit: saveAudit, livePayments: () => livePayments,
+  });
   const whatsapp = createWhatsAppReviews({
     db, getNow, masterKey: thawaniEncryptionKey, fetchImpl: whatsappFetch, sendEmail: emailSender,
     publicUrl: () => String(process.env.RIWAQ_PUBLIC_URL || '').replace(/\/$/, ''), localDateTime, audit: saveAudit, log,
@@ -3198,11 +3202,13 @@ export async function createRiwaqApp({
       const roles = user.is_guest ? ['customer'] : userRoles(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role);
       const loaded = loadBootstrap(db, user, getNow(), livePayments);
       packages.decorateVenues(loaded.venues);
+      if (user.role === 'customer') packages.decorateServices(loaded.providerServices);
       return jsonResponse(res, 200, {
         ...loaded,
         ...packages.bootstrap(user),
         ...content.bootstrap(user),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
+        testData: user.role === 'admin' ? testData.status() : undefined,
         version: loadDataVersion(db, user),
         pushAdmin: user.role === 'admin' ? {
           configured: pushConfigured,
@@ -4663,6 +4669,14 @@ export async function createRiwaqApp({
       notifyAdmins(db, 'رسالة تواصل جديدة', `${id} · ${user.name}`, 'notify_admin_support');
       saveAudit(db, user.id, `رسالة تواصل ${id}`);
       return jsonResponse(res, 201, { id });
+    }
+
+    // Sample venues and services for trying the site before launch, made and removed by the admin.
+    if (pathname === '/api/admin/test-data' && ['POST', 'DELETE'].includes(method)) {
+      requireRole(user, ['admin']);
+      if (method === 'DELETE') return jsonResponse(res, 200, testData.remove(user.id));
+      const body = await readJson(req);
+      return jsonResponse(res, 201, { testData: await testData.create(user.id, body.password) });
     }
 
     const extension = await packages.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit), host: req.headers.host })

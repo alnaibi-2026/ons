@@ -1082,13 +1082,27 @@ function renderServices() {
     : state.serviceSearchResultIds.map((id) => state.data.providerServices.find((service) => service.id === id)).filter(Boolean);
   const categories = PROVIDER_CATEGORIES.filter(([id]) => !filters.category || filters.category === id);
   const sections = categories.map(([category, label]) => {
-    const providerIds = [...new Set(services.filter((service) => service.category === category).map((service) => service.provider_id))];
+    // Providers with a featured (subscribed) service in this section come first.
+    const featuredIn = (id) => services.some((service) => service.provider_id === id && service.category === category && service.promoted);
+    const providerIds = [...new Set(services.filter((service) => service.category === category).map((service) => service.provider_id))]
+      .sort((a, b) => Number(featuredIn(b)) - Number(featuredIn(a)));
     const cards = providerIds.map((id, index) => serviceProviderCard(id, category, services, index)).join('');
     const empty = filters.dateFrom ? 'لا يوجد مقدمو خدمة متاحون ضمن الفترة المحددة.' : state.serviceSearchResultIds !== null ? 'لا توجد نتائج بهذه المواصفات.' : 'لا توجد عروض متاحة حاليًا لهذا النوع.';
     return `<section class="customer-venue-section service-category" aria-label="${h(label)}"><div class="section-heading"><div><h2>${h(label)}</h2><p>${providerIds.length ? `${number(providerIds.length)} مقدم خدمة` : h(empty)}</p></div></div>
       ${providerIds.length ? `<div class="customer-discovery-grid" tabindex="0" aria-label="${h(label)}">${cards}</div>` : ''}</section>`;
   }).join('');
-  return `${searchForm}${venueContext}<div class="service-directory">${sections}</div>`;
+  return `${searchForm}${venueContext}${renderServiceAdSection()}<div class="service-directory">${sections}</div>`;
+}
+
+/** Ads bought by providers, shown at the top of the event services page. */
+function renderServiceAdSection() {
+  const ads = (state.data.serviceAds || []).filter((ad) => (state.data.providerServices || []).some((service) => service.provider_id === ad.provider_id));
+  if (!ads.length) return '';
+  return `<section class="ad-section"><div class="section-heading"><div><h2>إعلانات مقدمي الخدمات</h2><p>تظهر هنا الإعلانات المعتمدة والفعّالة فقط.</p></div></div><div class="ad-grid">${ads.map((ad) => {
+    const picture = ad.image_path || serviceProviderInfo(ad.provider_id).images[0] || '';
+    const label = PROVIDER_CATEGORIES.find(([id]) => id === ad.category)?.[1] || ad.category;
+    return `<article class="ad-card${picture ? ' has-picture' : ''}">${picture ? `<img class="ad-picture" src="${h(picture)}" alt="${h(ad.title)}" loading="lazy" />` : ''}<span class="ad-label">إعلان</span><strong>${h(ad.title)}</strong><span>${h(ad.provider_name)} · ${h(label)} · ${h(ad.service_name)}</span><div><button class="button button-primary button-small" data-action="service-provider" data-id="${h(ad.provider_id)}" data-category="${h(ad.category)}">التفاصيل والحجز</button></div></article>`;
+  }).join('')}</div></section>`;
 }
 
 /** A provider in one service section, laid out like a venue card. */
@@ -1099,7 +1113,8 @@ function serviceProviderCard(providerId, category, services, index = 0) {
   const cover = provider.images[0];
   const label = PROVIDER_CATEGORIES.find(([id]) => id === category)?.[1] || category;
   const open = `data-action="service-provider" data-id="${h(providerId)}" data-category="${h(category)}"`;
-  return `<article class="venue-card service-provider-card"><div class="venue-cover alt-${index % 4}">
+  const featured = options.some((service) => service.promoted) ? '<span class="featured-tag">مميز</span>' : '';
+  return `<article class="venue-card service-provider-card"><div class="venue-cover alt-${index % 4}">${featured}
     <button class="venue-cover-open" type="button" ${open} aria-label="عرض صور وتفاصيل ${h(provider.name)}">${cover ? `<img class="venue-cover-photo" src="${h(cover)}" alt="صورة من أعمال ${h(provider.name)}" loading="lazy" />` : ''}</button>
     <span class="venue-cover-icon">${cover ? '' : icon('star')}</span><span class="venue-cover-label">${h(label)}</span></div>
     <div class="venue-content"><div class="venue-title-row"><div><h3><button class="venue-name-open" type="button" ${open}>${h(provider.name)}</button></h3>
@@ -2253,14 +2268,44 @@ function ownerEarnedMoney(venueId) {
   return [...totals].map(([currency, earned]) => money(earned, currency)).join('<br>') || '—';
 }
 
+function ownerMetric(title, value, iconName, tone = 'green', note = '') {
+  return `<article class="metric-card owner-metric"><div class="metric-top"><span class="metric-title">${title}</span><span class="metric-icon ${tone}">${icon(iconName)}</span></div><div class="metric-value">${value}</div>${note ? `<div class="owner-metric-note">${note}</div>` : ''}</article>`;
+}
+
+function ownerAttention(pending) {
+  if (!pending) return `<section class="owner-attention calm" role="status"><span class="owner-attention-icon">${icon('check')}</span><div><strong>لا توجد طلبات تنتظر قرارك</strong><small>سنُظهر هنا أي طلب حجز جديد يحتاج موافقتك.</small></div></section>`;
+  return `<section class="owner-attention" role="status"><span class="owner-attention-icon">${icon('clock')}</span><div><strong>لديك ${number(pending)} ${pending === 1 ? 'طلب ينتظر' : 'طلبات تنتظر'} قرارك</strong><small>راجع الطلبات وردّ عليها قبل أن يختار العميل قاعة أخرى.</small></div><button class="button button-primary button-small" data-page="owner-bookings">مراجعة الطلبات</button></section>`;
+}
+
+function ownerFinanceSummary(report) {
+  const rows = report.currencies.length ? report.currencies : [{ currency: 'OMR', gross: 0, commission: 0, estimated_net: 0 }];
+  const lines = rows.map((row) => `<div class="owner-finance-lines">
+      <div><span>إجمالي المبالغ المدفوعة</span><strong>${money(row.gross, row.currency)}</strong></div>
+      <div><span>عمولة الإدارة</span><strong class="minus">− ${money(row.commission, row.currency)}</strong></div>
+      <div class="total"><span>صافي الحجوزات التقديري</span><strong>${money(row.estimated_net, row.currency)}</strong></div>
+    </div>`).join('');
+  return `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>ملخص المالية</h2><p>للحجوزات المؤكدة والمدفوعة ضمن الفلاتر</p></div><button class="panel-link" data-page="owner-payments">التفاصيل ←</button></div>${lines}<p class="owner-finance-note">الصافي تقديري قبل التحويلات، ولا يمثل رصيد التحويل.</p></article>`;
+}
+
+function ownerVenueList(venues) {
+  const items = venues.slice(0, 5).map((venue) => {
+    const location = [venue.area, venue.city, venue.governorate].filter(Boolean).join('، ');
+    const thumb = venue.image ? `<img src="${h(venue.image)}" alt="" loading="lazy" />` : icon('building');
+    return `<li><span class="owner-venue-thumb">${thumb}</span><span class="owner-venue-text"><strong>${h(venue.name)}</strong><small>${h(location)}</small></span>${pill(venue.status)}</li>`;
+  }).join('');
+  const more = venues.length > 5 ? `<p class="owner-finance-note">و${number(venues.length - 5)} قاعات أخرى.</p>` : '';
+  return `<article class="panel"><div class="panel-header"><div class="panel-heading"><h2>قاعاتك</h2><p>${number(venues.length)} ${venues.length === 1 ? 'قاعة' : 'قاعات'} مرتبطة بحسابك</p></div><button class="panel-link" data-page="owner-venues">إدارة القاعات ←</button></div>${items ? `<ul class="owner-venue-list">${items}</ul>${more}` : '<div class="empty-state"><strong>أضف أول قاعة لحسابك</strong><p>من صفحة إدارة القاعات.</p></div>'}</article>`;
+}
+
 function renderOwnerDashboard() {
   const report = state.ownerReport;
   const status = ownerReportContent();
   const venues = ownerVenues();
   const selectedVenues = state.ownerReportFilters.venueId ? venues.filter((venue) => venue.id === state.ownerReportFilters.venueId) : venues;
-  const contents = status || `<section class="metrics-grid">${metric('القاعات التابعة لحسابك', number(selectedVenues.length), '⌂')}${metric('حجوزات مؤكدة ومدفوعة', number(report.counts.confirmed_paid), '▤')}${metric('إجمالي المبالغ المدفوعة', ownerReportMoney(report.currencies, 'gross'), 'ر.ع.')}${metric('المبلغ المخصوم للإدارة', ownerReportMoney(report.currencies, 'commission'), 'ر.ع.', 'للحجوزات المؤكدة والمدفوعة', 'rose')}${metric('صافي الحجوزات التقديري', ownerReportMoney(report.currencies, 'estimated_net'), '◈', 'قبل التحويلات', 'gold', 'لا يمثل رصيد التحويل')}${metric('مستحقاتك بعد الخصم', ownerEarnedMoney(report.filters.venueId), '◈', 'لكل الوقت', 'gold', 'لا تتأثر بفلاتر التاريخ')}${metric('طلبات تنتظر قرارك', number(report.counts.pending), '◷', 'راجع المواعيد', 'blue')}</section>
-    <section class="dashboard-grid"><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>طلبات الحجوزات</h2><p>أحدث الحجوزات المطابقة للفلاتر</p></div><button class="panel-link" data-page="owner-bookings">إدارة الطلبات ←</button></div>${bookingsTable(report.bookings.slice(0, 5))}</article><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>قاعاتك</h2><p>القاعات المرتبطة بحسابك فقط</p></div><button class="panel-link" data-page="owner-venues">إدارة ←</button></div><section class="venue-grid">${selectedVenues.slice(0, 2).map((venue, index) => venueCard(venue, index)).join('') || '<div class="empty-state"><strong>أضف أول قاعة لحسابك</strong></div>'}</section></article></section>`;
-  return `${heading('مساحة صاحب القاعه', `أهلًا، ${h(state.user.name)} 👋`, 'طلباتك وقاعاتك مرتبطة بحسابك مباشرة.', '<button class="button button-soft" data-page="owner-calendar">▦ عرض التقويم</button>')}${ownerReportFilters()}${contents}`;
+  const contents = status || `${ownerAttention(Number(report.counts.pending) || 0)}
+    <section class="metrics-grid owner-metrics">${ownerMetric('طلبات تنتظر قرارك', number(report.counts.pending), 'clock', 'blue')}${ownerMetric('حجوزات مؤكدة ومدفوعة', number(report.counts.confirmed_paid), 'bookings')}${ownerMetric('إجمالي المبالغ المدفوعة', report.currencies.length ? ownerReportMoney(report.currencies, 'gross') : money(0), 'wallet', 'rose')}${ownerMetric('مستحقاتك بعد الخصم', ownerEarnedMoney(report.filters.venueId), 'wallet', 'gold', 'لكل الوقت، ولا تتأثر بفلاتر التاريخ')}</section>
+    <section class="dashboard-grid owner-dashboard-grid"><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>أحدث طلبات الحجز</h2><p>آخر خمسة طلبات مطابقة للفلاتر</p></div><button class="panel-link" data-page="owner-bookings">كل الطلبات ←</button></div>${bookingsTable(report.bookings.slice(0, 5))}</article><div class="owner-side">${ownerFinanceSummary(report)}${ownerVenueList(selectedVenues)}</div></section>`;
+  return `${heading('مساحة صاحب القاعه', `أهلًا، ${h(state.user.name)} 👋`, 'نظرة سريعة على طلباتك وقاعاتك ومستحقاتك.', '<button class="button button-soft" data-page="owner-calendar">▦ التقويم</button><button class="button button-primary" data-page="owner-venues">إدارة القاعات</button>')}${ownerReportFilters()}${contents}`;
 }
 
 function commissionRateForVenue(venueId) {
@@ -2469,7 +2514,7 @@ function renderOwnerReviews() {
   return `${heading('تقييمات قاعاتك', 'التقييمات', 'تقرأ تقييمات العملاء وتفاصيلها لكل حجز.')}<section class="market-summary"><div class="market-stat"><span>متوسط التقييمات</span><strong>${number(average)} / ٥</strong><small>من ${number(reviews.length)} تقييمًا</small></div>${venueAverages}</section>${cards || '<article class="panel empty-state"><span>☆</span><strong>لا توجد تقييمات بعد</strong><p>ستظهر تقييمات الحجوزات المؤكدة والمدفوعة هنا.</p></article>'}`;
 }
 
-const PACKAGE_PLACEMENTS = { search_top: 'أعلى نتائج البحث', search_inline: 'ضمن نتائج البحث', offers: 'قسم العروض' };
+const PACKAGE_PLACEMENTS = { search_top: 'أعلى نتائج البحث', search_inline: 'ضمن نتائج البحث', offers: 'قسم العروض', services_top: 'أعلى صفحة خدمات المناسبات' };
 const PACKAGE_ORDER_STATES = {
   awaiting_payment: 'بانتظار الدفع', active: 'مفعّلة', cancelled: 'ملغاة', rejected: 'مرفوضة',
 };
@@ -2502,7 +2547,7 @@ function renderPartnerPackages() {
   const offer = (item) => `<article class="package-offer">
       <span class="package-kind">${item.kind === 'ad' ? 'إعلان' : 'اشتراك'}</span>
       <h3>${h(item.name)}</h3>
-      <p>${item.kind === 'ad' ? `يظهر في ${h(PACKAGE_PLACEMENTS[item.placement] || item.placement)}` : 'تظهر قاعتك ضمن «قاعات مميزة» وتتقدم في نتائج البحث'}</p>
+      <p>${item.kind === 'ad' ? `يظهر في ${h(PACKAGE_PLACEMENTS[item.placement] || item.placement)}` : owner ? 'تظهر قاعتك ضمن «قاعات مميزة» وتتقدم في نتائج البحث' : 'تظهر خدمتك «مميزة» ويتقدم اسمك في قائمة مقدمي الخدمات'}</p>
       ${item.description ? `<p class="help-text">${h(item.description)}</p>` : ''}
       <div class="package-offer-foot"><span><strong class="package-price">${money(item.price)}</strong><small>لمدة ${number(item.duration_days)} يوم</small></span>
         <button class="button button-primary button-small" type="button" data-action="order-package" data-id="${h(item.id)}">اطلب الباقة</button></div>
@@ -2526,7 +2571,7 @@ function renderPartnerPackages() {
       pictureEditable ? `<button class="button button-soft button-small" type="button" data-action="package-ad-image" data-id="${h(order.id)}">${order.image_path ? 'تغيير الصورة' : 'إضافة صورة'}</button>` : '',
       payable ? `<button class="button button-soft button-small" type="button" data-action="cancel-package-order" data-id="${h(order.id)}">إلغاء الطلب</button>` : '',
     ].filter(Boolean).join('');
-    const details = [order.venue_name ? h(order.venue_name) : '', order.kind === 'ad' && order.title ? `«${h(order.title)}»` : '', period(order)].filter(Boolean).join(' · ');
+    const details = [order.venue_name || order.service_name ? h(order.venue_name || order.service_name) : '', order.kind === 'ad' && order.title ? `«${h(order.title)}»` : '', period(order)].filter(Boolean).join(' · ');
     return `<article class="package-order">
       ${order.kind === 'ad' ? (order.image_path ? `<img class="package-order-picture" src="${h(order.image_path)}" alt="" />` : '<span class="package-order-picture package-order-placeholder">بدون صورة</span>') : ''}
       <div class="package-order-body">
@@ -2541,11 +2586,10 @@ function renderPartnerPackages() {
   return `${heading(owner ? 'لأصحاب القاعات' : 'لمقدمي الخدمات', owner ? 'الباقات والإعلانات' : 'الباقات والرسوم',
     'الدفع بالبطاقة يفعّل الباقة فورًا، والتحويل البنكي بعد مراجعة الإدارة للإيصال.')}
     ${registration}
-    ${owner ? `
-      <article class="panel package-section"><h2>الإعلانات المدفوعة</h2><p class="help-text">اعرض قاعتك في مكان بارز للعملاء طوال مدة الباقة.</p>
-        ${offers(catalog.filter((item) => item.kind === 'ad'), 'لا توجد باقات إعلانات متاحة حاليًا.')}</article>
-      <article class="panel package-section"><h2>الاشتراكات</h2><p class="help-text">تمييز قاعتك وترتيب أعلى في نتائج البحث.</p>
-        ${offers(catalog.filter((item) => item.kind === 'subscription'), 'لا توجد اشتراكات متاحة حاليًا.')}</article>` : ''}
+    <article class="panel package-section"><h2>الإعلانات المدفوعة</h2><p class="help-text">${owner ? 'اعرض قاعتك في مكان بارز للعملاء طوال مدة الباقة.' : 'اعرض خدمتك في أعلى صفحة خدمات المناسبات طوال مدة الباقة.'}</p>
+      ${offers(catalog.filter((item) => item.kind === 'ad'), 'لا توجد باقات إعلانات متاحة حاليًا.')}</article>
+    <article class="panel package-section"><h2>الاشتراكات</h2><p class="help-text">${owner ? 'تمييز قاعتك وترتيب أعلى في نتائج البحث.' : 'تمييز خدمتك وتقديم اسمك على باقي مقدمي الخدمات.'}</p>
+      ${offers(catalog.filter((item) => item.kind === 'subscription'), 'لا توجد اشتراكات متاحة حاليًا.')}</article>
     <article class="panel package-section"><h2>طلباتي</h2>
       ${orders.length ? `<div class="package-orders">${orders.map(orderCard).join('')}</div>` : '<p class="help-text">لم تطلب أي باقة بعد.</p>'}
       <p class="help-text">يظهر زر «جدّد» خلال آخر 30 يومًا من المدة، ويبدأ التجديد في اليوم التالي لانتهائها.</p></article>
@@ -2555,16 +2599,20 @@ function renderPartnerPackages() {
 function openPackageOrder(packageId) {
   const item = (state.data.ownerPackages || []).find((entry) => entry.id === packageId);
   if (!item) return toast('الباقة لم تعد متاحة.', true);
-  const venues = state.data.venues.filter((venue) => venue.owner_id === state.user.id && venue.status === 'active');
-  if (!venues.length) return toast('يمكن طلب الباقات لقاعة منشورة فقط.', true);
+  // An owner buys a package for a published venue, a provider for a running service.
+  const provider = state.user.role === 'provider';
+  const venues = provider
+    ? (state.data.providerServices || []).filter((service) => service.provider_id === state.user.id && service.active)
+    : state.data.venues.filter((venue) => venue.owner_id === state.user.id && venue.status === 'active');
+  if (!venues.length) return toast(provider ? 'يمكن طلب الباقات لخدمة مفعّلة فقط.' : 'يمكن طلب الباقات لقاعة منشورة فقط.', true);
   openDialog({
     title: item.name,
     eyebrow: `${money(item.price)} · ${number(item.duration_days)} يوم`,
-    body: `<label class="form-field"><span>القاعة <b>*</b></span><select name="venue_id" required>${venues.map((venue) => `<option value="${h(venue.id)}">${h(venue.name)}</option>`).join('')}</select></label>
+    body: `<label class="form-field"><span>${provider ? 'الخدمة' : 'القاعة'} <b>*</b></span><select name="venue_id" required>${venues.map((venue) => `<option value="${h(venue.id)}">${h(venue.name)}</option>`).join('')}</select></label>
       ${renderFormField('تاريخ البداية', 'starts_on', localFutureDate(0), { type: 'date', min: localFutureDate(0) })}
       ${item.kind === 'ad' ? renderFormField('عنوان الإعلان', 'title', venues[0].name, { placeholder: 'مثال: خصم 20% لحجوزات الشتاء' }) : ''}
-      ${item.kind === 'ad' ? `<label class="form-field"><span>صورة الإعلان (اختيارية)</span><input type="file" name="ad_image" accept="image/jpeg,image/png,image/webp" /><small class="help-text">JPEG أو PNG أو WebP حتى 5 ميغابايت، ويفضل أن تكون عرضية. بدون صورة يظهر الإعلان بصورة قاعتك.</small></label>` : ''}
-      <p class="help-text">${item.kind === 'ad' ? `يظهر الإعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || '')} من تاريخ البداية لمدة ${number(item.duration_days)} يوم.` : `تبقى قاعتك مميزة ومتقدمة في البحث من تاريخ البداية لمدة ${number(item.duration_days)} يوم.`} إذا دفعت بعد تاريخ البداية تبدأ المدة من يوم الدفع.</p>`,
+      ${item.kind === 'ad' ? `<label class="form-field"><span>صورة الإعلان (اختيارية)</span><input type="file" name="ad_image" accept="image/jpeg,image/png,image/webp" /><small class="help-text">JPEG أو PNG أو WebP حتى 5 ميغابايت، ويفضل أن تكون عرضية. ${provider ? 'بدون صورة يظهر الإعلان بأول صورة من أعمالك.' : 'بدون صورة يظهر الإعلان بصورة قاعتك.'}</small></label>` : ''}
+      <p class="help-text">${item.kind === 'ad' ? `يظهر الإعلان في ${h(PACKAGE_PLACEMENTS[item.placement] || '')} من تاريخ البداية لمدة ${number(item.duration_days)} يوم.` : `تبقى ${provider ? 'خدمتك' : 'قاعتك'} مميزة ومتقدمة من تاريخ البداية لمدة ${number(item.duration_days)} يوم.`} إذا دفعت بعد تاريخ البداية تبدأ المدة من يوم الدفع.</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'متابعة للدفع', className: 'button-primary', submit: true }],
     onSubmit: async (form) => {
       const picture = item.kind === 'ad' ? form.get('ad_image') : null;
@@ -2572,7 +2620,7 @@ function openPackageOrder(packageId) {
       const { order } = await api('/api/package-orders', {
         method: 'POST',
         body: {
-          package_id: item.id, venue_id: form.get('venue_id'), starts_on: form.get('starts_on'),
+          package_id: item.id, [provider ? 'service_id' : 'venue_id']: form.get('venue_id'), starts_on: form.get('starts_on'),
           ...(item.kind === 'ad' ? { title: form.get('title') } : {}),
           ...(picture?.size ? { image_data_url: await fileToDataUrl(picture) } : {}),
         },

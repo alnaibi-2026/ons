@@ -245,6 +245,14 @@ const ENGLISH = {
   'سؤال جديد': 'New question', 'عرض الصفحة': 'View page', 'السؤال': 'Question', 'الجواب': 'Answer', 'التصنيف': 'Category',
   'تعديل السؤال': 'Edit question', 'ظاهر للزوار': 'Visible to visitors', 'تم حفظ السؤال.': 'Question saved.', 'لا توجد أسئلة بعد.': 'No questions yet.',
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
+  'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
+  'البيانات التجريبية': 'Sample data', 'إنشاء بيانات تجريبية': 'Create sample data', 'حذف البيانات التجريبية': 'Delete sample data',
+  'حساب صاحب القاعات التجريبي': 'Test venue owner account', 'حساب مقدم الخدمات التجريبي': 'Test service provider account',
+  'أُنشئت البيانات التجريبية.': 'Sample data created.', 'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل)': 'Password for the two test accounts (at least 10 characters)',
+  'كلمة المرور هي التي اخترتها عند الإنشاء. الحذف يمسح القاعات والخدمات والحسابين وكل الحجوزات التي سُجلت عليها.': 'The password is the one you chose when creating them. Deleting removes the venues, services, both accounts and every booking made on them.',
+  'أنشئ 10 قاعات و10 خدمات تجريبية لتجربة الموقع والتطبيق قبل الإطلاق، ومعها حساب صاحب قاعات وحساب مقدم خدمات تختار كلمة مرورهما. احذفها كلها بضغطة واحدة متى انتهيت.': 'Create 10 sample venues and 10 sample services to try the site and the app before launch, with a venue owner and a service provider account whose password you choose. Delete them all with one click when you are done.', 'لمن الباقة': 'Who the package is for', 'لمن': 'For',
+  'تمييز الخدمة وتقديمها': 'Features the service and lists it first', 'ظاهرة': 'Shown',
+  'الباقات المعروضة للشركاء': 'Packages offered to partners', 'وصف يظهر للشريك': 'Description shown to the partner',
   'مقال جديد': 'New post', 'عرض المدونة': 'View blog', 'منشور': 'Published', 'مسودة': 'Draft', 'تعديل المقال': 'Edit post', 'نص المقال': 'Post text',
   'نُشر المقال.': 'Post published.', 'حُفظت المسودة.': 'Draft saved.', 'لا توجد مقالات بعد.': 'No posts yet.',
   'لماذا الحجز من أنس': 'Why book with Ons', 'تعديل «لماذا الحجز من أنس»': 'Edit “Why book with Ons”', 'أقسام تتحدث تلقائيًا': 'Sections that update automatically',
@@ -509,6 +517,11 @@ const VENUE_STATUS = { active: ['منشورة', 'ok'], review: ['قيد المر
 const PAYMENT_METHODS = { bank_card: 'بطاقة بنكية', digital_wallet: 'محفظة رقمية', apple_pay: 'Apple Pay', samsung_pay: 'Samsung Pay', bank_transfer: 'تحويل بنكي' };
 const ROLES = { customer: 'عميل', owner: 'صاحب قاعة', provider: 'مقدم خدمات', admin: 'مدير' };
 const PLACEMENTS = { search_top: 'أعلى نتائج البحث', search_inline: 'ضمن نتائج البحث', offers: 'قسم العروض' };
+/** Provider ads have one place: the top of the customers' event services page. */
+const SERVICE_PLACEMENTS = { services_top: 'أعلى صفحة خدمات المناسبات' };
+const PACKAGE_AUDIENCES = { owner: 'أصحاب القاعات', provider: 'مقدمو الخدمات' };
+const placementLabel = (placement) => PLACEMENTS[placement] || SERVICE_PLACEMENTS[placement] || placement;
+const orderTarget = (o) => o.venue_name || o.service_name || '';
 const livePayments = () => state.data?.paymentMode === 'live';
 /** The Thawani payment behind a booking, if its money can really be returned. */
 const thawaniPayment = (bookingId) => (state.data?.thawaniPayments || []).find((item) => item.booking_id === bookingId && item.status === 'paid');
@@ -1423,17 +1436,17 @@ function packages() {
   const catalog = d.ownerPackages || [];
   const orders = d.packageOrders || [];
   const pending = orders.filter((o) => o.payment_status === 'pending_review');
-  const filtered = orders.filter((o) => matchesSearch('package-orders', [o.id, o.owner_name, o.owner_email, o.venue_name, o.package_name]));
+  const filtered = orders.filter((o) => matchesSearch('package-orders', [o.id, o.owner_name, o.owner_email, o.venue_name, o.service_name, o.package_name]));
   const { items, pager } = paginate('package-orders', filtered);
-  const catalogRows = catalog.map((p) => `<tr><td>${h(p.name)}<small>${h(p.description)}</small></td><td>${h(PACKAGE_KINDS[p.kind])}${p.kind === 'ad' ? `<small>${h(PLACEMENTS[p.placement] || p.placement)}</small>` : '<small>تمييز القاعة وترتيب أعلى</small>'}</td>
-    <td>${h(p.duration_days)} يوم</td><td>${money(p.price, 'OMR')}</td><td>${p.active ? pill('ظاهرة للملاك', 'ok') : pill('مخفية', 'warn')}</td>
+  const catalogRows = catalog.map((p) => `<tr><td>${h(p.name)}<small>${h(p.description)}</small></td><td>${h(PACKAGE_AUDIENCES[p.audience] || PACKAGE_AUDIENCES.owner)}</td><td>${h(PACKAGE_KINDS[p.kind])}${p.kind === 'ad' ? `<small>${h(placementLabel(p.placement))}</small>` : `<small>${p.audience === 'provider' ? 'تمييز الخدمة وتقديمها' : 'تمييز القاعة وترتيب أعلى'}</small>`}</td>
+    <td>${h(p.duration_days)} يوم</td><td>${money(p.price, 'OMR')}</td><td>${p.active ? pill('ظاهرة', 'ok') : pill('مخفية', 'warn')}</td>
     <td class="actions">${btn('تعديل', 'edit-package', { id: p.id })}${btn(p.active ? 'إخفاء' : 'إظهار', 'toggle-package', { id: p.id, active: p.active ? '0' : '1' })}${btn('حذف', 'delete-package', { id: p.id }, 'danger')}</td></tr>`);
   const receipt = (o) => (o.receipt_path ? `<a href="${h(o.receipt_path)}" target="_blank" rel="noopener">عرض الإيصال</a>` : '');
-  const pendingRows = pending.map((o) => `<tr><td>${h(o.owner_name)}<small>${h(o.owner_email)}</small></td><td>${h(o.package_name)}<small>${h(o.venue_name || '')}</small></td>
+  const pendingRows = pending.map((o) => `<tr><td>${h(o.owner_name)}<small>${h(o.owner_email)}</small></td><td>${h(o.package_name)}<small>${h(orderTarget(o))}</small></td>
     <td>${money(o.price, o.currency)}</td><td>${receipt(o)}</td>
     <td class="actions">${btn('قبول وتفعيل', 'approve-package-order', { id: o.id }, 'primary')}${btn('رفض', 'reject-package-order', { id: o.id }, 'danger')}</td></tr>`);
   const orderRows = items.map((o) => `<tr><td><bdi>${h(o.id)}</bdi><small>${h(String(o.created_at).slice(0, 10))}</small></td><td>${h(o.owner_name)}<small>${h(o.owner_email)}</small></td>
-    <td>${h(PACKAGE_KINDS[o.kind])} · ${h(o.package_name)}${o.renews_order_id ? ` ${pill('تجديد', '')}` : ''}<small>${h(o.venue_name || '')}${o.title && o.kind === 'ad' ? ` · ${h(o.title)}` : ''}</small></td>
+    <td>${h(PACKAGE_KINDS[o.kind])} · ${h(o.package_name)}${o.renews_order_id ? ` ${pill('تجديد', '')}` : ''}<small>${h(orderTarget(o))}${o.title && o.kind === 'ad' ? ` · ${h(o.title)}` : ''}</small></td>
     <td>${orderPeriod(o)}</td><td>${money(o.price, o.currency)}<small>${h(PAYMENT_STATUS[o.payment_status] || o.payment_status)}${o.payment_method ? ` · ${h(PAYMENT_METHOD[o.payment_method] || o.payment_method)}` : ''}</small></td>
     <td>${statusPill(ORDER_STATUS, o.status)}${o.review_reason ? `<small>${h(o.review_reason)}</small>` : ''}</td>
     <td class="actions">${receipt(o)}${o.kind !== 'registration' && o.status === 'active' && o.ends_on >= today() ? btn('إيقاف', 'stop-package-order', { id: o.id }, 'danger') : ''}
@@ -1447,7 +1460,7 @@ function packages() {
     : pill('لم يُضف حساب التحويل؛ الدفع بالبطاقة فقط', 'warn');
   const who = (settings.registration_roles || []).map((role) => (role === 'owner' ? 'أصحاب القاعات' : 'مقدمو الخدمات')).join(' و') || '—';
   return `${head('الباقات والاشتراكات', '<button class="btn primary" type="button" data-action="new-package">باقة جديدة</button>')}
-    <p class="list-note"><span>الإعلان يظهر في الموضع المختار طوال مدته. الاشتراك يجعل القاعة «مميزة» ويقدّمها في نتائج البحث طوال مدته. يدفع المالك بالبطاقة عبر ثواني فتتفعّل فورًا، أو بالتحويل البنكي فتتفعّل بعد قبولك الإيصال.</span></p>
+    <p class="list-note"><span>الإعلان يظهر في الموضع المختار طوال مدته. الاشتراك يجعل القاعة أو الخدمة «مميزة» ويقدّمها طوال مدته. حدد لكل باقة لمن هي: أصحاب القاعات أو مقدمو الخدمات. يدفع الشريك بالبطاقة عبر ثواني فتتفعّل فورًا، أو بالتحويل البنكي فتتفعّل بعد قبولك الإيصال.</span></p>
     ${panel('رسوم التسجيل وحساب التحويل', `<div class="table-wrap"><table><tbody>
       <tr><th>رسوم التسجيل</th><td>${settings.registration_fee > 0 ? `${money(settings.registration_fee, 'OMR')} · ${h(who)}` : pill('متوقفة', '')}<small>${settings.registration_days > 0 ? `صالحة ${h(settings.registration_days)} يومًا ثم تُجدَّد؛ بعد انتهائها لا ينشر الشريك قاعة أو خدمة جديدة حتى يجددها.` : 'تُدفع مرة واحدة.'} تُطلب قبل نشر أول قاعة أو تفعيل أول خدمة، والشركاء الذين نشروا قبل تفعيلها معفون.</small></td></tr>
       <tr><th>التذكير بالتجديد</th><td>قبل الانتهاء بـ ${h(settings.renewal_reminder_days ?? 7)} أيام<small>إشعار في التطبيق وبريد، ورسالة واتساب إذا فعّلت قالب «تذكير الشريك بتجديد الباقة». يجدد الشريك من صفحة الباقات خلال آخر 30 يومًا من المدة.</small></td></tr>
@@ -1455,7 +1468,7 @@ function packages() {
       <p>${btn('تعديل الرسوم والحساب', 'edit-package-settings', {}, 'primary')} ${btn('إعفاء حساب من الرسوم', 'waive-registration')}</p>`)}
     ${waivers.length ? panel(`الحسابات المعفاة من رسوم التسجيل (${waivers.length})`, table(['الحساب', 'المدة', 'السبب', ''], waiverRows)) : ''}
     ${pending.length ? panel(`إيصالات بانتظار المراجعة (${pending.length})`, table(['الحساب', 'الباقة', 'المبلغ', 'الإيصال', ''], pendingRows)) : ''}
-    ${panel('الباقات المعروضة للملاك', table(['الباقة', 'النوع', 'المدة', 'السعر', 'الحالة', ''], catalogRows, 'لا توجد باقات بعد. أضف باقة إعلان أو اشتراك.'))}
+    ${panel('الباقات المعروضة للشركاء', table(['الباقة', 'لمن', 'النوع', 'المدة', 'السعر', 'الحالة', ''], catalogRows, 'لا توجد باقات بعد. أضف باقة إعلان أو اشتراك.'))}
     ${panel('الطلبات', `${searchBox('package-orders', 'بحث', 'رقم الطلب أو الحساب أو القاعة')}${table(['الطلب', 'الحساب', 'الباقة', 'الفترة', 'المبلغ والدفع', 'الحالة', ''], orderRows, 'لا توجد طلبات.')}${pager}`)}`;
 }
 
@@ -1464,24 +1477,34 @@ function packageDialog(id) {
   openDialog({
     title: p ? `تعديل «${p.name}»` : 'باقة جديدة',
     body: [
+      field({ name: 'audience', label: 'لمن الباقة', value: p?.audience || 'owner', options: Object.entries(PACKAGE_AUDIENCES) }),
       field({ name: 'kind', label: 'النوع', value: p?.kind || 'ad', options: [['ad', 'إعلان مدفوع'], ['subscription', 'اشتراك (تمييز وترتيب أعلى)']] }),
       field({ name: 'name', label: 'اسم الباقة', value: p?.name || '', required: true, placeholder: 'مثال: أعلى البحث لمدة أسبوع' }),
-      field({ name: 'description', label: 'وصف يظهر للمالك', type: 'textarea', rows: 2, value: p?.description || '' }),
-      field({ name: 'placement', label: 'موضع الإعلان (للإعلانات فقط)', value: p?.placement || 'search_top', options: Object.entries(PLACEMENTS) }),
+      field({ name: 'description', label: 'وصف يظهر للشريك', type: 'textarea', rows: 2, value: p?.description || '' }),
+      field({ name: 'placement', label: 'موضع الإعلان (للإعلانات فقط)', value: p?.placement || 'search_top', options: [...Object.entries(PLACEMENTS), ...Object.entries(SERVICE_PLACEMENTS)] }),
       field({ name: 'duration_days', label: 'المدة بالأيام', type: 'number', min: 1, max: 730, value: p?.duration_days || 7, required: true }),
       field({ name: 'price', label: 'السعر (ر.ع.)', type: 'number', step: '0.001', min: 0, value: p?.price ?? '', required: true }),
       field({ name: 'sort_order', label: 'الترتيب في القائمة', type: 'number', value: p?.sort_order ?? 0 }),
     ].join(''),
     onOpen: (form) => {
       const kind = form.querySelector('[name="kind"]');
-      if (p) kind.disabled = true;
-      const sync = () => { form.querySelector('[name="placement"]').closest('.field').hidden = kind.value !== 'ad'; };
+      const audience = form.querySelector('[name="audience"]');
+      const placement = form.querySelector('[name="placement"]');
+      if (p) { kind.disabled = true; audience.disabled = true; }
+      // Provider ads only go on the services page, venue ads only in the venue search.
+      const sync = () => {
+        placement.closest('.field').hidden = kind.value !== 'ad';
+        const allowed = audience.value === 'provider' ? SERVICE_PLACEMENTS : PLACEMENTS;
+        for (const option of placement.options) option.hidden = !(option.value in allowed);
+        if (!(placement.value in allowed)) placement.value = Object.keys(allowed)[0];
+      };
       kind.addEventListener('change', sync);
+      audience.addEventListener('change', sync);
       sync();
     },
     onSubmit: async (data) => {
       const body = {
-        kind: p?.kind || data.get('kind'), name: data.get('name'), description: data.get('description'), placement: data.get('placement'),
+        kind: p?.kind || data.get('kind'), audience: p?.audience || data.get('audience'), name: data.get('name'), description: data.get('description'), placement: data.get('placement'),
         duration_days: Number(data.get('duration_days')), price: Number(data.get('price')), sort_order: Number(data.get('sort_order') || 0),
       };
       await (p ? api(`/api/admin/packages/${p.id}`, { method: 'PATCH', body }) : post('/api/admin/packages', body));
@@ -2191,7 +2214,24 @@ function settings() {
         ${toggle('إرسال إشعارات الحجوزات بالبريد أيضًا', 'notify_email', s.notify_email)}
       </div></section>
       <div class="settings-actions"><button class="btn primary" type="submit">حفظ إعدادات النظام</button></div>
-    </form>`;
+     </form>
+    ${testDataPanel()}`;
+}
+
+/** Sample venues and services for trying the site and the app before launch. */
+function testDataPanel() {
+  const t = state.data.testData || {};
+  const body = t.active
+    ? `<p>موجودة منذ ${h(String(t.created_at || '').slice(0, 10))}: ${h(t.venues)} قاعات و${h(t.services)} خدمات، وعليها ${h(t.bookings)} حجوزات. تظهر للعملاء وقبل كل اسم «[تجربة]».</p>
+      <div class="table-wrap"><table><tbody>
+        <tr><th>حساب صاحب القاعات التجريبي</th><td dir="ltr">${h(t.owner_email)}</td></tr>
+        <tr><th>حساب مقدم الخدمات التجريبي</th><td dir="ltr">${h(t.provider_email)}</td></tr>
+      </tbody></table></div>
+      <p>كلمة المرور هي التي اخترتها عند الإنشاء. الحذف يمسح القاعات والخدمات والحسابين وكل الحجوزات التي سُجلت عليها.</p>
+      <p>${btn('حذف البيانات التجريبية', 'remove-test-data', {}, 'danger')}</p>`
+    : `<p>أنشئ 10 قاعات و10 خدمات تجريبية لتجربة الموقع والتطبيق قبل الإطلاق، ومعها حساب صاحب قاعات وحساب مقدم خدمات تختار كلمة مرورهما. احذفها كلها بضغطة واحدة متى انتهيت.</p>
+      <p>${btn('إنشاء بيانات تجريبية', 'create-test-data', {}, 'primary')}</p>`;
+  return panel('البيانات التجريبية', body);
 }
 
 function audit() {
@@ -2980,6 +3020,16 @@ const handlers = {
     }),
     successMessage: 'تم إيقاف التحقق بخطوتين.',
   }),
+  'create-test-data': () => openDialog({
+    title: 'إنشاء بيانات تجريبية',
+    body: `<p>تُنشأ 10 قاعات و10 خدمات تظهر للعملاء وقبل كل اسم «[تجربة]»، وحسابان تجريبيان تدخل بهما لتجربة صفحات صاحب القاعة ومقدم الخدمة.</p>
+      ${field({ name: 'password', label: 'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل)', type: 'password', required: true })}`,
+    submit: 'إنشاء',
+    onSubmit: async (data) => post('/api/admin/test-data', { password: data.get('password') }),
+    successMessage: 'أُنشئت البيانات التجريبية.',
+  }),
+  'remove-test-data': () => confirmDialog('حذف كل القاعات والخدمات التجريبية والحسابين التجريبيين وكل الحجوزات التي سُجلت عليها؟ لا يمكن التراجع.', () =>
+    api('/api/admin/test-data', { method: 'DELETE' }), 'حذف'),
   'revoke-admin-session': ({ id }) => confirmDialog('هل تريد إنهاء جلسة المدير هذه؟', () =>
     api(`/api/admin/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }), 'إنهاء الجلسة'),
   'owner-application-detail': ({ id }) => ownerApplicationDialog(id),

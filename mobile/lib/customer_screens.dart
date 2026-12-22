@@ -915,6 +915,7 @@ class _ServicesTabState extends State<ServicesTab> {
               ),
             ),
           const SizedBox(height: 8),
+          ServiceAdCards(state: state, venueBookingId: text(venueBooking?['id'])),
           if (state.services.isEmpty) const EmptyState('لا توجد خدمات متاحة الآن', icon: Icons.room_service_outlined),
           if (state.services.isNotEmpty)
             for (final category in categories) ...[
@@ -925,6 +926,12 @@ class _ServicesTabState extends State<ServicesTab> {
                   final id = text(service['provider_id']);
                   if (!providers.contains(id)) providers.add(id);
                 }
+                // Providers with a featured (subscribed) service in this section come first.
+                bool featured(String id) => options.any((service) => text(service['provider_id']) == id && service['promoted'] == true);
+                final ordered = [...providers.where(featured), ...providers.where((id) => !featured(id))];
+                providers
+                  ..clear()
+                  ..addAll(ordered);
                 return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Padding(
                     padding: const EdgeInsets.only(top: 12, bottom: 8),

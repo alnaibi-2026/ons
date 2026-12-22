@@ -576,6 +576,44 @@
     'اختيار البطاقة أو المحفظة أو التحويل التجريبي': 'Choose card, wallet, or test transfer',
     'حذف حسابي': 'Delete my account',
     'حساب استرداد المبالغ': 'Refund bank account',
+    'الخدمة': 'Service',
+    'الإعلانات المدفوعة': 'Paid ads',
+    'الاشتراكات': 'Subscriptions',
+    'إعلان': 'Ad',
+    'اشتراك': 'Subscription',
+    'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
+    'تظهر خدمتك «مميزة» ويتقدم اسمك في قائمة مقدمي الخدمات': 'Your service is marked “Featured” and you are listed ahead of other providers',
+    'اعرض خدمتك في أعلى صفحة خدمات المناسبات طوال مدة الباقة.': 'Show your service at the top of the event services page for the whole package.',
+    'تمييز خدمتك وتقديم اسمك على باقي مقدمي الخدمات.': 'Feature your service and list you ahead of other providers.',
+    'يمكن طلب الباقات لخدمة مفعّلة فقط.': 'Packages can only be ordered for a running service.',
+    'بدون صورة يظهر الإعلان بأول صورة من أعمالك.': 'Without a picture, the ad shows the first photo of your work.',
+    'إعلانات مقدمي الخدمات': 'Service provider ads',
+    'مميز': 'Featured',
+    'اختر خدمة من خدماتك.': 'Choose one of your services.',
+    'للخدمة اشتراك فعّال يتداخل مع هذه الفترة. اختر بداية بعد انتهائه.': 'This service has a running subscription that overlaps this period. Pick a start after it ends.',
+    'اختر لمن الباقة: أصحاب القاعات أو مقدمو الخدمات.': 'Choose who the package is for: venue owners or service providers.',
+    'حجوزات مؤكدة ومدفوعة': 'Confirmed and paid bookings',
+    'مساحة صاحب القاعه': 'Venue owner workspace',
+    'لا توجد طلبات هنا': 'No requests here',
+    'ستظهر الحجوزات هنا عند وصول طلب جديد.': 'Bookings will appear here when a new request arrives.',
+    'الباقات والإعلانات': 'Packages & ads',
+    'نظرة سريعة على طلباتك وقاعاتك ومستحقاتك.': 'A quick look at your requests, venues and earnings.',
+    '▦ التقويم': '▦ Calendar',
+    'لا توجد طلبات تنتظر قرارك': 'No requests are waiting for your decision',
+    'سنُظهر هنا أي طلب حجز جديد يحتاج موافقتك.': 'Any new booking request that needs your approval will appear here.',
+    'راجع الطلبات وردّ عليها قبل أن يختار العميل قاعة أخرى.': 'Review and answer them before the customer picks another venue.',
+    'مراجعة الطلبات': 'Review requests',
+    'لكل الوقت، ولا تتأثر بفلاتر التاريخ': 'All time, not affected by the date filters',
+    'أحدث طلبات الحجز': 'Latest booking requests',
+    'آخر خمسة طلبات مطابقة للفلاتر': 'The last five requests matching the filters',
+    'كل الطلبات ←': 'All requests ←',
+    'ملخص المالية': 'Finance summary',
+    'للحجوزات المؤكدة والمدفوعة ضمن الفلاتر': 'Confirmed and paid bookings within the filters',
+    'التفاصيل ←': 'Details ←',
+    'عمولة الإدارة': 'Platform commission',
+    'الصافي تقديري قبل التحويلات، ولا يمثل رصيد التحويل.': 'The net is an estimate before payouts and is not your payout balance.',
+    'إدارة القاعات ←': 'Manage venues ←',
+    'من صفحة إدارة القاعات.': 'From the venue management page.',
     'رقم حسابك:': 'Your account number:',
     'رقم الهاتف (واتساب)': 'Phone number (WhatsApp)', 'رقم الهاتف العُماني': 'Omani phone number', 'رقم الهاتف العُماني (اختياري)': 'Omani phone number (optional)',
     'يصلك رمز التحقق على واتساب هذا الرقم.': 'The verification code arrives on this number\'s WhatsApp.',
@@ -1129,6 +1167,10 @@
     }
     let result = source;
     for (const [arabic, english] of replacements) result = result.replaceAll(arabic, english);
+    result = result.replace(/^لديك ([0-9٠-٩٬,]+) (?:طلب ينتظر|طلبات تنتظر) قرارك$/u, (_, count) => `You have ${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} request(s) waiting for your decision`);
+    result = result.replace(/^([0-9٠-٩٬,]+) (?:قاعة|قاعات) مرتبطة بحسابك$/u, (_, count) => `${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} venue(s) linked to your account`);
+    result = result.replace(/^و([0-9٠-٩٬,]+) قاعات أخرى\.$/u, (_, count) => `And ${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} more venues.`);
+    result = result.replace(/^أهلًا، (.+)$/u, 'Hello, $1');
     result = result.replace(/^رُفض آخر طلب تغيير: /u, 'Your last change request was declined: ');
     result = result.replace(/^([0-9٠-٩]+) مقدم خدمة$/u, (_, count) => `${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} providers`);
     result = result.replace(/^([0-9٠-٩]+) صور أعمال$/u, '$1 work photos');

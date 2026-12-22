@@ -143,7 +143,20 @@ class ServiceProviderCard extends StatelessWidget {
           MaterialPageRoute(builder: (_) => ServiceProviderPage(state: state, providerId: providerId, category: category, venueBookingId: venueBookingId)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          NetImage(state.api, provider.images.firstOrNull),
+          Stack(children: [
+            NetImage(state.api, provider.images.firstOrNull),
+            // A provider with a running subscription for one of these services is featured.
+            if (options.any((service) => service['promoted'] == true))
+              PositionedDirectional(
+                top: 10,
+                start: 10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999)),
+                  child: const Text('مميز', style: TextStyle(color: gold, fontWeight: FontWeight.w700, fontSize: 12)),
+                ),
+              ),
+          ]),
           Padding(
             padding: const EdgeInsets.all(14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -183,6 +196,62 @@ class ServiceProviderCard extends StatelessWidget {
         ]),
       ),
     );
+  }
+}
+
+/// Ads bought by providers, shown at the top of the services page.
+class ServiceAdCards extends StatelessWidget {
+  const ServiceAdCards({super.key, required this.state, this.venueBookingId = ''});
+
+  final AppState state;
+  final String venueBookingId;
+
+  @override
+  Widget build(BuildContext context) {
+    final listed = {for (final service in state.services) text(service['provider_id'])};
+    final ads = listOf(state.data['serviceAds']).where((ad) => listed.contains(text(ad['provider_id']))).toList();
+    if (ads.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Padding(
+        padding: EdgeInsets.only(top: 12, bottom: 8),
+        child: Text('إعلانات مقدمي الخدمات', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+      ),
+      for (final ad in ads)
+        Card(
+          key: ValueKey('service-ad-${ad['id']}'),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ServiceProviderPage(
+                  state: state,
+                  providerId: text(ad['provider_id']),
+                  category: text(ad['category']),
+                  venueBookingId: venueBookingId,
+                ),
+              ),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              NetImage(
+                state.api,
+                text(ad['image_path']).isNotEmpty ? text(ad['image_path']) : ServiceProvider.of(state, text(ad['provider_id'])).images.firstOrNull,
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('إعلان', style: TextStyle(color: gold, fontWeight: FontWeight.w700, fontSize: 12)),
+                  Text(text(ad['title']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                  Text(
+                    '${text(ad['provider_name'])} · ${categoryLabel(text(ad['category']))} · ${text(ad['service_name'])}',
+                    style: const TextStyle(color: muted),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+    ]);
   }
 }
 

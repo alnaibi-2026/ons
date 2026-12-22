@@ -223,6 +223,65 @@ test('a subscription paid by bank transfer features the venue and ranks it first
   assert.equal((await customerView()).promoted, undefined);
 });
 
+test('providers buy ad and subscription packages for their services, and customers see them on the services page', async (t) => {
+  const f = await packagesSetup(t);
+  const provider = await f.register('provider-packages@example.test', 'provider');
+  await provider.request('/api/provider/categories', { categories: ['photography'] }, 'PUT');
+  const definition = { category: 'photography', name: 'تصوير الأعراس', description: '', price: 50, start: '17:00', end: '20:00', cancellation_policy: 'non_refundable', cancellation_days: 1 };
+  const service = (await provider.request('/api/provider/services', { ...definition, active: true })).body.service;
+  const draft = (await provider.request('/api/provider/services', { ...definition, name: 'مسودة', active: false })).body.service;
+  // Customers see a provider once the administrator has approved them.
+  f.app.db.prepare('INSERT OR IGNORE INTO provider_commissions(provider_id,rate) VALUES(?,10)').run(provider.id);
+
+  // The admin chooses who a package is for; a provider ad can only go on the services page.
+  assert.equal((await f.admin('/api/admin/packages', { kind: 'ad', audience: 'provider', name: 'x', placement: 'search_top', duration_days: 7, price: 5 })).body.code, 'invalid_ad_placement');
+  assert.equal((await f.admin('/api/admin/packages', { kind: 'ad', audience: 'guest', name: 'x', placement: 'services_top', duration_days: 7, price: 5 })).body.code, 'invalid_package_audience');
+  const ad = (await f.admin('/api/admin/packages', { kind: 'ad', audience: 'provider', name: 'أعلى صفحة الخدمات', placement: 'services_top', duration_days: 7, price: 5 })).body.package;
+  const plan = (await f.admin('/api/admin/packages', { kind: 'subscription', audience: 'provider', name: 'خدمة مميزة', duration_days: 30, price: 10 })).body.package;
+  const venuePlan = (await f.admin('/api/admin/packages', { kind: 'subscription', name: 'قاعة مميزة', duration_days: 30, price: 10 })).body.package;
+  assert.equal(venuePlan.audience, 'owner');
+  // Editing cannot move a package to the other audience.
+  assert.equal((await f.admin(`/api/admin/packages/${plan.id}`, { audience: 'owner', name: 'خدمة مميزة' }, 'PATCH')).body.package.audience, 'provider');
+
+  // Each side sees only its own packages.
+  assert.deepEqual((await provider.request('/api/bootstrap')).body.ownerPackages.map((item) => item.id).sort(), [ad.id, plan.id].sort());
+  assert.deepEqual((await f.owner.request('/api/bootstrap')).body.ownerPackages.map((item) => item.id), [venuePlan.id]);
+  assert.equal((await provider.request('/api/package-orders', { package_id: venuePlan.id, service_id: service.id })).body.code, 'package_not_found');
+  assert.equal((await f.owner.request('/api/package-orders', { package_id: plan.id, venue_id: f.venue.id })).body.code, 'package_not_found');
+  assert.equal((await provider.request('/api/package-orders', { package_id: plan.id, service_id: draft.id })).body.code, 'service_not_active');
+  assert.equal((await f.owner.request('/api/package-orders', { package_id: venuePlan.id, venue_id: f.venue.id })).status, 201);
+
+  const adOrder = await provider.request('/api/package-orders', { package_id: ad.id, service_id: service.id, title: 'خصم الشتاء', image_data_url: PNG });
+  assert.equal(adOrder.status, 201, JSON.stringify(adOrder.body));
+  assert.equal(adOrder.body.order.service_id, service.id);
+  assert.equal(adOrder.body.order.venue_id, null);
+  await f.payByCard(provider, adOrder.body.order.id);
+  assert.equal(f.order(adOrder.body.order.id).status, 'active');
+  assert.equal(f.order(adOrder.body.order.id).ad_id, null);
+
+  const subscription = await provider.request('/api/package-orders', { package_id: plan.id, service_id: service.id });
+  await f.payByCard(provider, subscription.body.order.id);
+  assert.equal((await provider.request('/api/package-orders', { package_id: plan.id, service_id: service.id, starts_on: '2030-01-10' })).body.code, 'subscription_overlap');
+  const mine = (await provider.request('/api/bootstrap')).body.packageOrders.find((order) => order.id === subscription.body.order.id);
+  assert.equal(mine.service_name, 'تصوير الأعراس');
+
+  const customerView = async () => (await f.customer.request('/api/bootstrap')).body;
+  let view = await customerView();
+  assert.deepEqual(view.serviceAds.map((item) => [item.title, item.provider_id, item.category]), [['خصم الشتاء', provider.id, 'photography']]);
+  assert.ok(view.serviceAds[0].image_path.startsWith('/media/'));
+  assert.equal(view.providerServices.find((item) => item.id === service.id)?.promoted, true);
+  assert.equal(view.ownerPackages, undefined);
+
+  // A switched-off service takes its ad down; both end by themselves after their period.
+  f.app.db.prepare('UPDATE provider_services SET active=0 WHERE id=?').run(service.id);
+  assert.deepEqual((await customerView()).serviceAds, []);
+  f.app.db.prepare('UPDATE provider_services SET active=1 WHERE id=?').run(service.id);
+  f.time.now = new Date('2030-02-01T06:00:00Z');
+  view = await customerView();
+  assert.deepEqual(view.serviceAds, []);
+  assert.equal(view.providerServices.find((item) => item.id === service.id)?.promoted, undefined);
+});
+
 test('a registration waiver can last a set time, be changed and be taken back', async (t) => {
   const f = await packagesSetup(t);
   assert.equal((await f.admin('/api/admin/package-settings', { registration_fee: 15, registration_roles: ['provider'] }, 'PUT')).status, 200);

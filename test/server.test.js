@@ -4047,3 +4047,67 @@ test('sign-in limits count each visitor address and refuse the demo administrato
   assert.equal(demoAdmin.status, 403);
   assert.equal(demoAdmin.body.code, 'demo_admin_disabled');
 });
+
+test('the admin creates sample venues and services for trying the site, and removes them with everything made on them', async (t) => {
+  const clock = new Date('2030-01-01T04:00:00Z');
+  const fixture = await createFixture({ clock: () => clock });
+  t.after(fixture.close);
+  const admin = fixture.client();
+  const customer = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  await registerBookingCustomer(customer);
+  const realVenues = fixture.db.prepare('SELECT id FROM venues ORDER BY id').all().map((row) => row.id);
+  const realUsers = Number(fixture.db.prepare('SELECT COUNT(*) AS n FROM users').get().n);
+
+  assert.equal((await customer.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } })).status, 403);
+  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'short' } })).body.code, 'invalid_password');
+  const created = await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual([created.body.testData.venues, created.body.testData.services], [10, 10]);
+  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } })).body.code, 'test_data_exists');
+  assert.equal((await admin.request('/api/bootstrap')).body.testData.active, true);
+
+  // Customers see them, marked as a test.
+  const view = (await customer.request('/api/bootstrap')).body;
+  const testVenues = view.venues.filter((venue) => venue.name.startsWith('[تجربة]'));
+  const testServices = view.providerServices.filter((service) => service.name.startsWith('[تجربة]'));
+  assert.equal(testVenues.length, 10);
+  assert.equal(testServices.length, 10);
+  assert.deepEqual([...new Set(testServices.map((service) => service.category))].sort(), ['hospitality', 'photography', 'wedding_cars']);
+
+  // The test owner and provider sign in with the chosen password.
+  const owner = fixture.client();
+  const provider = fixture.client();
+  assert.equal((await owner.request('/api/auth/login', { method: 'POST', body: { email: 'test.owner@ons.invalid', password: 'test-password-2026' } })).status, 200);
+  assert.equal((await provider.request('/api/auth/login', { method: 'POST', body: { email: 'test.provider@ons.invalid', password: 'test-password-2026' } })).status, 200);
+
+  // Bookings made while trying, and a venue the test owner adds, go too.
+  const venue = testVenues[0];
+  const venueBooking = await customer.request('/api/bookings', { method: 'POST', body: {
+    venue_id: venue.id, date: '2030-02-10', guests: 50, package: venue.packages[0].name, deposit: venue.deposit,
+    cancellation_policy: venue.cancellation_policy, cancellation_days: venue.cancellation_days,
+  } });
+  assert.equal(venueBooking.status, 201, JSON.stringify(venueBooking.body));
+  const service = testServices.find((item) => item.category === 'photography');
+  const serviceBooking = await customer.request('/api/service-bookings', { method: 'POST', body: {
+    service_id: service.id, service_name: service.name, description: service.description, vehicle_type: service.vehicle_type, decoration_package: service.decoration_package, date: '2030-02-10',
+    price: service.price, start: service.start, end: service.end, cancellation_policy: service.cancellation_policy,
+    cancellation_days: service.cancellation_days, venue_booking_id: venueBooking.body.booking.id,
+  } });
+  assert.equal(serviceBooking.status, 201, JSON.stringify(serviceBooking.body));
+  assert.equal((await admin.request('/api/bootstrap')).body.testData.bookings, 2);
+
+  const removed = await admin.request('/api/admin/test-data', { method: 'DELETE' });
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.deepEqual(removed.body.removed, { venues: 10, services: 10, bookings: 2 });
+  assert.deepEqual(fixture.db.prepare('SELECT id FROM venues ORDER BY id').all().map((row) => row.id), realVenues);
+  assert.equal(Number(fixture.db.prepare("SELECT COUNT(*) AS n FROM provider_services WHERE name LIKE '[تجربة]%'").get().n), 0);
+  assert.equal(Number(fixture.db.prepare('SELECT COUNT(*) AS n FROM bookings').get().n), 0);
+  assert.equal(Number(fixture.db.prepare('SELECT COUNT(*) AS n FROM users').get().n), realUsers);
+  assert.equal(fixture.db.prepare("SELECT 1 FROM users WHERE email LIKE 'test.%@ons.invalid'").get(), undefined);
+  assert.equal((await admin.request('/api/bootstrap')).body.testData.active, false);
+  assert.equal((await customer.request('/api/bootstrap')).status, 200);
+  assert.equal((await owner.request('/api/bootstrap')).body.user?.email, undefined);
+  // They can be made again afterwards.
+  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } })).status, 201);
+});
