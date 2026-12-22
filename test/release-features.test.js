@@ -1236,3 +1236,99 @@ test('every account gets a short number by role: C for customers, H for venue ow
   const third = await f.register('codes-3@example.test', 'customer');
   assert.equal(Number((await codesOf(third)).customer.slice(2)), Number(two.slice(2)) + 1);
 });
+
+test('the admin adds, hides and places legal documents and picks who sees them', async (t) => {
+  const f = await setup(t);
+  const listed = async (headers = {}) => (await (await fetch(`${f.baseUrl}/api/legal-documents`, { headers })).json()).documents;
+  // The four first documents are kept, with their audiences and places.
+  const visitor = await listed();
+  assert.deepEqual(Object.keys(visitor), ['privacy-policy', 'terms', 'owner-terms', 'disclaimer']);
+  assert.deepEqual(visitor.disclaimer.placements, ['booking', 'settings']);
+  assert.equal(visitor.terms.title, 'الشروط والأحكام للمستخدم');
+
+  assert.equal((await f.admin('/api/admin/legal-documents', { title: 'سياسة', audience: [] })).status, 400);
+  assert.equal((await f.admin('/api/admin/legal-documents', { title: 'سياسة', audience: ['nobody'] })).status, 400);
+  const created = await f.admin('/api/admin/legal-documents', {
+    title: 'سياسة الاسترداد', title_en: 'Refund policy', audience: ['customer'], placements: ['settings', 'booking'],
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const key = created.body.key;
+  assert.match(key, /^doc-[a-f0-9]{8}$/);
+  assert.equal((await f.admin(`/api/legal-documents/${key}`, { sections: [{ heading: 'المدة', body: 'خلال ١٤ يومًا' }] }, 'PUT')).status, 200);
+
+  // Visitors do not see a customers-only document; customers do; the admin sees everything.
+  assert.equal((await listed())[key], undefined);
+  const customer = await f.register('legal-customer@example.test', 'customer');
+  const own = (await customer.request('/api/bootstrap')).body.legalDocuments;
+  assert.equal(own[key].title, 'سياسة الاسترداد');
+  assert.deepEqual(own[key].placements, ['settings', 'booking']);
+  assert.equal(own['owner-terms'], undefined);
+  assert.ok((await f.admin('/api/bootstrap')).body.legalDocuments[key]);
+  const html = await (await fetch(`${f.baseUrl}/legal/${key}?lang=en`)).text();
+  assert.match(html, /<h1>سياسة الاسترداد<\/h1>/);
+
+  // Sign-up links and the public footer follow the places the admin picked.
+  const config = await (await fetch(`${f.baseUrl}/api/public-config`)).json();
+  assert.deepEqual(config.signupDocuments.map((item) => item.key), ['privacy-policy', 'terms']);
+  assert.match(await (await fetch(`${f.baseUrl}/faq`)).text(), /<a href="\/legal\/owner-terms">الشروط والأحكام لأصحاب القاعات<\/a>/);
+
+  // Hidden: gone for users and its public page; the core documents can be hidden but not deleted.
+  const hide = await f.admin('/api/admin/legal-documents/terms', { title: 'الشروط', audience: ['visitor', 'customer'], placements: ['signup'], active: false }, 'PATCH');
+  assert.equal(hide.status, 200, JSON.stringify(hide.body));
+  assert.equal((await listed()).terms, undefined);
+  assert.equal((await fetch(`${f.baseUrl}/legal/terms`)).status, 404);
+  assert.deepEqual((await (await fetch(`${f.baseUrl}/api/public-config`)).json()).signupDocuments.map((item) => item.key), ['privacy-policy']);
+  assert.equal((await f.admin('/api/admin/legal-documents/terms', undefined, 'DELETE')).status, 409);
+  assert.equal((await f.admin(`/api/admin/legal-documents/${key}/move`, { direction: 'up' })).status, 200);
+  const order = Object.keys((await f.admin('/api/bootstrap')).body.legalDocuments);
+  assert.ok(order.indexOf(key) < order.indexOf('disclaimer'));
+  assert.equal((await f.admin(`/api/admin/legal-documents/${key}`, undefined, 'DELETE')).status, 200);
+  assert.equal((await fetch(`${f.baseUrl}/legal/${key}`)).status, 404);
+  assert.equal((await customer.request('/api/admin/legal-documents', { title: 'x', audience: ['customer'] })).status, 403);
+});
+
+test('questions and help articles are shown only to the groups the admin ticks, and contact details are editable', async (t) => {
+  const f = await setup(t);
+  const guest = async () => (await (await fetch(`${f.baseUrl}/api/bootstrap`, { headers: { 'x-ons-guest': '1' } })).json());
+  const customer = await f.register('help-customer@example.test', 'customer');
+
+  const faq = await f.admin('/api/admin/faqs', { category: 'owners', question: 'كيف أستلم مستحقاتي؟', answer: 'تُحوَّل بعد المناسبة.', audience: ['owner', 'provider'] });
+  assert.equal(faq.status, 201, JSON.stringify(faq.body));
+  assert.equal((await f.admin('/api/admin/faqs', { question: 'سؤال بلا فئة؟', answer: 'جواب قصير', audience: [] })).status, 400);
+  assert.ok(!(await guest()).faqs.some((item) => item.id === faq.body.id));
+  assert.ok(!(await customer.request('/api/bootstrap')).body.faqs.some((item) => item.id === faq.body.id));
+  assert.doesNotMatch(await (await fetch(`${f.baseUrl}/faq`)).text(), /كيف أستلم مستحقاتي/);
+  assert.deepEqual((await f.admin('/api/bootstrap')).body.faqs.find((item) => item.id === faq.body.id).audience, ['owner', 'provider']);
+  await f.admin(`/api/admin/faqs/${faq.body.id}`, { category: 'owners', question: 'كيف أستلم مستحقاتي؟', answer: 'تُحوَّل بعد المناسبة.', audience: ['visitor'] }, 'PATCH');
+  assert.match(await (await fetch(`${f.baseUrl}/faq`)).text(), /كيف أستلم مستحقاتي/);
+
+  const article = await f.admin('/api/admin/help-articles', { topic: 'booking', question: 'كيف أغيّر تاريخ الحجز؟', answer: 'راسل صاحب القاعة من تفاصيل الحجز.', audience: ['customer'] });
+  assert.equal(article.status, 201, JSON.stringify(article.body));
+  assert.equal((await f.admin('/api/admin/help-articles', { topic: 'nope', question: 'سؤال غير صالح؟', answer: 'جواب قصير', audience: ['customer'] })).status, 400);
+  assert.ok((await customer.request('/api/bootstrap')).body.helpArticles.some((item) => item.id === article.body.id));
+  assert.ok(!(await guest()).helpArticles.some((item) => item.id === article.body.id));
+  assert.doesNotMatch(await (await fetch(`${f.baseUrl}/help`)).text(), /كيف أغيّر تاريخ الحجز/);
+  await f.admin(`/api/admin/help-articles/${article.body.id}`, { topic: 'booking', question: 'كيف أغيّر تاريخ الحجز؟', answer: 'راسل صاحب القاعة.', audience: ['visitor', 'customer'] }, 'PATCH');
+  const help = await (await fetch(`${f.baseUrl}/help`)).text();
+  assert.match(help, /<h2>الحجز والدفع<\/h2>.*كيف أغيّر تاريخ الحجز/s);
+  assert.match(help, /href="\/contact"/);
+  assert.equal((await f.admin(`/api/admin/help-articles/${article.body.id}/move`, { direction: 'up' })).status, 200);
+  assert.equal((await f.admin(`/api/admin/help-articles/${article.body.id}`, undefined, 'DELETE')).status, 200);
+  assert.ok(!(await f.admin('/api/bootstrap')).body.helpArticles.some((item) => item.id === article.body.id));
+  assert.equal((await customer.request('/api/admin/help-articles', { topic: 'booking', question: 'x', answer: 'y', audience: ['customer'] })).status, 403);
+
+  assert.equal((await f.admin('/api/admin/contact-info', { emails: [{ value: 'not-an-email' }] }, 'PUT')).status, 400);
+  const saved = await f.admin('/api/admin/contact-info', {
+    emails: [{ label: 'الدعم', value: 'help@example.test' }], phones: [{ label: '', value: '+968 2412 3456' }],
+    whatsapp: '+96891234567', address: 'مسقط <b>', hours: 'يوميًا', form: false,
+  }, 'PUT');
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal((await guest()).contactInfo.emails[0].value, 'help@example.test');
+  const page = await (await fetch(`${f.baseUrl}/contact`)).text();
+  assert.match(page, /mailto:help@example\.test/);
+  assert.match(page, /tel:\+96824123456/);
+  assert.match(page, /https:\/\/wa\.me\/96891234567/);
+  assert.match(page, /مسقط &lt;b&gt;/);
+  assert.doesNotMatch(page, /أرسل رسالة/);
+  assert.ok((await (await fetch(`${f.baseUrl}/sitemap.xml`)).text()).includes('/contact</loc>'));
+});

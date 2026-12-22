@@ -69,11 +69,9 @@ export const LEGAL_TITLES_EN = {
   disclaimer: 'Disclaimer',
 };
 
-const LEGAL_PATH = /^\/legal\/([a-z-]{1,40})$/;
-export const legalKeyFromPath = (pathname) => {
-  const key = LEGAL_PATH.exec(pathname)?.[1] || '';
-  return Object.hasOwn(LEGAL_TITLES, key) ? key : '';
-};
+const LEGAL_PATH = /^\/legal\/([a-z0-9-]{1,40})$/;
+/** The document key in a /legal/<key> path; the server checks that the document exists and is shown. */
+export const legalKeyFromPath = (pathname) => LEGAL_PATH.exec(pathname)?.[1] || '';
 
 /**
  * A plain public page for a legal document as the admin saved it, in Arabic
@@ -85,7 +83,9 @@ export function renderLegalPage(key, document, { platformName, lang = 'ar' }) {
   const sections = english ? document.sections_en : document?.sections || [];
   const updatedAt = english ? document.updated_at_en : document?.updated_at;
   const pageLang = english ? 'en' : 'ar';
-  const heading = english ? LEGAL_TITLES_EN[key] : LEGAL_TITLES[key];
+  const heading = english
+    ? document?.title_en || LEGAL_TITLES_EN[key] || document?.title || key
+    : document?.title || LEGAL_TITLES[key] || key;
   const paragraphs = (text) => String(text ?? '').split(/\n{2,}/)
     .map((block) => `<p>${escapeHtml(block).replace(/\n/g, '<br>')}</p>`).join('');
   const notice = lang === 'en' && !english ? '<p class="updated">The English version is not published yet; the Arabic text is shown.</p>' : '';

@@ -106,12 +106,13 @@ const roles = {
       ['owner-reviews', 'التقييمات', 'star'],
       ['owner-payments', 'المالية والتسويات', 'wallet'],
       ['partner-packages', 'الباقات والإعلانات', 'tag'],
+      ['help', 'المساعدة والتواصل', 'headset'],
     ],
   },
   provider: {
     label: 'مقدم خدمات المناسبات',
     home: 'provider-home',
-    links: [['provider-home', 'خدماتي', 'star'], ['provider-bookings', 'طلبات الخدمات', 'bookings'], ['service-payouts', 'تحويلاتي', 'wallet'], ['partner-packages', 'الباقات والرسوم', 'tag']],
+    links: [['provider-home', 'خدماتي', 'star'], ['provider-bookings', 'طلبات الخدمات', 'bookings'], ['service-payouts', 'تحويلاتي', 'wallet'], ['partner-packages', 'الباقات والرسوم', 'tag'], ['help', 'المساعدة والتواصل', 'headset']],
   },
   customer: {
     label: 'حساب العميل',
@@ -167,6 +168,8 @@ const allPages = {
   saved: renderSavedVenues,
   compare: renderCustomerComparisons,
   settings: renderCustomerSettings,
+  help: renderHelpCenter,
+  contact: renderContactPage,
 };
 
 let activeDialog = null;
@@ -583,7 +586,7 @@ function renderHeader() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
   document.getElementById('breadcrumb-current').textContent =
-    role.links.find(([id]) => id === state.page)?.[1] || (state.page === 'customer-event' ? 'تفاصيل المناسبة' : 'نظرة عامة');
+    role.links.find(([id]) => id === state.page)?.[1] || ({ 'customer-event': 'تفاصيل المناسبة', help: 'مركز المساعدة', contact: 'اتصل بنا' }[state.page] || 'نظرة عامة');
 
   const market = state.data.markets.find((item) => item.active) || state.data.markets[0];
   document.querySelector('.market-card > strong').textContent = market?.name || 'لا يوجد سوق مفعّل';
@@ -943,7 +946,7 @@ function renderAuth() {
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
       ${state.authMode === 'login' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
       <p class="auth-note">${byPhone ? 'ادخل برقمك وكلمة المرور، أو برمز يصلك على واتساب.' : 'ادخل ببريدك وكلمة المرور، ويمكنك التبديل بين أدوار حسابك من الإعدادات.'}</p>
-      <p class="auth-policy-links">بالمتابعة، اطلع على <button type="button" data-action="privacy-policy">سياسة الخصوصية</button> و<button type="button" data-action="terms">الشروط والأحكام للمستخدم</button>.</p>
+      <p class="auth-policy-links">${authPolicyLinks()}</p>
     </div><div class="auth-art"><span class="eyebrow">لكل مناسبة، مكان يليق بها</span><h1>حيث تبدأ حكاية الفرح</h1><p>اكتشف قاعات عُمان، احجز بثقة، وكن جزءًا من أجمل الذكريات.</p><span class="auth-art-mark">أنس</span></div></section>`;
   document.getElementById('app-language-auth').value = appLanguage();
   const roleOptions = typeof document.querySelectorAll === 'function'
@@ -2099,9 +2102,9 @@ function renderCustomerSettings() {
       ${state.user.is_guest || state.user.role !== 'customer' ? '' : `<button class="settings-row" data-action="refund-account"><span><strong>حساب استرداد المبالغ</strong><small>${state.data.refundAccount ? `${h(state.data.refundAccount.bank_name)} · ${h(state.data.refundAccount.account_number)}` : 'أضف حسابك البنكي لاستلام المبالغ المستردة'}</small></span><b>←</b></button>`}
       <button class="settings-row" data-page="my-bookings"><span><strong>طلباتي</strong><small>الحجوزات وحالة كل طلب</small></span><b>←</b></button>
       <button class="settings-row" data-action="saved-cards"><span><strong>طرق الدفع</strong><small>${paymentText('اختيار البطاقة أو المحفظة أو التحويل التجريبي', 'البطاقة أو التحويل البنكي')}</small></span><b>←</b></button>
-      <button class="settings-row" data-action="contact-us"><span><strong>التواصل معنا</strong><small>أرسل رسالة إلى فريق الدعم</small></span><b>←</b></button>
-      <button class="settings-row" data-action="privacy-policy"><span><strong>سياسة الخصوصية</strong><small>كيف نتعامل مع بيانات الحساب</small></span><b>←</b></button>
-      <button class="settings-row" data-action="terms"><span><strong>الشروط والأحكام للمستخدم</strong><small>استخدام أنس والحجوزات</small></span><b>←</b></button>
+      <button class="settings-row" data-page="help"><span><strong>مركز المساعدة</strong><small>شروحات الحجز والدفع والإلغاء</small></span><b>←</b></button>
+      <button class="settings-row" data-page="contact"><span><strong>اتصل بنا</strong><small>البريد والهاتف ورسالة إلى فريق الدعم</small></span><b>←</b></button>
+      ${legalSettingsRows()}
       <button class="settings-row danger-row" data-action="delete-account"><span><strong>حذف حسابي</strong><small>تعطيل الدخول وإخفاء بيانات الملف</small></span><b>←</b></button>
     </article><article class="panel settings-panel"><h2>التطبيق</h2>
       ${state.user.is_guest ? '<button class="settings-row" data-action="quick-login"><span><strong>تسجيل الدخول</strong><small>الانتقال إلى صفحة الدخول</small></span><b>←</b></button>' : ''}
@@ -4632,7 +4635,6 @@ async function handleVenueAction(button) {
       await openPolicyPage(button.dataset.action);
       break;
     case 'legal-document':
-      if (state.user.role !== 'admin') return toast('هذه المستندات متاحة للإدارة فقط.', true);
       await openPolicyPage(button.dataset.document);
       break;
     case 'edit-legal-document':
@@ -4989,6 +4991,10 @@ async function initializeOneSignal() {
     if (nameChanged) state.platformName = config.platformName;
     state.supportEmail = typeof config.supportEmail === 'string' ? config.supportEmail : '';
     state.venuePolicyItems = Array.isArray(config.venuePolicyItems) ? config.venuePolicyItems : [];
+    if (Array.isArray(config.signupDocuments)) {
+      state.signupDocuments = config.signupDocuments;
+      document.querySelectorAll('.auth-policy-links').forEach((element) => { element.innerHTML = authPolicyLinks(); });
+    }
     // A signup form drawn before the items arrived gets them now; hidden owner fields stay disabled.
     document.querySelectorAll('[data-policy-fields]').forEach((container) => {
       if (container.children.length) return;
@@ -5326,6 +5332,7 @@ document.addEventListener('submit', (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.dataset?.helpSearch !== undefined) return filterHelpCenter(event.target);
   if (!event.target.matches('[data-search]')) return;
   const cursor = event.target.selectionStart;
   state.search = event.target.value;

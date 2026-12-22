@@ -250,6 +250,9 @@ void main() {
                 ],
                 'sections_en': <Object>[],
               },
+              // Written by nobody yet; the server sends every shown document, empty or not.
+              'owner-terms': {'title': 'الشروط والأحكام لأصحاب القاعات', 'sections': <Object>[], 'sections_en': <Object>[]},
+              'disclaimer': {'title': 'إخلاء المسؤولية', 'sections': <Object>[], 'sections_en': <Object>[]},
             },
           })),
     );

@@ -17,6 +17,7 @@ import {
 } from './public-pages.js';
 import { renderSeoPage, seoPageFromPath, seoSitemapPaths } from './seo-pages.js';
 import { createSiteContent, ensureSiteContentSchema } from './site-content.js';
+import { createSiteInfo, ensureSiteInfoSchema, legalDocumentsFor, legalFooterLinks } from './site-info.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
@@ -52,7 +53,6 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const REVIEW_CATEGORY_KEYS = ['staff_interaction', 'facilities_services', 'cleanliness', 'location', 'photo_accuracy', 'owner_response_time'];
 const AD_PLACEMENTS = new Set(['search_top', 'search_inline', 'offers']);
-const LEGAL_DOCUMENT_KEYS = new Set(['privacy-policy', 'terms', 'owner-terms', 'disclaimer']);
 const PAYMENT_GATEWAY_PROVIDERS = new Set(['thawani', 'custom']);
 let PROVIDER_CATEGORIES = new Set(['photography', 'hospitality', 'wedding_cars']);
 
@@ -818,19 +818,12 @@ function requireRole(user, roles) {
   httpErrorIf(!roles.includes(user.role), 403, 'لا تملك صلاحية تنفيذ هذا الإجراء.', 'forbidden');
 }
 
-function loadLegalDocuments(db) {
-  // sections/updated_at are the Arabic text; sections_en/updated_at_en the English. An empty list means not written yet.
-  return Object.fromEntries(db.prepare('SELECT document_key,sections,updated_at,sections_en,updated_at_en FROM legal_documents').all()
-    .map((row) => {
-      const arabic = masculinizeArabic(safeJson(row.sections, []));
-      const english = safeJson(row.sections_en, []);
-      return [row.document_key, {
-        sections: arabic,
-        updated_at: arabic.length ? row.updated_at : '',
-        sections_en: english,
-        updated_at_en: english.length ? row.updated_at_en : '',
-      }];
-    }));
+/**
+ * The legal documents this user may see (all of them, hidden ones too, for the administration).
+ * sections/updated_at are the Arabic text; sections_en/updated_at_en the English. An empty list means not written yet.
+ */
+function loadLegalDocuments(db, user = null) {
+  return legalDocumentsFor(db, user, masculinizeArabic);
 }
 
 const DEFAULT_PLATFORM_SETTINGS = {
@@ -1780,7 +1773,7 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
           return visible;
         })
       : [],
-    legalDocuments: loadLegalDocuments(db),
+    legalDocuments: loadLegalDocuments(db, user),
     platformSettings: user.role === 'admin' ? loadPlatformSettings(db) : undefined,
     providerCategoryTypes: loadProviderCategoryTypes(db),
     venuePolicyItems: loadVenuePolicyItems(db, { includeInactive: user.role === 'admin' }),
@@ -1938,6 +1931,7 @@ export async function createRiwaqApp({
     ensureOwnerPackagesSchema(db);
     ensureWhatsAppSchema(db);
     ensureSiteContentSchema(db);
+    ensureSiteInfoSchema(db);
     ensureBookingLifecycleSchema(db);
     migrateProviderCategoryConstraints(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
@@ -2152,6 +2146,7 @@ export async function createRiwaqApp({
     db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError,
     saveCover: (dataUrl) => packages.saveImage(dataUrl, { label: 'صورة المقال', maxBytes: 5 * 1024 * 1024, missingCode: 'invalid_cover', invalidCode: 'invalid_cover' }),
   });
+  const siteInfo = createSiteInfo({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
   const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
   /** Active accounts in a group, or picked by name, that have not turned phone notifications off. */
   const pushAudience = (key, chosenIds = null) => db.prepare(`SELECT u.id FROM users u
@@ -2337,7 +2332,7 @@ export async function createRiwaqApp({
       return true;
     };
     if (pathname === '/robots.txt') return send(200, 'text/plain', renderRobots(origin));
-    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin, [...seoSitemapPaths(db), ...content.sitemapPaths()]));
+    if (pathname === '/sitemap.xml') return send(200, 'application/xml', renderSitemap(db, origin, [...seoSitemapPaths(db), ...content.sitemapPaths(), ...siteInfo.sitemapPaths()]));
     if (pathname === '/delete-account') {
       const settings = loadPlatformSettings(db);
       return send(200, 'text/html', renderAccountDeletionPage({
@@ -2348,12 +2343,16 @@ export async function createRiwaqApp({
     }
     const legalKey = legalKeyFromPath(pathname);
     if (legalKey) {
+      // A hidden document has no public page; who sees its links is chosen by the admin.
+      const document = loadLegalDocuments(db, { id: 'public-page', role: 'admin' })[legalKey];
+      if (!document?.active) return false;
       const settings = loadPlatformSettings(db);
-      return send(200, 'text/html', renderLegalPage(legalKey, loadLegalDocuments(db)[legalKey], {
+      return send(200, 'text/html', renderLegalPage(legalKey, document, {
         platformName: settings.platform_name, lang: search.get('lang') === 'en' ? 'en' : 'ar',
       }));
     }
-    const contentPage = content.renderPage(pathname, { origin, platformName: loadPlatformSettings(db).platform_name });
+    const pageOptions = { origin, platformName: loadPlatformSettings(db).platform_name, footerLinks: legalFooterLinks(db) };
+    const contentPage = content.renderPage(pathname, pageOptions) || siteInfo.renderPage(pathname, pageOptions);
     if (contentPage) {
       if (loadPlatformSettings(db).maintenance_mode) return send(503, 'text/html', await readFile(path.join(ROOT, 'index.html'), 'utf8'));
       if (contentPage.status === 404) return false;
@@ -2364,7 +2363,7 @@ export async function createRiwaqApp({
       const settings = loadPlatformSettings(db);
       if (settings.maintenance_mode) return send(503, 'text/html', await readFile(path.join(ROOT, 'index.html'), 'utf8'));
       if (seoPage.notFound) return false;
-      return send(200, 'text/html', renderSeoPage(db, seoPage, { origin, platformName: settings.platform_name }).html);
+      return send(200, 'text/html', renderSeoPage(db, seoPage, { origin, platformName: settings.platform_name, footerLinks: legalFooterLinks(db) }).html);
     }
     const venueId = venueIdFromPath(pathname);
     if (!venueId) return false;
@@ -2413,11 +2412,22 @@ export async function createRiwaqApp({
           : false,
         phoneLoginEnabled: false,
         venuePolicyItems: loadVenuePolicyItems(db),
+        // Links under the sign-up form: shown documents for visitors that the admin placed there.
+        signupDocuments: Object.entries(loadLegalDocuments(db, null)).filter(([, item]) => item.placements.includes('signup'))
+          .map(([key, item]) => ({ key, title: item.title, title_en: item.title_en })),
       });
     }
 
     if (method === 'GET' && pathname === '/api/legal-documents') {
-      return jsonResponse(res, 200, { documents: loadLegalDocuments(db) });
+      let viewer = null;
+      if (parseCookies(req.headers.cookie)[COOKIE_NAMES[sessionScope(req)].session]) {
+        try {
+          viewer = authenticate(db, req).user;
+        } catch (error) {
+          if (!(error instanceof HttpError) || error.status !== 401) throw error;
+        }
+      }
+      return jsonResponse(res, 200, { documents: loadLegalDocuments(db, viewer) });
     }
 
     if (method === 'POST' && pathname === '/api/auth/otp/request') {
@@ -3207,6 +3217,7 @@ export async function createRiwaqApp({
         ...loaded,
         ...packages.bootstrap(user),
         ...content.bootstrap(user),
+        ...siteInfo.bootstrap(user),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         testData: user.role === 'admin' ? testData.status() : undefined,
         version: loadDataVersion(db, user),
@@ -4412,11 +4423,11 @@ export async function createRiwaqApp({
       return jsonResponse(res, 201, { payout: { ...payout, amount: Number(payout.amount) } });
     }
 
-    const legalDocumentMatch = pathname.match(/^\/api\/legal-documents\/([a-z-]+)$/);
+    const legalDocumentMatch = pathname.match(/^\/api\/legal-documents\/([a-z0-9-]{1,40})$/);
     if (method === 'PUT' && legalDocumentMatch) {
       requireRole(user, ['admin']);
       const documentKey = legalDocumentMatch[1];
-      httpErrorIf(!LEGAL_DOCUMENT_KEYS.has(documentKey), 404, 'المستند المطلوب غير موجود.', 'not_found');
+      httpErrorIf(!db.prepare('SELECT 1 FROM legal_documents WHERE document_key=?').get(documentKey), 404, 'المستند المطلوب غير موجود.', 'not_found');
       const body = await readJson(req);
       httpErrorIf(body.lang !== undefined && !['ar', 'en'].includes(body.lang), 400, 'لغة المستند غير صالحة.', 'invalid_language');
       const english = body.lang === 'en';
@@ -4681,7 +4692,8 @@ export async function createRiwaqApp({
 
     const extension = await packages.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit), host: req.headers.host })
       || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) })
-      || await content.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit) });
+      || await content.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit) })
+      || await siteInfo.handle({ method, pathname, user, readBody: () => readJson(req) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {

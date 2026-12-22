@@ -362,7 +362,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       TextButton(onPressed: () => _switch(_Mode.login), child: const Text('لديك حساب؟ سجّل الدخول')),
                     const SizedBox(height: 8),
                     TextButton(
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LegalListPage(api: api))),
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LegalListPage(api: api, placement: 'signup'))),
                       child: const Text('بالمتابعة فإنك توافق على الشروط وسياسة الخصوصية'),
                     ),
                     const Text(

@@ -31,10 +31,34 @@ const legalTitlesEn = {
 
 String _latinDate(String value) => value.length >= 10 ? value.substring(0, 10) : value;
 
+/// The document's title as the admin wrote it, in English when asked and written.
+String legalTitle(String key, Map? document, bool english) {
+  final arabic = text(document?['title']).isNotEmpty ? text(document?['title']) : legalTitles[key] ?? key;
+  if (!english) return arabic;
+  final en = text(document?['title_en']);
+  return en.isNotEmpty ? en : legalTitlesEn[key] ?? arabic;
+}
+
+/// Shown documents in the admin's order; with [placement], only those linked from that place.
+/// The server already leaves out hidden documents and those meant for other groups.
+List<MapEntry<String, Map>> legalEntries(Map documents, {String? placement}) {
+  final entries = [
+    for (final entry in documents.entries)
+      if (entry.value is Map && (entry.value as Map)['active'] != false
+          && (placement == null || ((entry.value as Map)['placements'] as List? ?? const []).contains(placement)))
+        MapEntry('${entry.key}', entry.value as Map),
+  ];
+  entries.sort((a, b) => ((a.value['position'] as num?) ?? 0).compareTo((b.value['position'] as num?) ?? 0));
+  return entries;
+}
+
 class LegalListPage extends StatefulWidget {
-  const LegalListPage({super.key, required this.api, this.english});
+  const LegalListPage({super.key, required this.api, this.english, this.placement});
 
   final OnsApi api;
+
+  /// Only documents the admin placed here, such as "signup" or "settings"; all shown ones when null.
+  final String? placement;
 
   /// Starts in English when null and the phone's language is English.
   final bool? english;
@@ -85,10 +109,13 @@ class _LegalListPageState extends State<LegalListPage> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                for (final key in legalTitles.keys)
+                if (legalEntries(documents, placement: widget.placement).isEmpty)
+                  EmptyState(_english ? 'No documents yet' : 'لا توجد مستندات', icon: Icons.description_outlined),
+                for (final entry in legalEntries(documents, placement: widget.placement))
                   Builder(builder: (context) {
-                    final title = _english ? legalTitlesEn[key]! : legalTitles[key]!;
-                    final version = legalVersion(documents[key] as Map?, _english);
+                    final key = entry.key;
+                    final title = legalTitle(key, entry.value, _english);
+                    final version = legalVersion(entry.value, _english);
                     final subtitle = version.sections.isEmpty
                         ? (_english ? 'Not published yet' : 'لم تنشره الإدارة بعد')
                         : _english && !version.english
@@ -106,7 +133,7 @@ class _LegalListPageState extends State<LegalListPage> {
                             context,
                             MaterialPageRoute(
                               builder: (_) => LegalDocumentPage(
-                                title: version.english ? legalTitlesEn[key]! : legalTitles[key]!,
+                                title: legalTitle(key, entry.value, version.english),
                                 version: version,
                               ),
                             ),
@@ -165,12 +192,13 @@ Future<void> openLegalDocument(BuildContext context, OnsApi api, String key) asy
     final documents = Map<String, dynamic>.from(result['documents'] as Map? ?? {});
     if (!context.mounted) return;
     final document = documents[key];
+    if (document is! Map) return showMessage(context, 'المستند المطلوب غير موجود.', error: true);
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => LegalDocumentPage(
-          title: legalTitles[key] ?? key,
-          version: legalVersion(document is Map ? document : null, false),
+          title: legalTitle(key, document, false),
+          version: legalVersion(document, false),
         ),
       ),
     );

@@ -1136,3 +1136,20 @@ input[type="date"].date-empty:focus { background-image: none !important; }
   .owner-report-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .owner-report-filters .form-field:first-child { grid-column: 1 / -1; }
 }
+
+/* Help center and contact page. */
+.help-search-field { display: block; margin: 0 0 16px; }
+.help-search-field input { width: 100%; max-width: 560px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; font: inherit; background: #fff; }
+.help-groups { display: grid; gap: 14px; }
+.help-group h2 { margin: 0 0 10px; font-size: 1.05rem; }
+.help-group .faq-item + .faq-item { margin-top: 8px; }
+.help-no-results { color: var(--muted); }
+.help-footer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
+.contact-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.contact-card h2 { margin: 0 0 8px; font-size: 1rem; }
+.contact-card p { margin: 4px 0; white-space: pre-line; }
+.contact-card p span { color: var(--muted); margin-inline-end: 6px; }
+.contact-card a { font-weight: 700; color: var(--primary, #59172e); }
+.contact-message .button { margin-top: 8px; }
+.help-group, .contact-card { padding: 16px 18px; }
+.contact-card p span { display: block; font-size: .85rem; }

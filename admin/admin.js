@@ -246,6 +246,60 @@ const ENGLISH = {
   'تعديل السؤال': 'Edit question', 'ظاهر للزوار': 'Visible to visitors', 'تم حفظ السؤال.': 'Question saved.', 'لا توجد أسئلة بعد.': 'No questions yet.',
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
+  'مركز المساعدة': 'Help center',
+  'اتصل بنا': 'Contact us',
+  'الزوار': 'Visitors',
+  'صفحة إنشاء الحساب': 'Sign-up page',
+  'الإعدادات والحساب': 'Settings and account',
+  'أسفل الصفحات العامة': 'Footer of public pages',
+  'نموذج الحجز': 'Booking form',
+  'البدء والحساب': 'Getting started',
+  'الإلغاء والاسترداد': 'Cancellation and refunds',
+  'إدارة القاعات': 'Managing venues',
+  'الخدمات ومقدموها': 'Services and providers',
+  'الخصوصية والأمان': 'Privacy and security',
+  'مستند جديد': 'New document',
+  'مستند قانوني جديد': 'New legal document',
+  'لمن يظهر': 'Shown to',
+  'أين يظهر': 'Shown in',
+  'أين يظهر رابطه': 'Where its link appears',
+  'يظهر لـ': 'Shown to',
+  'مستند أساسي': 'Core document',
+  'إخفاء': 'Hide',
+  'إظهار': 'Show',
+  'مخفي': 'Hidden',
+  'ظاهر': 'Shown',
+  'عنوان المستند': 'Document title',
+  'العنوان بالإنجليزية (اختياري)': 'English title (optional)',
+  'المستند ظاهر': 'Document is shown',
+  'السؤال مفعّل': 'Question is on',
+  'القسم': 'Section',
+  'الشرح': 'Explanation',
+  'سؤال جديد في مركز المساعدة': 'New help center question',
+  'تعديل سؤال المساعدة': 'Edit help question',
+  'تعديل البيانات': 'Edit details',
+  'بيانات التواصل': 'Contact details',
+  'بيانات «اتصل بنا»': 'Contact page details',
+  'أرقام الهاتف': 'Phone numbers',
+  'رقم الهاتف': 'Phone number',
+  'الهاتف': 'Phone',
+  'الوصف (اختياري)': 'Label (optional)',
+  'رقم واتساب (اختياري)': 'WhatsApp number (optional)',
+  'العنوان (اختياري)': 'Address (optional)',
+  'أوقات العمل (اختياري)': 'Working hours (optional)',
+  'واتساب:': 'WhatsApp:',
+  'العنوان:': 'Address:',
+  'أوقات العمل:': 'Working hours:',
+  'نموذج المراسلة:': 'Message form:',
+  'إظهار نموذج «أرسل رسالة» للمستخدمين': 'Show the “Send a message” form to users',
+  'تم حفظ بيانات التواصل.': 'Contact details saved.',
+  'تم حفظ المستند.': 'Document saved.',
+  'أُخفي المستند.': 'Document hidden.',
+  'أصبح المستند ظاهرًا.': 'Document is now shown.',
+  'اختر فئة واحدة على الأقل يظهر لها المستند.': 'Pick at least one group to show the document to.',
+  'اختر فئة واحدة على الأقل يظهر لها السؤال.': 'Pick at least one group to show the question to.',
+  'هذا من المستندات الأساسية ولا يُحذف، ويمكنك إخفاؤه بدلًا من ذلك.': 'This is a core document and cannot be deleted; you can hide it instead.',
+  'حذف هذا السؤال من مركز المساعدة نهائيًا؟': 'Delete this help center question for good?',
   'البيانات التجريبية': 'Sample data', 'إنشاء بيانات تجريبية': 'Create sample data', 'حذف البيانات التجريبية': 'Delete sample data',
   'حساب صاحب القاعات التجريبي': 'Test venue owner account', 'حساب مقدم الخدمات التجريبي': 'Test service provider account',
   'أُنشئت البيانات التجريبية.': 'Sample data created.', 'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل)': 'Password for the two test accounts (at least 10 characters)',
@@ -475,7 +529,7 @@ const PAGE_GROUPS = [
   ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
-  ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['blog', 'المدونة']]],
+  ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['help', 'مركز المساعدة'], ['contact', 'اتصل بنا'], ['blog', 'المدونة']]],
   ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
@@ -502,6 +556,8 @@ const ICONS = {
   home: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/>',
   faqs: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.5"/>',
   blog: '<path d="M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M5.6 5.6l3.6 3.6M14.8 14.8l3.6 3.6M18.4 5.6l-3.6 3.6M9.2 14.8l-3.6 3.6"/>',
+  contact: '<path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -606,7 +662,15 @@ function policyItemDialog(id) {
   });
 }
 
-const LEGAL_DOCS = { 'privacy-policy': 'سياسة الخصوصية', terms: 'الشروط والأحكام', 'owner-terms': 'شروط أصحاب القاعات', disclaimer: 'إخلاء المسؤولية' };
+/** Who an item is shown to, and where a legal document's link appears. */
+const SHOWN_TO_LABELS = { visitor: 'الزوار', customer: 'العملاء', owner: 'أصحاب القاعات', provider: 'مقدمو الخدمات' };
+const PLACEMENT_LABELS = { signup: 'صفحة إنشاء الحساب', settings: 'الإعدادات والحساب', footer: 'أسفل الصفحات العامة', booking: 'نموذج الحجز' };
+const HELP_TOPIC_LABELS = { start: 'البدء والحساب', booking: 'الحجز والدفع', cancel: 'الإلغاء والاسترداد', venues: 'إدارة القاعات', services: 'الخدمات ومقدموها', security: 'الخصوصية والأمان' };
+const labelsOf = (keys, labels) => (keys || []).map((key) => translateText(labels[key] || key)).join(state.language === 'en' ? ', ' : '، ') || '—';
+/** A row of checkboxes; the form returns the ticked values with form.getAll(name). */
+const checkGroup = (name, legend, labels, picked = []) => `<fieldset class="check-group"><legend>${h(legend)}</legend>${Object.entries(labels).map(([value, label]) =>
+  `<label class="check"><input type="checkbox" name="${h(name)}" value="${h(value)}" ${picked.includes(value) ? 'checked' : ''} /> <span>${h(label)}</span></label>`).join('')}</fieldset>`;
+const sortedLegal = () => Object.entries(state.data.legalDocuments || {}).sort(([, a], [, b]) => (a.position ?? 0) - (b.position ?? 0));
 
 const $ = (selector) => document.querySelector(selector);
 const h = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -882,7 +946,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -2148,12 +2212,44 @@ function legal() {
   const saved = (date) => (date ? h(String(date).slice(0, 10)) : 'لم يُنشر بعد');
   // Each document has an Arabic and an English version; users see the one for the language they chose.
   // Each version has a public page (for the app stores and visitors) on the main site.
-  const link = (key, en) => `<a href="/legal/${h(key)}${en ? '?lang=en' : ''}" target="_blank" rel="noopener" dir="ltr">${origin}/legal/${h(key)}${en ? '?lang=en' : ''}</a>`;
-  return `${head('المستندات القانونية')}${panel('', `<p style="color:var(--muted)">يرى المستخدم النسخة التي تطابق اللغة التي اختارها. إذا لم تُكتب النسخة الإنجليزية بعد تظهر العربية.</p>${table(['المستند', 'العربية', 'English', 'الرابط العام'], Object.entries(LEGAL_DOCS).map(([key, title]) =>
-    `<tr><td>${h(title)}</td>
+  const link = (key, en) => `<a href="/legal/${h(key)}${en ? '?lang=en' : ''}" target="_blank" rel="noopener" title="${origin}/legal/${h(key)}${en ? '?lang=en' : ''}">${en ? 'English ↗' : 'العربية ↗'}</a>`;
+  const list = sortedLegal();
+  return `${head('المستندات القانونية', '<button class="btn primary" type="button" data-action="new-legal">مستند جديد</button>')}${panel('', `<p style="color:var(--muted)">يرى المستخدم النسخة التي تطابق اللغة التي اختارها. إذا لم تُكتب النسخة الإنجليزية بعد تظهر العربية. المستند المخفي لا يظهر لأحد ولا تعمل صفحته العامة.</p>${table(['#', 'المستند', 'لمن يظهر', 'أين يظهر', 'الحالة', 'العربية', 'English', 'الرابط العام', ''], list.map(([key, d], index) =>
+    `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(d.title)}</strong>${d.title_en ? `<small dir="ltr">${h(d.title_en)}</small>` : ''}${d.builtin ? '<small>مستند أساسي</small>' : ''}</td>
+      <td style="white-space:normal">${h(labelsOf(d.audience, SHOWN_TO_LABELS))}</td><td style="white-space:normal">${h(labelsOf(d.placements, PLACEMENT_LABELS))}</td>
+      <td>${d.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
       <td>${saved(docs[key]?.updated_at)}<br>${btn('تحرير بالعربية', 'edit-legal', { key, lang: 'ar' })}</td>
       <td>${saved(docs[key]?.updated_at_en)}<br>${btn('Edit in English', 'edit-legal', { key, lang: 'en' })}</td>
-      <td>${link(key, false)}<br>${link(key, true)}</td></tr>`))}`)}`;
+      <td>${d.active ? `${link(key, false)}<br>${link(key, true)}` : '<small>مخفي</small>'}</td>
+      <td class="actions">${index ? btn('↑', 'move-legal', { key, direction: 'up' }) : ''}${index < list.length - 1 ? btn('↓', 'move-legal', { key, direction: 'down' }) : ''}${btn('الإعدادات', 'legal-settings', { key })}${btn(d.active ? 'إخفاء' : 'إظهار', 'toggle-legal', { key })}${d.builtin ? '' : btn('حذف', 'delete-legal', { key }, 'danger')}</td></tr>`), 'لا توجد مستندات.')}`)}`;
+}
+
+function legalMeta(d) {
+  return { title: d.title, title_en: d.title_en || '', audience: d.audience || [], placements: d.placements || [], active: d.active !== false };
+}
+
+function legalSettingsDialog(key) {
+  const d = key ? state.data.legalDocuments?.[key] : null;
+  openDialog({
+    title: d ? `إعدادات «${d.title}»` : 'مستند قانوني جديد',
+    body: `${field({ name: 'title', label: 'عنوان المستند', value: d?.title, required: true })}
+      ${field({ name: 'title_en', label: 'العنوان بالإنجليزية (اختياري)', value: d?.title_en || '' })}
+      ${checkGroup('audience', 'لمن يظهر', SHOWN_TO_LABELS, d?.audience || Object.keys(SHOWN_TO_LABELS))}
+      ${checkGroup('placements', 'أين يظهر رابطه', PLACEMENT_LABELS, d?.placements || ['settings', 'footer'])}
+      <p class="list-note"><span>«الزوار» من لم يسجّل الدخول. «أسفل الصفحات العامة» يظهر للزوار فقط. «نموذج الحجز» يظهر تحت زر إرسال طلب الحجز.</span></p>
+      <label class="check"><input type="checkbox" name="active" ${!d || d.active ? 'checked' : ''} /> <span>المستند ظاهر</span></label>
+      ${d ? '' : '<p class="list-note"><span>بعد الحفظ اكتب نص المستند من «تحرير بالعربية».</span></p>'}`,
+    onOpen: (form) => form.querySelector('input[name="title_en"]')?.setAttribute('dir', 'ltr'),
+    onSubmit: async (form) => {
+      const body = {
+        title: String(form.get('title')).trim(), title_en: String(form.get('title_en') || '').trim(),
+        audience: form.getAll('audience'), placements: form.getAll('placements'), active: form.get('active') === 'on',
+      };
+      if (!body.audience.length) throw new Error('اختر فئة واحدة على الأقل يظهر لها المستند.');
+      await api(d ? `/api/admin/legal-documents/${key}` : '/api/admin/legal-documents', { method: d ? 'PATCH' : 'POST', body });
+      toast('تم حفظ المستند.');
+    },
+  });
 }
 
 function settings() {
@@ -2690,10 +2786,11 @@ const HIGHLIGHT_ICON_LABELS = { tag: 'سعر', calendar: 'تقويم', shield: '
 
 function faqs() {
   const items = state.data.faqs || [];
+  // Every question has its own audience; untick a group to hide the question from it.
   return `${head('الأسئلة الشائعة', '<a class="btn" href="/faq" target="_blank" rel="noopener">عرض الصفحة</a><button class="btn primary" type="button" data-action="new-faq">سؤال جديد</button>')}
-    <p class="list-note"><span>تظهر الأسئلة المفعّلة في صفحة <bdi>/faq</bdi> وفي الصفحة الرئيسية للموقع وفي التطبيق، بالترتيب الظاهر هنا.</span></p>
-    ${panel('', table(['#', 'السؤال', 'التصنيف', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
-      <td>${h(FAQ_CATEGORY_LABELS[q.category] || q.category)}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
+    <p class="list-note"><span>يظهر كل سؤال مفعّل للفئات المختارة له فقط، في الموقع والتطبيق. الأسئلة الظاهرة للزوار تظهر أيضًا في صفحة <bdi>/faq</bdi> والصفحة الرئيسية.</span></p>
+    ${panel('', table(['#', 'السؤال', 'التصنيف', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
+      <td>${h(FAQ_CATEGORY_LABELS[q.category] || q.category)}</td><td style="white-space:normal">${h(labelsOf(q.audience, SHOWN_TO_LABELS))}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
       <td class="actions">${index ? btn('↑', 'move-faq', { id: q.id, direction: 'up' }) : ''}${index < items.length - 1 ? btn('↓', 'move-faq', { id: q.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-faq', { id: q.id })}${btn('حذف', 'delete-faq', { id: q.id }, 'danger')}</td></tr>`), 'لا توجد أسئلة بعد.'))}`;
 }
 
@@ -2704,11 +2801,79 @@ function faqDialog(id) {
     body: `${field({ name: 'category', label: 'التصنيف', value: q?.category || 'general', options: Object.entries(FAQ_CATEGORY_LABELS) })}
       ${field({ name: 'question', label: 'السؤال', value: q?.question, required: true })}
       ${field({ name: 'answer', label: 'الجواب', type: 'textarea', rows: 6, value: q?.answer, required: true })}
-      <label class="check"><input type="checkbox" name="active" ${!q || q.active ? 'checked' : ''} /> <span>ظاهر للزوار</span></label>`,
+      ${checkGroup('audience', 'يظهر لـ', SHOWN_TO_LABELS, q?.audience || Object.keys(SHOWN_TO_LABELS))}
+      <label class="check"><input type="checkbox" name="active" ${!q || q.active ? 'checked' : ''} /> <span>السؤال مفعّل</span></label>`,
     onSubmit: async (form) => {
-      const body = { category: String(form.get('category')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(), active: form.get('active') === 'on' };
+      const body = { category: String(form.get('category')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(), audience: form.getAll('audience'), active: form.get('active') === 'on' };
+      if (!body.audience.length) throw new Error('اختر فئة واحدة على الأقل يظهر لها السؤال.');
       await api(q ? `/api/admin/faqs/${q.id}` : '/api/admin/faqs', { method: q ? 'PATCH' : 'POST', body });
       toast('تم حفظ السؤال.');
+    },
+  });
+}
+
+function help() {
+  const items = state.data.helpArticles || [];
+  return `${head('مركز المساعدة', '<a class="btn" href="/help" target="_blank" rel="noopener">عرض الصفحة</a><button class="btn primary" type="button" data-action="new-help">سؤال جديد</button>')}
+    <p class="list-note"><span>شروحات مقسّمة حسب الموضوع، مع بحث، في صفحة «مركز المساعدة» بالموقع والتطبيق. يظهر كل سؤال مفعّل للفئات المختارة له فقط، وما يظهر للزوار يظهر أيضًا في <bdi>/help</bdi>.</span></p>
+    ${panel('', table(['#', 'السؤال', 'القسم', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
+      <td>${h(HELP_TOPIC_LABELS[q.topic] || q.topic)}</td><td style="white-space:normal">${h(labelsOf(q.audience, SHOWN_TO_LABELS))}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
+      <td class="actions">${index ? btn('↑', 'move-help', { id: q.id, direction: 'up' }) : ''}${index < items.length - 1 ? btn('↓', 'move-help', { id: q.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-help', { id: q.id })}${btn('حذف', 'delete-help', { id: q.id }, 'danger')}</td></tr>`), 'لا توجد أسئلة بعد.'))}`;
+}
+
+function helpDialog(id) {
+  const q = id ? (state.data.helpArticles || []).find((item) => item.id === id) : null;
+  openDialog({
+    title: q ? 'تعديل سؤال المساعدة' : 'سؤال جديد في مركز المساعدة',
+    body: `${field({ name: 'topic', label: 'القسم', value: q?.topic || 'start', options: Object.entries(HELP_TOPIC_LABELS) })}
+      ${field({ name: 'question', label: 'السؤال', value: q?.question, required: true })}
+      ${field({ name: 'answer', label: 'الشرح', type: 'textarea', rows: 7, value: q?.answer, required: true })}
+      ${checkGroup('audience', 'يظهر لـ', SHOWN_TO_LABELS, q?.audience || Object.keys(SHOWN_TO_LABELS))}
+      <label class="check"><input type="checkbox" name="active" ${!q || q.active ? 'checked' : ''} /> <span>السؤال مفعّل</span></label>`,
+    onSubmit: async (form) => {
+      const body = { topic: String(form.get('topic')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(), audience: form.getAll('audience'), active: form.get('active') === 'on' };
+      if (!body.audience.length) throw new Error('اختر فئة واحدة على الأقل يظهر لها السؤال.');
+      await api(q ? `/api/admin/help-articles/${q.id}` : '/api/admin/help-articles', { method: q ? 'PATCH' : 'POST', body });
+      toast('تم حفظ السؤال.');
+    },
+  });
+}
+
+function contact() {
+  const c = state.data.contactInfo || {};
+  const lines = (items) => (items || []).map((item) => `<li>${item.label ? `${h(item.label)}: ` : ''}<bdi dir="ltr">${h(item.value)}</bdi></li>`).join('') || '<li>—</li>';
+  return `${head('اتصل بنا', '<a class="btn" href="/contact" target="_blank" rel="noopener">عرض الصفحة</a><button class="btn primary" type="button" data-action="edit-contact">تعديل البيانات</button>')}
+    <p class="list-note"><span>تظهر هذه البيانات في صفحة «اتصل بنا» بالموقع والتطبيق وفي <bdi>/contact</bdi>. الحقول الفارغة لا تظهر.</span></p>
+    ${panel('بيانات التواصل', `<div class="row"><div><strong>البريد الإلكتروني</strong><ul class="plain-list">${lines(c.emails)}</ul></div>
+      <div><strong>الهاتف</strong><ul class="plain-list">${lines(c.phones)}</ul></div></div>
+      <ul class="plain-list"><li><strong>واتساب:</strong> <bdi dir="ltr">${h(c.whatsapp || '—')}</bdi></li><li><strong>العنوان:</strong> ${h(c.address || '—')}</li>
+      <li><strong>أوقات العمل:</strong> ${h(c.hours || '—')}</li><li><strong>نموذج المراسلة:</strong> ${c.form === false ? 'مخفي' : 'ظاهر'}</li></ul>`)}`;
+}
+
+function contactDialog() {
+  const c = state.data.contactInfo || {};
+  const rows = (name, items, placeholder) => Array.from({ length: 4 }, (_, index) => `<div class="row">
+    ${field({ name: `${name}_label_${index}`, label: 'الوصف (اختياري)', value: items?.[index]?.label || '', placeholder: index ? '' : 'مثل: الدعم الفني' })}
+    ${field({ name: `${name}_value_${index}`, label: placeholder, value: items?.[index]?.value || '' })}</div>`).join('');
+  openDialog({
+    title: 'بيانات «اتصل بنا»',
+    body: `<p class="list-note"><span>حتى ٤ عناوين بريد و٤ أرقام. اترك الحقل فارغًا لحذفه.</span></p>
+      <fieldset class="check-group"><legend>البريد الإلكتروني</legend>${rows('email', c.emails, 'البريد الإلكتروني')}</fieldset>
+      <fieldset class="check-group"><legend>أرقام الهاتف</legend>${rows('phone', c.phones, 'رقم الهاتف')}</fieldset>
+      ${field({ name: 'whatsapp', label: 'رقم واتساب (اختياري)', value: c.whatsapp || '', placeholder: '+968 9xxxxxxx' })}
+      ${field({ name: 'address', label: 'العنوان (اختياري)', type: 'textarea', rows: 2, value: c.address || '' })}
+      ${field({ name: 'hours', label: 'أوقات العمل (اختياري)', type: 'textarea', rows: 2, value: c.hours || '', placeholder: 'مثل: من الأحد إلى الخميس، ٩ صباحًا – ٥ مساءً' })}
+      <label class="check"><input type="checkbox" name="form" ${c.form === false ? '' : 'checked'} /> <span>إظهار نموذج «أرسل رسالة» للمستخدمين</span></label>`,
+    onOpen: (form) => form.querySelectorAll('input[name^="email_value"],input[name^="phone_value"],input[name="whatsapp"]').forEach((input) => input.setAttribute('dir', 'ltr')),
+    onSubmit: async (form) => {
+      const pick = (name) => Array.from({ length: 4 }, (_, index) => ({
+        label: String(form.get(`${name}_label_${index}`) || '').trim(), value: String(form.get(`${name}_value_${index}`) || '').trim(),
+      })).filter((item) => item.value);
+      await api('/api/admin/contact-info', { method: 'PUT', body: {
+        emails: pick('email'), phones: pick('phone'), whatsapp: String(form.get('whatsapp') || '').trim(),
+        address: String(form.get('address') || '').trim(), hours: String(form.get('hours') || '').trim(), form: form.get('form') === 'on',
+      } });
+      toast('تم حفظ بيانات التواصل.');
     },
   });
 }
@@ -2779,7 +2944,7 @@ function legalDialog(key, lang = 'ar') {
   const sections = (english ? state.data.legalDocuments?.[key]?.sections_en : state.data.legalDocuments?.[key]?.sections) || [];
   const text = sections.map((s) => `# ${s.heading}\n${s.body}`).join('\n\n');
   openDialog({
-    title: `${LEGAL_DOCS[key]} · ${english ? 'English' : 'العربية'}`,
+    title: `${state.data.legalDocuments?.[key]?.title || key} · ${english ? 'English' : 'العربية'}`,
     body: `<p style="color:var(--muted)">اكتب كل بند بعنوان في سطر يبدأ بـ # يليه نص البند.${english ? ' هذه النسخة تظهر لمن اختار اللغة الإنجليزية.' : ''}</p>${field({ name: 'text', label: 'النص', type: 'textarea', value: text, required: true, rows: 16 })}`,
     onOpen: (form) => { if (english) form.querySelector('textarea[name="text"]')?.setAttribute('dir', 'ltr'); },
     onSubmit: async (form) => {
@@ -3512,6 +3677,19 @@ const handlers = {
   'toggle-gateway': ({ id, active }) => act(() => api('/api/payment-gateways', { method: 'PATCH', body: { id, active: active === '1' } }), 'تم التحديث.'),
   'delete-gateway': ({ id }) => confirmDialog('حذف هذه البوابة؟', () => api('/api/payment-gateways', { method: 'DELETE', body: { id } }), 'حذف'),
   'edit-legal': ({ key, lang }) => legalDialog(key, lang),
+  'new-legal': () => legalSettingsDialog(null),
+  'legal-settings': ({ key }) => legalSettingsDialog(key),
+  'toggle-legal': ({ key }) => {
+    const d = state.data.legalDocuments?.[key];
+    return act(() => api(`/api/admin/legal-documents/${key}`, { method: 'PATCH', body: { ...legalMeta(d), active: !d.active } }), d.active ? 'أُخفي المستند.' : 'أصبح المستند ظاهرًا.');
+  },
+  'move-legal': ({ key, direction }) => act(() => post(`/api/admin/legal-documents/${key}/move`, { direction }), 'تم الترتيب.'),
+  'delete-legal': ({ key }) => confirmDialog(`حذف «${state.data.legalDocuments?.[key]?.title || key}» نهائيًا مع نصه؟`, () => api(`/api/admin/legal-documents/${key}`, { method: 'DELETE' }), 'حذف'),
+  'new-help': () => helpDialog(null),
+  'edit-help': ({ id }) => helpDialog(id),
+  'move-help': ({ id, direction }) => act(() => post(`/api/admin/help-articles/${id}/move`, { direction }), 'تم الترتيب.'),
+  'delete-help': ({ id }) => confirmDialog('حذف هذا السؤال من مركز المساعدة نهائيًا؟', () => api(`/api/admin/help-articles/${id}`, { method: 'DELETE' }), 'حذف'),
+  'edit-contact': () => contactDialog(),
   'add-policy-item': () => policyItemDialog(),
   'edit-policy-item': ({ id }) => policyItemDialog(id),
   'toggle-policy-item': ({ id, active }) => act(() => api(`/api/admin/venue-policy-items/${id}`, { method: 'PATCH', body: { active: active === '1' } }), 'تم التحديث.'),

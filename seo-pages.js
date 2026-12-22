@@ -40,7 +40,9 @@ footer{text-align:center;color:#83777a;font-size:.85rem;padding:24px}
 `;
 
 /** The shared frame of the server-built public pages: metadata, header, breadcrumbs and footer. */
-export function publicPageShell({ origin, platformName, title, description, url, crumbs = [], data = [], body, noindex = false, image = '', type = 'website', extraCss = '' }) {
+const DEFAULT_FOOTER_LINKS = [['/legal/privacy-policy', 'سياسة الخصوصية'], ['/legal/terms', 'الشروط والأحكام']];
+
+export function publicPageShell({ origin, platformName, title, description, url, crumbs = [], data = [], body, noindex = false, image = '', type = 'website', extraCss = '', footerLinks = DEFAULT_FOOTER_LINKS }) {
   return `<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(`${title} | ${platformName}`)}</title>
@@ -52,10 +54,11 @@ ${noindex ? '<meta name="robots" content="noindex, follow">\n' : ''}<link rel="c
 <link rel="icon" href="/ons-logo.jpg">
 ${data.length ? `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>\n` : ''}<style>
 ${PUBLIC_PAGE_CSS}${extraCss}</style></head>
-<body><header><div class="bar"><a href="/">${escapeHtml(platformName)}</a><nav class="top"><a href="/halls">القاعات</a><a href="/blog">المدونة</a><a href="/faq">الأسئلة الشائعة</a><a class="book" href="/">ابحث واحجز</a></nav></div></header>
+<body><header><div class="bar"><a href="/">${escapeHtml(platformName)}</a><nav class="top"><a href="/halls">القاعات</a><a href="/blog">المدونة</a><a href="/faq">الأسئلة الشائعة</a><a href="/help">المساعدة</a><a class="book" href="/">ابحث واحجز</a></nav></div></header>
 <main>${crumbs.length ? `<nav class="crumbs">${crumbs.map(([name, item], index) => (index === crumbs.length - 1 ? escapeHtml(name) : `<a href="${escapeHtml(item.replace(origin, '') || '/')}">${escapeHtml(name)}</a>`)).join(' › ')}</nav>` : ''}
 ${body}
-</main><footer>${escapeHtml(platformName)} · <a href="/faq">الأسئلة الشائعة</a> · <a href="/blog">المدونة</a> · <a href="/legal/privacy-policy">سياسة الخصوصية</a> · <a href="/legal/terms">الشروط والأحكام</a></footer></body></html>`;
+</main><footer>${escapeHtml(platformName)} · ${[['/faq', 'الأسئلة الشائعة'], ['/help', 'مركز المساعدة'], ['/contact', 'اتصل بنا'], ['/blog', 'المدونة'], ...footerLinks]
+    .map(([href, label]) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`).join(' · ')}</footer></body></html>`;
 }
 
 const words = (venue) => [venue.name, venue.type, ...venue.features].join(' ');
@@ -174,7 +177,7 @@ function venueCard(venue, origin) {
 }
 
 /** The HTML of one /halls page, and whether it has venues (empty pages are kept out of search). */
-export function renderSeoPage(db, page, { origin, platformName }) {
+export function renderSeoPage(db, page, { origin, platformName, footerLinks }) {
   const { governorate, occasion } = page;
   const venues = pickVenues(loadVenues(db), governorate, occasion);
   const heading = headingFor(governorate, occasion);
@@ -210,7 +213,7 @@ ${list}
 <section class="links"><h2>${governorate ? `مناسبات أخرى في ${escapeHtml(governorate.short)}` : 'حسب المناسبة'}</h2><div class="chips">${otherOccasions}${occasion ? `<a href="${seoPath(governorate, null)}">كل القاعات${governorate ? ` في ${escapeHtml(governorate.short)}` : ''}</a>` : ''}</div></section>
 <section class="links"><h2>${occasion ? `${escapeHtml(occasion.title)} في محافظات أخرى` : 'حسب المحافظة'}</h2><div class="chips">${otherGovernorates}</div></section>`;
   const html = publicPageShell({
-    origin, platformName, title: heading, description, url, crumbs, data, body, noindex: !venues.length,
+    origin, platformName, footerLinks, title: heading, description, url, crumbs, data, body, noindex: !venues.length,
     image: venues.find((venue) => venue.image_path)?.image_path,
   });
   return { html, hasVenues: venues.length > 0 };

@@ -9,6 +9,7 @@ import 'booking_actions.dart';
 import 'content_pages.dart';
 import 'customer_screens.dart';
 import 'format.dart';
+import 'help_pages.dart';
 import 'legal_screen.dart';
 import 'partner_packages.dart';
 import 'phone_verify.dart';
@@ -730,12 +731,15 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
               icon: Icons.help_outline, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FaqPage(state: state)))),
           _SettingsRow('المدونة', 'نصائح لتنظيم مناسبتك',
               icon: Icons.article_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BlogListPage(state: state)))),
-          if (!guest) _SettingsRow('التواصل معنا', 'أرسل رسالة إلى فريق الدعم', icon: Icons.support_agent, onTap: () => account.contact(context)),
-          _SettingsRow('سياسة الخصوصية', 'كيف نتعامل مع بيانات الحساب',
-              icon: Icons.privacy_tip_outlined, onTap: () => openLegalDocument(context, state.api, 'privacy-policy')),
-          _SettingsRow('الشروط والأحكام للمستخدم', 'استخدام أنس والحجوزات',
-              icon: Icons.gavel_outlined, onTap: () => openLegalDocument(context, state.api, 'terms')),
-          _SettingsRow('كل السياسات والشروط', 'إخلاء المسؤولية وشروط أصحاب القاعات',
+          _SettingsRow('مركز المساعدة', 'شروحات الحجز والدفع والإلغاء',
+              icon: Icons.support_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HelpCenterPage(state: state)))),
+          _SettingsRow('اتصل بنا', 'البريد والهاتف ورسالة إلى فريق الدعم',
+              icon: Icons.support_agent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ContactPage(state: state)))),
+          // The documents the admin placed in the settings, for this account's group.
+          for (final entry in legalEntries(state.data['legalDocuments'] is Map ? state.data['legalDocuments'] as Map : const {}, placement: 'settings'))
+            _SettingsRow(legalTitle(entry.key, entry.value, false), 'اقرأ المستند',
+                icon: Icons.description_outlined, onTap: () => openLegalDocument(context, state.api, entry.key)),
+          _SettingsRow('كل السياسات والشروط', 'كل المستندات القانونية',
               icon: Icons.policy_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LegalListPage(api: state.api)))),
           if (!guest)
             _SettingsRow('حذف حسابي', 'تعطيل الدخول وإخفاء بيانات الملف',

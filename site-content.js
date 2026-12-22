@@ -3,6 +3,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { escapeHtml, publicPageShell } from './seo-pages.js';
+import { ALL_AUDIENCES, AUDIENCES, audienceOf, shownTo } from './site-info.js';
 
 export const FAQ_CATEGORIES = [
   ['general', 'عام'],
@@ -65,6 +66,10 @@ export function ensureSiteContentSchema(db) {
       position INTEGER NOT NULL DEFAULT 0
     );
   `);
+  // Who each question is shown to: visitors, customers, venue owners and service providers.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('faqs') WHERE name='audience'").get()) {
+    db.exec(`ALTER TABLE faqs ADD COLUMN audience TEXT NOT NULL DEFAULT '${ALL_AUDIENCES}'`);
+  }
   // Starter content, written once when the tables first appear; the admin edits or deletes it.
   const now = new Date().toISOString();
   if (!hadFaqs) {
@@ -130,8 +135,10 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
   };
   const now = () => getNow().toISOString();
 
-  const faqs = (all = false) => db.prepare(`SELECT id,category,question,answer,position,active FROM faqs ${all ? '' : 'WHERE active=1'} ORDER BY position,created_at`).all()
-    .map((row) => ({ ...row, active: Boolean(row.active) }));
+  /** The questions this audience sees (null = the administration, which sees all of them). */
+  const faqs = (key = 'visitor') => db.prepare('SELECT id,category,question,answer,audience,position,active FROM faqs ORDER BY position,created_at').all()
+    .filter((row) => key === null || (row.active && shownTo(row.audience, key)))
+    .map((row) => ({ ...row, audience: JSON.parse(row.audience || '[]'), active: Boolean(row.active) }));
   const highlights = () => db.prepare('SELECT id,icon,title,text FROM home_highlights ORDER BY position,id').all();
   const postSummary = (row) => ({
     id: row.id, slug: row.slug, title: row.title, excerpt: row.excerpt, cover_path: row.cover_path,
@@ -143,7 +150,7 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
   function bootstrap(user) {
     const admin = user.role === 'admin';
     return {
-      faqs: faqs(admin),
+      faqs: faqs(audienceOf(user)),
       homeHighlights: highlights(),
       blogPosts: admin
         ? db.prepare('SELECT * FROM blog_posts ORDER BY COALESCE(published_at,created_at) DESC LIMIT 300').all().map((row) => ({ ...postSummary(row), body: row.body }))
@@ -161,7 +168,13 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
   function readFaq(body) {
     const category = String(body.category || 'general');
     failIf(!FAQ_CATEGORIES.some(([key]) => key === category), 400, 'اختر تصنيفًا صالحًا للسؤال.', 'invalid_category');
-    return { category, question: text(body.question, 'السؤال', { min: 5, max: 200 }), answer: text(body.answer, 'الجواب', { min: 5, max: 3000 }), active: body.active !== false };
+    const audience = body.audience === undefined ? AUDIENCES : body.audience;
+    failIf(!Array.isArray(audience) || !audience.length || audience.some((item) => !AUDIENCES.includes(item)),
+      400, 'اختر فئة واحدة على الأقل يظهر لها السؤال.', 'invalid_audience');
+    return {
+      category, question: text(body.question, 'السؤال', { min: 5, max: 200 }), answer: text(body.answer, 'الجواب', { min: 5, max: 3000 }),
+      audience: AUDIENCES.filter((item) => audience.includes(item)), active: body.active !== false,
+    };
   }
 
   async function savePost(user, id, body) {
@@ -209,8 +222,8 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
       const faq = readFaq(await readBody());
       const id = `FAQ-${randomBytes(6).toString('hex')}`;
       const position = Number(db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS next FROM faqs').get().next);
-      db.prepare('INSERT INTO faqs(id,category,question,answer,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
-        .run(id, faq.category, faq.question, faq.answer, position, faq.active ? 1 : 0, now(), now());
+      db.prepare('INSERT INTO faqs(id,category,question,answer,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(id, faq.category, faq.question, faq.answer, JSON.stringify(faq.audience), position, faq.active ? 1 : 0, now(), now());
       audit(db, user.id, `إضافة سؤال شائع: ${faq.question}`);
       return { status: 201, body: { id } };
     }
@@ -230,8 +243,8 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
       }
       if (method === 'PATCH' && !match[2]) {
         const faq = readFaq(await readBody());
-        db.prepare('UPDATE faqs SET category=?,question=?,answer=?,active=?,updated_at=? WHERE id=?')
-          .run(faq.category, faq.question, faq.answer, faq.active ? 1 : 0, now(), row.id);
+        db.prepare('UPDATE faqs SET category=?,question=?,answer=?,audience=?,active=?,updated_at=? WHERE id=?')
+          .run(faq.category, faq.question, faq.answer, JSON.stringify(faq.audience), faq.active ? 1 : 0, now(), row.id);
         audit(db, user.id, `تعديل سؤال شائع: ${faq.question}`);
         return { status: 200, body: { id: row.id } };
       }
@@ -279,17 +292,17 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
   const BLOG_PATH = /^\/blog(?:\/([^/]{1,240}))?\/?$/;
 
   /** The /faq, /blog and /blog/<slug> pages, or null when the path is not one of them. */
-  function renderPage(pathname, { origin, platformName }) {
+  function renderPage(pathname, { origin, platformName, footerLinks }) {
     if (pathname === '/faq' || pathname === '/faq/') {
       const groups = FAQ_CATEGORIES.map(([key, label]) => [label, faqs().filter((item) => item.category === key)]).filter(([, items]) => items.length);
       const all = groups.flatMap(([, items]) => items);
       const body = `<h1>الأسئلة الشائعة</h1><p class="lead">إجابات عن أكثر ما يسأل عنه العملاء وأصحاب القاعات ومقدمو الخدمات في ${escapeHtml(platformName)}.</p>
 ${groups.length ? groups.map(([label, items]) => `<section class="faq-group"><h2>${escapeHtml(label)}</h2>${items.map((item) => `<details><summary>${escapeHtml(item.question)}</summary><p>${escapeHtml(item.answer)}</p></details>`).join('')}</section>`).join('') : '<p class="empty">لم تُنشر أسئلة بعد.</p>'}
-<div class="cta-box"><span>لم تجد إجابتك؟ راسل فريق الدعم من «التواصل معنا» في الإعدادات.</span><a class="cta" href="/">افتح ${escapeHtml(platformName)}</a></div>`;
+<div class="cta-box"><span>لم تجد إجابتك؟ ابحث في مركز المساعدة أو راسل فريق الدعم.</span><a class="cta" href="/contact">اتصل بنا</a></div>`;
       return {
         status: 200,
         html: publicPageShell({
-          origin, platformName, title: 'الأسئلة الشائعة', url: `${origin}/faq`, body, extraCss: BLOG_CSS, noindex: !all.length,
+          origin, platformName, footerLinks, title: 'الأسئلة الشائعة', url: `${origin}/faq`, body, extraCss: BLOG_CSS, noindex: !all.length,
           description: `إجابات عن الحجز والدفع والإلغاء وتسجيل القاعات على ${platformName}.`,
           crumbs: [['الرئيسية', `${origin}/`], ['الأسئلة الشائعة', `${origin}/faq`]],
           data: all.length ? [{
@@ -308,7 +321,7 @@ ${posts.length ? `<ul class="posts">${posts.map((post) => `<li class="post-card"
       return {
         status: 200,
         html: publicPageShell({
-          origin, platformName, title: `مدونة ${platformName}`, url: `${origin}/blog`, body, extraCss: BLOG_CSS, noindex: !posts.length,
+          origin, platformName, footerLinks, title: `مدونة ${platformName}`, url: `${origin}/blog`, body, extraCss: BLOG_CSS, noindex: !posts.length,
           description: `مقالات ونصائح عن تنظيم المناسبات واختيار القاعات في عُمان من ${platformName}.`,
           crumbs: [['الرئيسية', `${origin}/`], ['المدونة', `${origin}/blog`]],
         }),
@@ -329,7 +342,7 @@ ${others.length ? `<section class="links"><h2>مقالات أخرى</h2><div cla
     return {
       status: 200,
       html: publicPageShell({
-        origin, platformName, title: post.title, url, body, extraCss: BLOG_CSS, type: 'article', image: post.cover_path, description,
+        origin, platformName, footerLinks, title: post.title, url, body, extraCss: BLOG_CSS, type: 'article', image: post.cover_path, description,
         crumbs: [['الرئيسية', `${origin}/`], ['المدونة', `${origin}/blog`], [post.title, url]],
         data: [{
           '@context': 'https://schema.org', '@type': 'BlogPosting', headline: post.title, description, url,

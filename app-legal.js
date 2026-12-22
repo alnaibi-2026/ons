@@ -1,17 +1,57 @@
 // Policies and agreements. Loaded before app.js and uses its helpers.
 
+const LEGAL_DESCRIPTIONS = {
+  'privacy-policy': 'البيانات التي نجمعها، كيفية استخدامها، وحقوق أصحاب البيانات.',
+  terms: 'قواعد التسجيل والبحث والحجز والدفع والإلغاء للعملاء.',
+  'owner-terms': 'التزامات إدراج القاعات وإدارة الحجوزات والتعامل مع العملاء.',
+  disclaimer: 'حدود دور المنصة، ودقة المعلومات، وطريقة الدفع.',
+};
+
+/**
+ * The legal documents this account sees, in the admin's order. The server already leaves out hidden
+ * documents and those meant for other groups; a placement keeps only those linked from that place
+ * (signup, settings, footer or booking).
+ */
+function legalEntries(placement = '') {
+  return Object.entries(state.data?.legalDocuments || {})
+    .filter(([, documentItem]) => documentItem.active !== false && (!placement || (documentItem.placements || []).includes(placement)))
+    .sort(([, a], [, b]) => (a.position ?? 0) - (b.position ?? 0));
+}
+
+function legalTitle(key, documentItem) {
+  const english = window.onsI18n?.getLocale?.().startsWith('en');
+  if (english) return documentItem?.title_en || LEGAL_TITLES_EN[key] || documentItem?.title || key;
+  return documentItem?.title || getPolicyDefaults(key)?.title || key;
+}
+
+/** The built-in draft for the four first documents; an added document starts empty. */
+function policyDefaultsFor(kind, documentItem = state.data?.legalDocuments?.[kind]) {
+  return getPolicyDefaults(kind) || (documentItem ? { title: documentItem.title || kind, sections: [] } : null);
+}
+
+/** Links under the sign-up form, from the documents the admin placed there. */
+function authPolicyLinks() {
+  const documents = Array.isArray(state.signupDocuments) ? state.signupDocuments
+    : [{ key: 'privacy-policy', title: 'سياسة الخصوصية' }, { key: 'terms', title: 'الشروط والأحكام للمستخدم' }];
+  if (!documents.length) return '';
+  const links = documents.map((item) => `<button type="button" data-action="legal-document" data-document="${h(item.key)}">${h(legalTitle(item.key, item))}</button>`);
+  return `بالمتابعة، اطلع على ${links.length > 1 ? `${links.slice(0, -1).join('، ')} و${links[links.length - 1]}` : links[0]}.`;
+}
+
+/** Settings rows for the documents placed in the settings. */
+function legalSettingsRows() {
+  return legalEntries('settings').map(([key, documentItem]) => `<button class="settings-row" data-action="legal-document" data-document="${h(key)}"><span><strong>${h(legalTitle(key, documentItem))}</strong><small>${h(LEGAL_DESCRIPTIONS[key] || 'اقرأ المستند')}</small></span><b>←</b></button>`).join('');
+}
+
 function renderLegalDocuments() {
-  const documents = [
-    ['privacy-policy', 'سياسة الخصوصية', 'البيانات التي نجمعها، كيفية استخدامها، وحقوق أصحاب البيانات.'],
-    ['terms', 'الشروط والأحكام للمستخدم', 'قواعد التسجيل والبحث والحجز والدفع والإلغاء للعملاء.'],
-    ['owner-terms', 'الشروط والأحكام لأصحاب القاعات', 'التزامات إدراج القاعات وإدارة الحجوزات والتعامل مع العملاء.'],
-    ['disclaimer', 'إخلاء المسؤولية', 'حدود دور المنصة، ودقة المعلومات، وطريقة الدفع.'],
-  ];
-  return `${heading('المستندات القانونية', 'السياسات والاتفاقيات', 'حرّر البنود واحفظها لتظهر النسخ المحدّثة للمستخدمين وأصحاب القاعات.')}<section class="legal-documents-grid">${documents.map(([key, title, description]) => {
-    const updatedAt = state.data.legalDocuments?.[key]?.updated_at;
+  const labels = { visitor: 'الزوار', customer: 'العملاء', owner: 'أصحاب القاعات', provider: 'مقدمو الخدمات' };
+  const documents = legalEntries().concat(Object.entries(state.data.legalDocuments || {}).filter(([, item]) => item.active === false));
+  return `${heading('المستندات القانونية', 'السياسات والاتفاقيات', 'حرّر البنود واحفظها لتظهر النسخ المحدّثة. إضافة المستندات وإخفاؤها وتحديد من يراها من لوحة الإدارة.')}<section class="legal-documents-grid">${documents.map(([key, documentItem]) => {
+    const updatedAt = documentItem.updated_at;
     const updateLabel = updatedAt ? `آخر تعديل: ${h(new Date(updatedAt).toLocaleDateString(window.onsI18n.getLocale()))}` : 'مسودة أولية';
-    return `<article class="panel legal-document-card"><span class="activity-icon gold">§</span><div><h2>${title}</h2><p>${description}</p><small>${updateLabel} · تحتاج مراجعة واعتمادًا قانونيًا</small></div><div class="legal-document-actions"><button class="button button-soft button-small" data-action="legal-document" data-document="${key}">عرض</button><button class="button button-primary button-small" data-action="edit-legal-document" data-document="${key}">تحرير</button></div></article>`;
-  }).join('')}</section>`;
+    const audience = (documentItem.audience || []).map((item) => labels[item] || item).join('، ');
+    return `<article class="panel legal-document-card"><span class="activity-icon gold">§</span><div><h2>${h(legalTitle(key, documentItem))}</h2><p>${h(LEGAL_DESCRIPTIONS[key] || `يظهر لـ: ${audience}`)}</p><small>${updateLabel}${documentItem.active === false ? ' · مخفي' : ''} · تحتاج مراجعة واعتمادًا قانونيًا</small></div><div class="legal-document-actions"><button class="button button-soft button-small" data-action="legal-document" data-document="${h(key)}">عرض</button><button class="button button-primary button-small" data-action="edit-legal-document" data-document="${h(key)}">تحرير</button></div></article>`;
+  }).join('') || '<p class="empty-state">لا توجد مستندات.</p>'}</section>`;
 }
 
 function getPolicyDefaults(kind) {
@@ -107,24 +147,28 @@ const LEGAL_TITLES_EN = {
   disclaimer: 'Disclaimer',
 };
 
+/** The documents the admin placed in the booking form (the disclaimer at first), in full. */
 function renderBookingDisclaimer() {
-  const defaults = getPolicyDefaults('disclaimer');
-  const { sections, draft, english } = legalSections(state.data.legalDocuments?.disclaimer, defaults);
-  const notice = draft ? '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>' : '';
-  return `<section class="booking-disclaimer form-field full"${english ? ' dir="ltr" lang="en"' : ''}><h3>${english ? LEGAL_TITLES_EN.disclaimer : 'إخلاء المسؤولية'}</h3><div class="policy-copy">${notice}${renderPolicySections(sections)}</div></section>`;
+  return legalEntries('booking').map(([key, documentItem]) => {
+    const { sections, draft, english } = legalSections(documentItem, policyDefaultsFor(key, documentItem));
+    if (!sections.length) return '';
+    const notice = draft ? '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>' : '';
+    return `<section class="booking-disclaimer form-field full"${english ? ' dir="ltr" lang="en"' : ''}><h3>${h(legalTitle(key, documentItem))}</h3><div class="policy-copy">${notice}${renderPolicySections(sections)}</div></section>`;
+  }).join('');
 }
 
 async function openPolicyPage(kind) {
-  const defaults = getPolicyDefaults(kind);
-  if (!defaults) return toast('المستند المطلوب غير موجود.', true);
   let saved = state.data?.legalDocuments?.[kind];
   if (!saved?.sections?.length && !saved?.sections_en?.length) saved = (await api('/api/legal-documents')).documents?.[kind] || saved;
+  const defaults = policyDefaultsFor(kind, saved);
+  if (!defaults) return toast('المستند المطلوب غير موجود.', true);
   const { sections, draft, english } = legalSections(saved, defaults);
-  const notice = draft ? '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>' : '';
+  const notice = !sections.length ? '<p class="policy-notice">لم يُكتب نص هذا المستند بعد.</p>'
+    : draft ? '<p class="policy-notice"><strong>مسودة تحتاج استكمالًا:</strong> استبدل الحقول بين [ ] ببيانات الجهة المشغلة ووسائل التواصل، وراجع النص مع مستشار قانوني قبل اعتماده أو استقبال حجوزات فعلية.</p>' : '';
   const buttons = [{ label: 'إغلاق', action: 'close' }];
   if (state.user?.role === 'admin') buttons.unshift({ label: 'تحرير المستند', className: 'button-primary', action: `edit-legal-document:${kind}` });
   openDialog({
-    title: english ? LEGAL_TITLES_EN[kind] : defaults.title,
+    title: legalTitle(kind, saved || defaults),
     eyebrow: draft ? 'أنس · مسودة للمراجعة والاعتماد' : 'أنس',
     body: `<div class="policy-copy"${english ? ' dir="ltr" lang="en"' : ''}>${notice}${renderPolicySections(sections)}</div>`,
     buttons,
@@ -143,10 +187,11 @@ function readLegalEditorSections() {
 
 function openLegalDocumentEditor(kind, sections = null) {
   if (state.user?.role !== 'admin') return toast('تحرير المستندات متاح لمدير النظام فقط.', true);
-  const defaults = getPolicyDefaults(kind);
+  const defaults = policyDefaultsFor(kind);
   if (!defaults) return toast('المستند المطلوب غير موجود.', true);
+  const drafted = defaults.sections.map(([headingText, body]) => ({ heading: headingText, body: policyTextFromHtml(body) }));
   const savedSections = sections || (state.data.legalDocuments?.[kind]?.sections?.length ? state.data.legalDocuments[kind].sections : null)
-    || defaults.sections.map(([headingText, body]) => ({ heading: headingText, body: policyTextFromHtml(body) }));
+    || (drafted.length ? drafted : [{ heading: '', body: '' }]);
   const sectionFields = savedSections.map((section, index) => `
     <section class="legal-editor-section">
       <div class="legal-editor-section-heading"><strong>البند ${index + 1}</strong><button class="button button-danger button-small" type="button" data-action="remove-legal-section" data-document="${kind}" data-index="${index}" ${savedSections.length === 1 ? 'disabled' : ''}>حذف البند</button></div>

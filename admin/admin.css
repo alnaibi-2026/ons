@@ -312,3 +312,9 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .highlight-row { margin: 0 0 12px; padding: 10px 12px 2px; border: 1px solid var(--line, #eee3e1); border-radius: 10px; }
 .highlight-row legend { padding: 0 6px; font-size: 12px; color: var(--muted, #83777a); }
 .plain-list { margin: 0; padding-inline-start: 18px; line-height: 2; }
+
+/* Checkbox groups: who an item is shown to, and where a document's link appears. */
+.check-group { border: 1px solid var(--line, #e6dcd9); border-radius: 12px; padding: 8px 14px 0; margin: 0 0 14px; display: flex; flex-wrap: wrap; gap: 0 20px; }
+.check-group legend { font-weight: 700; padding: 0 6px; font-size: 13px; }
+.check-group .check { margin-bottom: 10px; }
+.check-group .row { flex-basis: 100%; }

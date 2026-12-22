@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'format.dart';
+import 'help_pages.dart';
 import 'legal_screen.dart';
 import 'phone_verify.dart';
 import 'refund_account.dart';
@@ -162,7 +163,18 @@ class AccountTab extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => NotificationsPage(state: state))),
             ),
-            ListTile(leading: const Icon(Icons.support_agent), title: const Text('التواصل معنا'), onTap: () => actions.contact(context)),
+            ListTile(
+              leading: const Icon(Icons.support_outlined),
+              title: const Text('مركز المساعدة'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HelpCenterPage(state: state))),
+            ),
+            ListTile(
+              leading: const Icon(Icons.support_agent),
+              title: const Text('اتصل بنا'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ContactPage(state: state))),
+            ),
             ListTile(
               leading: const Icon(Icons.policy_outlined),
               title: const Text('السياسات والشروط'),
