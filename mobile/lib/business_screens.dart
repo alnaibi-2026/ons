@@ -11,6 +11,7 @@ import 'app_state.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'provider_extras.dart';
+import 'service_directory.dart';
 import 'venue_edit.dart';
 import 'widgets.dart';
 
@@ -618,6 +619,16 @@ class ProviderServicesTab extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         children: [
           ProviderCategoriesCard(state: state),
+          Card(
+            child: ListTile(
+              key: const Key('provider-profile-row'),
+              leading: const Icon(Icons.badge_outlined),
+              title: const Text('ملفك للعملاء'),
+              subtitle: Text(_profileSummary(state)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProviderProfilePage(state: state))),
+            ),
+          ),
           FilledButton.icon(
             onPressed: categories.isEmpty
                 ? null
@@ -875,4 +886,11 @@ class ProviderBalancesTab extends StatelessWidget {
       ),
     );
   }
+}
+
+String _profileSummary(AppState state) {
+  final profile = (state.data['providerProfile'] as Map?) ?? const {};
+  final governorates = (profile['governorates'] as List? ?? const []).map((item) => '$item').toList();
+  final where = governorates.isEmpty ? tr('كل محافظات عُمان') : governorates.join('، ');
+  return text(profile['bio']).isEmpty ? '${tr('أضف نبذة تظهر للعملاء')} · $where' : where;
 }

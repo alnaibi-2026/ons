@@ -84,7 +84,7 @@ class VenueDetailPage extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.only(bottom: 100),
             children: [
-              _Gallery(api: state.api, images: images),
+              PhotoGallery(api: state.api, images: images),
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -256,17 +256,18 @@ class _Block extends StatelessWidget {
       );
 }
 
-class _Gallery extends StatefulWidget {
-  const _Gallery({required this.api, required this.images});
+class PhotoGallery extends StatefulWidget {
+  const PhotoGallery({super.key, required this.api, required this.images, this.emptyText = 'لم يضف المالك صورًا بعد.'});
 
   final OnsApi api;
   final List<String> images;
+  final String emptyText;
 
   @override
-  State<_Gallery> createState() => _GalleryState();
+  State<PhotoGallery> createState() => _GalleryState();
 }
 
-class _GalleryState extends State<_Gallery> {
+class _GalleryState extends State<PhotoGallery> {
   final _pages = PageController();
   int _index = 0;
 
@@ -281,7 +282,7 @@ class _GalleryState extends State<_Gallery> {
     if (widget.images.isEmpty) {
       return Column(children: [
         NetImage(widget.api, null, height: 230),
-        const Padding(padding: EdgeInsets.all(8), child: Text('لم يضف المالك صورًا بعد.', style: TextStyle(color: muted))),
+        Padding(padding: const EdgeInsets.all(8), child: Text(widget.emptyText, style: const TextStyle(color: muted))),
       ]);
     }
     return Column(children: [

@@ -40,6 +40,7 @@ dependencies:
   material_ui: any
   file_picker: ^13.6.3
   flutter_secure_storage: ^11.2.0
+  onesignal_flutter: ^5.9.1
 
 dev_dependencies:
   flutter_test:

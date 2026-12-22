@@ -274,13 +274,16 @@ test('customer event page loads linked services, ignores stale responses and pre
   assert.match(html, /customer-event-retry/);
 });
 
-test('service directory displays complete offer details and the matching portfolio', async () => {
+test('service directory groups providers by service like venues, and a provider page shows every option, the work and the reviews', async () => {
   const { context, state } = await calendarApp();
   state.user = { id: 'customer', role: 'customer' };
   state.data = {
     bookings: [], markets: [], providerServices: [
-      { id: 'photo', provider_id: 'p1', category: 'photography', name: 'Photo <offer>', provider_name: 'Studio', price: 60, start: '18:00', end: '19:00', description: 'Photo package', rating: 4.5 },
+      { id: 'photo', provider_id: 'p1', category: 'photography', name: 'Photo <offer>', provider_name: 'Studio', price: 60, start: '18:00', end: '19:00', description: 'Photo package', rating: 4.5, cancellation_policy: 'deadline', cancellation_days: 3 },
+      { id: 'album', provider_id: 'p1', category: 'photography', name: 'Album', provider_name: 'Studio', price: 90, start: '18:00', end: '22:00', description: '', rating: 4.5, cancellation_policy: 'non_refundable', cancellation_days: 1 },
     ],
+    serviceProviders: [{ id: 'p1', name: 'Studio', bio: 'Ten years of <weddings>', governorates: ['محافظة مسقط'], rating: 4.5, reviews: 1, bookings_count: 7 }],
+    serviceReviews: [{ id: 'r1', provider_id: 'p1', service_name: 'Album', rating: 5, message: 'Lovely <photos>', customer: 'Sara', created_at: '2030-01-02T00:00:00Z' }],
     providerPortfolio: [
       { provider_id: 'p1', service_id: 'photo', path: '/photo.jpg', name: 'Portfolio' },
       { provider_id: 'p1', service_id: 'other', path: '/other.jpg', name: 'Other' },
@@ -288,17 +291,31 @@ test('service directory displays complete offer details and the matching portfol
     ],
   };
   const html = vm.runInContext('renderServices()', context);
-  assert.match(html, /id="service-price-sort"/);
-  assert.match(html, /id="service-date-from"/);
-  assert.match(html, /id="service-date-to"/);
-  assert.match(html, /class="service-offer-card"/);
-  assert.match(html, /Photo &lt;offer&gt;/);
+  for (const id of ['service-query', 'service-category', 'service-governorate', 'service-min-price', 'service-max-price', 'service-price-sort', 'service-date-from', 'service-date-to']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.equal((html.match(/class="venue-card service-provider-card"/g) || []).length, 1, 'one card per provider, not per option');
   assert.match(html, /Studio/);
-  assert.match(html, /18:00–19:00/);
-  assert.match(html, /Photo package/);
-  assert.match(html, /\/photo\.jpg/);
-  assert.doesNotMatch(html, /\/other\.jpg|\/different\.jpg/);
-  assert.match(html, /data-action="book-service" data-id="photo"/);
+  assert.match(html, /محافظة مسقط/);
+  assert.match(html, /\/photo\.jpg/, 'the cover is from the approved work');
+  assert.doesNotMatch(html, /\/different\.jpg/);
+  assert.match(html, /data-action="service-provider" data-id="p1" data-category="photography"/);
+
+  context.captureDialog = (dialog) => { context.dialog = dialog; };
+  vm.runInContext('openDialog = captureDialog', context);
+  vm.runInContext("openServiceProvider('p1', 'photography')", context);
+  const page = context.dialog.body;
+  assert.match(page, /Ten years of &lt;weddings&gt;/);
+  assert.match(page, /Photo &lt;offer&gt;/);
+  assert.match(page, /18:00–19:00/);
+  assert.match(page, /Photo package/);
+  assert.match(page, /data-action="book-service" data-id="photo"/);
+  assert.match(page, /data-action="book-service" data-id="album"/);
+  assert.match(page, /قبل الموعد بـ3 أيام/);
+  assert.match(page, /Lovely &lt;photos&gt;/);
+  assert.match(page, /Sara/);
+  assert.match(page, /\/other\.jpg/, 'the provider page shows all of their approved work');
+  assert.doesNotMatch(page, /\/different\.jpg/);
 });
 
 test('customers can start from an active venue booking and choose a linked or independent service', async () => {

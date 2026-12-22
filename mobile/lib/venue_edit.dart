@@ -65,6 +65,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
   late final _bankName = TextEditingController(text: text(v['bank_name']));
   late final _bankAccount = TextEditingController(text: text(v['bank_account_name']));
   late final _bankIban = TextEditingController(text: text(v['bank_iban']));
+  late final _bankNumber = TextEditingController(text: text(v['bank_account_number']));
   late final _deposit = TextEditingController(text: text(v['deposit'] ?? 0));
   late final _cancellationDays = TextEditingController(text: text(v['cancellation_days'] ?? 1));
   late String _governorate = text(v['governorate']);
@@ -121,7 +122,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
   void dispose() {
     for (final controller in [
       _name, _area, _capacity, _features, _policies, _offerTitle, _offerDescription,
-      _bankName, _bankAccount, _bankIban, _deposit, _cancellationDays, ..._answerDays.values,
+      _bankName, _bankAccount, _bankIban, _bankNumber, _deposit, _cancellationDays, ..._answerDays.values,
     ]) {
       controller.dispose();
     }
@@ -261,6 +262,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
       'bank_name': _bankName.text.trim(),
       'bank_account_name': _bankAccount.text.trim(),
       'bank_iban': _bankIban.text.trim(),
+      'bank_account_number': _bankNumber.text.trim(),
     };
   }
 
@@ -551,10 +553,15 @@ class _VenueEditPageState extends State<VenueEditPage> {
                   IconButton(tooltip: tr('بلا تاريخ انتهاء'), onPressed: () => setState(() => _offerExpires = ''), icon: const Icon(Icons.close)),
               ]),
             ]),
-            _section('الحساب البنكي', [
+            _section('الحساب البنكي',
+                detail: widget.state.role == 'owner' && text(v['id']).isNotEmpty
+                    ? 'تغيير بيانات البنك ينتظر موافقة الإدارة، وتُحوَّل المستحقات إلى الحساب الحالي حتى الموافقة.'
+                    : '',
+                [
               _field(_bankName, 'اسم البنك'),
               _field(_bankAccount, 'اسم صاحب الحساب'),
               _field(_bankIban, 'IBAN'),
+              _field(_bankNumber, 'رقم الحساب البنكي', max: 24),
             ]),
             _section('الصور والترخيص', detail: 'الصور JPEG أو PNG أو WebP، وملف الترخيص PDF أو صورة. الترخيص لا يظهر للعملاء.', [
               if (text(v['image']).isNotEmpty) ...[

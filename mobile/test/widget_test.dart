@@ -6,16 +6,19 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ons_mobile/account_screen.dart';
 import 'package:ons_mobile/api.dart';
 import 'package:ons_mobile/app_state.dart';
 import 'package:ons_mobile/application_forms.dart';
 import 'package:ons_mobile/business_screens.dart';
 import 'package:ons_mobile/customer_event.dart';
+import 'package:ons_mobile/customer_screens.dart' show ServicesTab;
 import 'package:ons_mobile/format.dart';
 import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
 import 'package:ons_mobile/partner_packages.dart';
 import 'package:ons_mobile/refund_account.dart';
+import 'package:ons_mobile/service_directory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response json(Object body, {int status = 200, Map<String, String> headers = const {}}) => http.Response.bytes(
@@ -702,4 +705,160 @@ void main() {
     expect(find.byKey(const ValueKey('event-add-service')), findsOneWidget);
     state.dispose();
   });
+  testWidgets('a provider asks to change the payout account and sees it waiting for approval', (tester) async {
+    final data = bootstrap('provider')
+      ..['payoutAccount'] = {'bank_name': 'بنك ظفار', 'account_name': 'Old Holder', 'account_number': '222222222', 'iban': ''}
+      ..['payoutAccountRequest'] = null;
+    final sent = <Map<String, dynamic>>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.method == 'PUT' && request.url.path == '/api/provider/payout-account') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          sent.add(body);
+          data['payoutAccountRequest'] = {...body, 'id': 'R-1'};
+          return json({'payout_account': data['payoutAccount'], 'request': data['payoutAccountRequest']});
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    final messages = <String>[];
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    state.onMessage = (message, {error = false}) => messages.add(message);
+    expect(payoutAccountSummary(state), 'بنك ظفار · 222222222');
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(key: const Key('open-payout'), onPressed: () => openPayoutAccount(context, state), child: const Text('open'))))));
+    await tester.tap(find.byKey(const Key('open-payout')));
+    await tester.pumpAndSettle();
+    expect(find.text('الحساب المعتمد حاليًا'), findsOneWidget);
+    expect(find.byKey(const Key('payout-pending')), findsNothing);
+
+    await tester.scrollUntilVisible(find.byKey(const Key('payout-save')), 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(find.byKey(const Key('payout-number')), '12ab');
+    await tester.tap(find.byKey(const Key('payout-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('رقم الحساب البنكي يتكون من 6 إلى 20 رقمًا.'), findsOneWidget);
+    expect(sent, isEmpty);
+
+    await tester.enterText(find.byKey(const Key('payout-number')), '030123456789');
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('payout-save')));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(sent.single['account_number'], '030123456789');
+    expect(messages, contains('أُرسل طلب تغيير الحساب للإدارة.'));
+    expect(payoutAccountSummary(state), 'تغيير الحساب بانتظار موافقة الإدارة');
+    await tester.tap(find.byKey(const Key('open-payout')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('payout-pending')), findsOneWidget);
+    expect(find.text('تحديث الطلب', skipOffstage: false), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets('phone notifications can be turned off and on from the account', (tester) async {
+    final data = bootstrap('owner');
+    (data['user'] as Map)['push_enabled'] = true;
+    final sent = <Map<String, dynamic>>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path == '/api/public-config') return json({'oneSignalAppId': '12345678-1234-1234-1234-123456789abc'});
+        if (request.method == 'PUT' && request.url.path == '/api/account/push') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          sent.add(body);
+          (data['user'] as Map)['push_enabled'] = body['enabled'];
+          return json({'push_enabled': body['enabled']});
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    final messages = <String>[];
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    state.onMessage = (message, {error = false}) => messages.add(message);
+    expect(PushSwitch.shown(state), isTrue);
+    expect(state.pushEnabled, isTrue);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PushSwitch(state: state))));
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('push-switch')));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(sent, [{'enabled': false}]);
+    expect(state.pushEnabled, isFalse);
+    expect(messages, contains('أُوقفت إشعارات الهاتف. تبقى ظاهرة في صفحة الإشعارات.'));
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('push-switch')));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(sent.last, {'enabled': true});
+    expect(state.pushEnabled, isTrue);
+    state.dispose();
+  });
+
+  testWidgets('services are grouped by provider like venues, filtered, and a provider page lists every option with reviews', (tester) async {
+    final data = bootstrap('customer')
+      ..['markets'] = [
+        {'code': 'OM', 'governorates': {'محافظة مسقط': ['مسقط'], 'محافظة ظفار': ['صلالة']}},
+      ]
+      ..['providerServices'] = [
+        {'id': 's1', 'provider_id': 'p1', 'provider_name': 'استوديو مسقط', 'category': 'photography', 'name': 'تصوير ساعتين', 'price': 60, 'start': '18:00', 'end': '20:00', 'cancellation_policy': 'deadline', 'cancellation_days': 3},
+        {'id': 's2', 'provider_id': 'p1', 'provider_name': 'استوديو مسقط', 'category': 'photography', 'name': 'ألبوم كامل', 'price': 120, 'start': '18:00', 'end': '23:00', 'cancellation_policy': 'non_refundable', 'cancellation_days': 1},
+        {'id': 's3', 'provider_id': 'p2', 'provider_name': 'عدسة صلالة', 'category': 'photography', 'name': 'تصوير', 'price': 40, 'start': '18:00', 'end': '20:00', 'cancellation_policy': 'non_refundable', 'cancellation_days': 1},
+      ]
+      ..['serviceProviders'] = [
+        {'id': 'p1', 'name': 'استوديو مسقط', 'bio': 'مصورون منذ عشر سنوات', 'governorates': ['محافظة مسقط'], 'rating': 4.5, 'reviews': 1, 'bookings_count': 7},
+        {'id': 'p2', 'name': 'عدسة صلالة', 'bio': '', 'governorates': ['محافظة ظفار'], 'rating': 0, 'reviews': 0, 'bookings_count': 0},
+      ]
+      ..['serviceReviews'] = [
+        {'id': 'r1', 'provider_id': 'p1', 'service_name': 'ألبوم كامل', 'rating': 5, 'message': 'تصوير رائع', 'customer': 'سارة', 'created_at': '2030-01-02'},
+      ];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async => request.url.path == '/api/bootstrap' ? json(data) : json({})),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    final filters = ServiceFilters();
+    expect(filters.apply(state).map((service) => service['id']), ['s1', 's2', 's3']);
+    filters.governorate = 'محافظة ظفار';
+    expect(filters.apply(state).map((service) => service['id']), ['s3']);
+    filters
+      ..governorate = ''
+      ..sort = 'asc';
+    expect(filters.apply(state).map((service) => service['id']), ['s3', 's1', 's2']);
+    filters
+      ..sort = 'rating'
+      ..query = 'ألبوم';
+    expect(filters.apply(state).map((service) => service['id']), ['s2']);
+
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ServicesTab(state: state))));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('service-provider-p1-photography')), findsOneWidget);
+    expect(find.byKey(const ValueKey('service-provider-p2-photography')), findsOneWidget);
+    expect(find.text('تصوير ساعتين'), findsOneWidget, reason: 'the card lists the options without repeating the provider');
+
+    await tester.tap(find.byKey(const ValueKey('service-provider-p1-photography')));
+    await tester.pumpAndSettle();
+    expect(find.text('مصورون منذ عشر سنوات'), findsOneWidget);
+    expect(find.text('محافظة مسقط'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('book-service-s2')), 200, scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
+    expect(find.byKey(const ValueKey('book-service-s1')), findsOneWidget);
+    expect(find.textContaining('قبل الموعد بـ3 أيام'), findsOneWidget);
+    await tester.scrollUntilVisible(find.textContaining('تصوير رائع'), 200, scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
+    expect(find.textContaining('سارة'), findsOneWidget);
+    state.dispose();
+  });
+
 }

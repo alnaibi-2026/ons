@@ -6,6 +6,7 @@ import 'api.dart';
 import 'app_state.dart';
 import 'format.dart';
 import 'legal_screen.dart';
+import 'refund_account.dart';
 import 'widgets.dart';
 
 class NotificationsTab extends StatefulWidget {
@@ -143,6 +144,16 @@ class AccountTab extends StatelessWidget {
         Card(
           child: Column(children: [
             ListTile(leading: const Icon(Icons.key_outlined), title: const Text('تغيير كلمة المرور'), onTap: () => actions.changePassword(context)),
+            if (PushSwitch.shown(state)) PushSwitch(state: state),
+            if (state.role == 'provider')
+              ListTile(
+                key: const Key('payout-account-row'),
+                leading: const Icon(Icons.account_balance_outlined),
+                title: const Text('الحساب البنكي لاستلام المستحقات'),
+                subtitle: Text(payoutAccountSummary(state)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openPayoutAccount(context, state),
+              ),
             ListTile(
               leading: const Icon(Icons.notifications_outlined),
               title: const Text('الإشعارات'),
@@ -166,6 +177,44 @@ class AccountTab extends StatelessWidget {
         const SizedBox(height: 12),
         const Text('أنس · الإصدار 1.0.0', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
       ],
+    );
+  }
+}
+
+/// Notifications outside the app: bookings, approvals, rejections and payments reach the phone even when Ons is closed.
+class PushSwitch extends StatefulWidget {
+  const PushSwitch({super.key, required this.state});
+
+  final AppState state;
+
+  static bool shown(AppState state) => !state.isGuest && text(state.config['oneSignalAppId']).isNotEmpty;
+
+  @override
+  State<PushSwitch> createState() => _PushSwitchState();
+}
+
+class _PushSwitchState extends State<PushSwitch> {
+  bool _busy = false;
+
+  Future<void> _change(bool value) async {
+    setState(() => _busy = true);
+    await widget.state.act(
+      () => widget.state.setPush(value),
+      success: value ? 'فُعّلت إشعارات الهاتف.' : 'أُوقفت إشعارات الهاتف. تبقى ظاهرة في صفحة الإشعارات.',
+    );
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final on = widget.state.pushEnabled;
+    return SwitchListTile(
+      key: const Key('push-switch'),
+      secondary: const Icon(Icons.notifications_active_outlined),
+      title: const Text('إشعارات الهاتف'),
+      subtitle: Text(on ? 'تصلك الحجوزات والموافقات والدفع ولو كان التطبيق مغلقًا' : 'متوقفة · فعّلها لتصلك التحديثات خارج التطبيق'),
+      value: on,
+      onChanged: _busy ? null : _change,
     );
   }
 }

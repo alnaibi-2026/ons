@@ -581,6 +581,21 @@ export function createSchema(db) {
     db.exec('ALTER TABLE venue_types ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1))');
   }
   const userColumnNames = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+  // Phone and browser notifications; each account can turn them off on every device at once.
+  if (!userColumnNames.has('push_enabled')) {
+    db.exec("ALTER TABLE users ADD COLUMN push_enabled INTEGER NOT NULL DEFAULT 1 CHECK (push_enabled IN (0,1))");
+  }
+  db.exec(`CREATE TABLE IF NOT EXISTS push_broadcasts(
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    recipients INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'sending' CHECK (status IN ('sending','sent','failed')),
+    error TEXT NOT NULL DEFAULT '',
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
   if (!userColumnNames.has('phone')) {
     db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
   }
@@ -633,6 +648,29 @@ export function createSchema(db) {
     iban TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
   )`);
+  // What customers read about a provider: a short introduction and the governorates they serve (none means all of Oman).
+  db.exec(`CREATE TABLE IF NOT EXISTS provider_profiles(
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    bio TEXT NOT NULL DEFAULT '',
+    governorates TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+  )`);
+  // A provider's new payout account waits here until an administrator approves it.
+  db.exec(`CREATE TABLE IF NOT EXISTS payout_account_requests(
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    bank_name TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    iban TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','cancelled')),
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT,
+    reviewed_by TEXT
+  )`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS payout_account_requests_pending
+    ON payout_account_requests(user_id) WHERE status='pending'`);
   if (!bookingColumnNames.has('payment_review_status')) {
     db.exec("ALTER TABLE bookings ADD COLUMN payment_review_status TEXT NOT NULL DEFAULT ''");
   }
@@ -668,10 +706,17 @@ export function createSchema(db) {
     ['bank_name', "TEXT NOT NULL DEFAULT ''"],
     ['bank_account_name', "TEXT NOT NULL DEFAULT ''"],
     ['bank_iban', "TEXT NOT NULL DEFAULT ''"],
+    ['bank_account_number', "TEXT NOT NULL DEFAULT ''"],
     ['setup_complete', 'INTEGER NOT NULL DEFAULT 1 CHECK (setup_complete IN (0, 1))'],
     ['instant_booking', 'INTEGER NOT NULL DEFAULT 0 CHECK (instant_booking IN (0, 1))'],
   ]) {
     if (!venueColumnNames.has(name)) db.exec(`ALTER TABLE venues ADD COLUMN ${name} ${definition}`);
+  }
+  // The owner's account number used to live only on the application. Copy it to the venue whose bank matches.
+  if (!venueColumnNames.has('bank_account_number')) {
+    db.exec(`UPDATE venues SET bank_account_number=COALESCE((SELECT a.bank_account_number FROM owner_applications a
+      WHERE a.user_id=venues.owner_id AND (a.bank_name=venues.bank_name OR (a.bank_iban<>'' AND a.bank_iban=venues.bank_iban))
+      ORDER BY a.created_at DESC LIMIT 1),'') WHERE owner_id IS NOT NULL`);
   }
   // Why the owner closed a day: an outside booking, maintenance, a private event...
   const blockedDateColumns = new Set(db.prepare('PRAGMA table_info(venue_unavailable_dates)').all().map((column) => column.name));

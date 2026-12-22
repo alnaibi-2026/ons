@@ -711,6 +711,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
           if (!guest) ...[
             _SettingsRow('المعلومات الشخصية', 'تعديل الاسم المرتبط بحسابك', icon: Icons.person_outline, onTap: () => account.editName(context)),
             _SettingsRow('تغيير كلمة المرور', 'حدّث كلمة المرور لحماية حسابك.', icon: Icons.key_outlined, onTap: () => account.changePassword(context)),
+            if (PushSwitch.shown(state)) PushSwitch(state: state),
             _SettingsRow(
               'حساب استرداد المبالغ',
               refundAccountOf(state) == null

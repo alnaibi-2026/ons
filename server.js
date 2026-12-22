@@ -22,7 +22,7 @@ import { loadPeriodReport } from './admin-report.js';
 import { SETTLEMENT_HOURS, createBookingLifecycle, ensureBookingLifecycleSchema } from './booking-lifecycle.js';
 import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-factor.js';
 import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
-import { createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
+import { AUDIENCES as PUSH_AUDIENCES, createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
 
 export { HttpError };
 
@@ -993,6 +993,28 @@ function persistNotification(db, userId, title, detail) {
   db.prepare('INSERT INTO notifications(id,user_id,title,detail,created_at) VALUES(?,?,?,?,?)').run(slugId('N'), userId, title.slice(0, 120), detail.slice(0, 500), now());
 }
 
+function providerProfileOf(db, userId) {
+  const row = db.prepare('SELECT bio,governorates,updated_at FROM provider_profiles WHERE user_id=?').get(userId);
+  return { bio: row?.bio || '', governorates: safeJson(row?.governorates, []) || [], updated_at: row?.updated_at || '' };
+}
+
+/** One entry per provider customers can book: who they are, where they work and how customers rated them. */
+function loadServiceProviders(db) {
+  return db.prepare(`SELECT u.id,u.name,COALESCE(pp.bio,'') AS bio,COALESCE(pp.governorates,'[]') AS governorates,
+      (SELECT AVG(r.rating) FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id WHERE b.provider_id=u.id AND r.status='approved') AS rating,
+      (SELECT COUNT(*) FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id WHERE b.provider_id=u.id AND r.status='approved') AS reviews,
+      (SELECT COUNT(*) FROM service_bookings b WHERE b.provider_id=u.id AND b.status='confirmed') AS bookings_count
+    FROM users u LEFT JOIN provider_profiles pp ON pp.user_id=u.id
+    WHERE u.active=1 AND EXISTS (SELECT 1 FROM provider_services s WHERE s.provider_id=u.id AND s.active=1)`).all()
+    .map((row) => ({
+      ...row,
+      governorates: safeJson(row.governorates, []) || [],
+      rating: row.rating === null ? 0 : Math.round(Number(row.rating) * 10) / 10,
+      reviews: Number(row.reviews),
+      bookings_count: Number(row.bookings_count),
+    }));
+}
+
 function createOwnerVenueDraft(db, application, createdAt = now()) {
   if (db.prepare('SELECT 1 FROM venues WHERE owner_id=? LIMIT 1').get(application.user_id)) return null;
   const media = db.prepare(`SELECT id,name,path,mime_type,size,created_at FROM owner_application_media
@@ -1004,14 +1026,15 @@ function createOwnerVenueDraft(db, application, createdAt = now()) {
   db.prepare(`INSERT INTO venues(
     id,venue_number,license_number,governorate,name,city,area,capacity,price,packages,latitude,longitude,
     type,features,market_code,owner_id,status,image_path,setup_complete,bank_name,bank_account_name,bank_iban,created_at,updated_at,
-    policy_answers,cancellation_policy,cancellation_days
-  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    policy_answers,cancellation_policy,cancellation_days,bank_account_number
+  ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     venueId, nextVenueNumber(db), application.license_number, application.governorate,
     application.venue_name_ar, application.city, application.village, 1, 1, '[]',
     application.latitude, application.longitude, application.property_type, JSON.stringify(features),
     'OM', application.user_id, 'review', media[0]?.path || null, 0,
     application.bank_name, application.account_holder_english, application.bank_iban, createdAt, createdAt,
     JSON.stringify(policy.answers || {}), cancellation.policy, cancellation.days,
+    String(application.bank_account_number || '').replace(/[\s-]+/g, ''),
   );
   const insertMedia = db.prepare(`INSERT INTO venue_media(id,venue_id,kind,name,path,mime_type,size,created_at)
     VALUES(?,?,'image',?,?,?,?,?)`);
@@ -1189,7 +1212,7 @@ const VENUE_EDIT_FIELDS = [
   'cancellation_policy', 'cancellation_days', 'booking_start', 'booking_end',
   'packages', 'latitude', 'longitude', 'features', 'policies', 'offer_title',
   'offer_description', 'offer_expires_at', 'bank_name', 'bank_account_name', 'bank_iban',
-  'image_path', 'setup_complete', 'policy_answers',
+  'bank_account_number', 'image_path', 'setup_complete', 'policy_answers',
 ];
 
 function venueEditSnapshot(db, venue) {
@@ -1248,6 +1271,21 @@ function beginVenueUpload(db, venueId, user) {
   });
 }
 
+const VENUE_BANK_FIELDS = ['bank_name', 'bank_account_name', 'bank_iban', 'bank_account_number'];
+
+/** Whether a pending venue edit changes where the owner is paid. */
+function venueBankChanged(edit) {
+  return VENUE_BANK_FIELDS.some((key) => (edit.draft.fields[key] ?? '') !== (edit.base.fields[key] ?? edit.draft.fields[key] ?? ''));
+}
+
+/** A bank account number: digits only, or empty when the venue is paid by IBAN. */
+function venueAccountNumber(value, fallback) {
+  if (value === undefined) return fallback;
+  const number = String(value || '').trim().replace(/[\s-]+/g, '');
+  httpErrorIf(Boolean(number) && !/^\d{6,20}$/.test(number), 400, 'رقم الحساب البنكي يتكون من 6 إلى 20 رقمًا.', 'invalid_account_number');
+  return number;
+}
+
 function ownerNeedsVenueEdit(db, user, venue) {
   return user.role === 'owner' && (venue.status !== 'review' || Boolean(loadVenueEdit(db, venue.id)));
 }
@@ -1267,8 +1305,7 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
   const ownerFilter = user.role === 'admin' ? 'WHERE v.owner_id IS NOT NULL' : 'WHERE v.owner_id=?';
   const ownerArgs = user.role === 'admin' ? [] : [user.id];
   return db.prepare(`SELECT v.id AS venue_id,v.name AS venue,v.owner_id,u.name AS owner,
-      v.bank_name,v.bank_account_name,v.bank_iban,m.currency_code AS currency,
-      COALESCE((SELECT a.bank_account_number FROM owner_applications a WHERE a.user_id=v.owner_id ORDER BY a.created_at DESC LIMIT 1),'') AS bank_account_number,
+      v.bank_name,v.bank_account_name,v.bank_iban,v.bank_account_number,m.currency_code AS currency,
       COALESCE((SELECT SUM(p.amount) FROM owner_payouts p
         WHERE p.venue_id=v.id AND p.owner_id=v.owner_id),0) AS transferred
     FROM venues v JOIN users u ON u.id=v.owner_id JOIN markets m ON m.code=v.market_code
@@ -1455,6 +1492,7 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
       delete venue.bank_account_name;
       delete venue.bank_iban;
     }
+    if (user.role === 'customer') delete venue.bank_account_number;
     return {
       ...venue,
       // Attachments hold the municipal licence: only the venue's owner and the admin see them.
@@ -1652,6 +1690,15 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
             FROM provider_portfolio_media m JOIN users u ON u.id=m.provider_id
             WHERE m.status='approved' AND u.active=1 ORDER BY m.created_at DESC`).all()
         : [],
+    providerProfile: user.role === 'provider' ? providerProfileOf(db, user.id) : undefined,
+    serviceProviders: user.role === 'customer' ? loadServiceProviders(db) : undefined,
+    serviceReviews: user.role === 'customer'
+      ? db.prepare(`SELECT r.booking_id AS id,b.provider_id,b.service_name,r.rating,r.message,r.created_at,u.name AS customer
+          FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id JOIN users u ON u.id=b.customer_id
+          JOIN users p ON p.id=b.provider_id
+          WHERE r.status='approved' AND p.active=1 ORDER BY r.created_at DESC LIMIT 600`).all()
+        .map((review) => ({ ...review, customer: String(review.customer || '').trim().split(/\s+/)[0] || 'عميل' }))
+      : undefined,
     serviceReviewModeration: user.role === 'admin'
       ? db.prepare(`SELECT r.*,b.service_id,b.service_name,b.provider_id,u.name AS customer_name,p.name AS provider_name
           FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id
@@ -1901,13 +1948,14 @@ export async function createRiwaqApp({
     return sendEmailOtp({ identifier, code, purpose, fetchImpl: globalThis.fetch });
   });
 
-  async function sendOneSignalPush(userId, title, detail) {
+  /** OneSignal refuses a message without English text, so the Arabic text stands in for it. */
+  async function sendOneSignalPush(userIds, title, detail) {
     const body = {
       app_id: oneSignalAppId,
-      include_aliases: { external_id: [userId] },
+      include_aliases: { external_id: Array.isArray(userIds) ? userIds : [userIds] },
       target_channel: 'push',
-      headings: { ar: title },
-      contents: { ar: detail },
+      headings: { ar: title, en: title },
+      contents: { ar: detail, en: detail },
     };
     if (oneSignalConfig.publicUrl) body.url = oneSignalConfig.publicUrl;
     const response = await oneSignalFetch('https://api.onesignal.com/notifications', {
@@ -1924,6 +1972,7 @@ export async function createRiwaqApp({
     persistNotification(dbConnection, userId, title, detail);
     if (email) lifecycle.queueEmail(userId, title, detail);
     if (!oneSignalEnabled) return;
+    if (dbConnection.prepare('SELECT push_enabled FROM users WHERE id=?').get(userId)?.push_enabled === 0) return;
     queueMicrotask(() => {
       void sendOneSignalPush(userId, title.slice(0, 120), detail.slice(0, 500))
         .catch((error) => log(`OneSignal push failed for user ${userId}: ${error.message}`));
@@ -1972,6 +2021,29 @@ export async function createRiwaqApp({
     saveCover: (dataUrl) => packages.saveImage(dataUrl, { label: 'صورة المقال', maxBytes: 5 * 1024 * 1024, missingCode: 'invalid_cover', invalidCode: 'invalid_cover' }),
   });
   const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
+  /** Active accounts in a group, or picked by name, that have not turned phone notifications off. */
+  const pushAudience = (key, chosenIds = null) => db.prepare(`SELECT u.id FROM users u
+    WHERE u.active=1 AND u.role<>'admin' AND u.push_enabled=1 AND ${chosenIds ? 'u.id IN (SELECT value FROM json_each(?))' : PUSH_AUDIENCES[key]}`)
+    .all(...(chosenIds ? [JSON.stringify(chosenIds)] : []));
+  const providerPayoutAccountOf = (userId) => db.prepare(`SELECT bank_name,account_holder_english AS account_name,
+    bank_account_number AS account_number,bank_iban AS iban FROM provider_applications WHERE user_id=? AND status='approved'`).get(userId) || null;
+  const pendingPayoutRequestOf = (userId) => db.prepare(`SELECT id,bank_name,account_name,account_number,iban,created_at
+    FROM payout_account_requests WHERE user_id=? AND status='pending'`).get(userId) || null;
+  const lastPayoutRequestOf = (userId) => db.prepare(`SELECT status,reason,reviewed_at FROM payout_account_requests
+    WHERE user_id=? AND status IN ('approved','rejected') ORDER BY reviewed_at DESC,rowid DESC LIMIT 1`).get(userId) || null;
+  const maskAccount = (number) => (String(number).length > 4 ? `•••• ${String(number).slice(-4)}` : String(number));
+  const validatePayoutAccount = (body) => {
+    const accountNumber = String(body.account_number || '').trim().replace(/[\s-]+/g, '');
+    httpErrorIf(!/^\d{6,20}$/.test(accountNumber), 400, 'رقم الحساب البنكي يتكون من 6 إلى 20 رقمًا.', 'invalid_account_number');
+    const iban = String(body.iban || '').trim().replace(/\s+/g, '').toUpperCase();
+    httpErrorIf(iban && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(iban), 400, 'رقم الآيبان غير صالح.', 'invalid_iban');
+    return {
+      bank_name: validateText(body.bank_name, 'اسم البنك', { min: 2, max: 120 }),
+      account_name: validateText(body.account_name, 'اسم صاحب الحساب', { min: 2, max: 120 }),
+      account_number: accountNumber,
+      iban,
+    };
+  };
   const refundAccountOf = (userId) => db.prepare('SELECT bank_name,account_name,account_number,iban,updated_at FROM customer_refund_accounts WHERE user_id=?').get(userId) || null;
   const limitCodes = createCodeLimiter(getNow, HttpError);
   const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
@@ -2741,6 +2813,131 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { refund_account: refundAccountOf(user.id) });
     }
 
+    if (method === 'PUT' && pathname === '/api/provider/profile') {
+      requireRole(user, ['provider']);
+      const body = await readJson(req);
+      const bio = validateText(body.bio ?? '', 'النبذة', { min: 0, max: 600 });
+      httpErrorIf(!Array.isArray(body.governorates) || body.governorates.length > Object.keys(OMAN_GOVERNORATES).length
+        || body.governorates.some((item) => !Object.hasOwn(OMAN_GOVERNORATES, String(item))),
+      400, 'اختر المحافظات من القائمة.', 'invalid_governorate');
+      const governorates = Object.keys(OMAN_GOVERNORATES).filter((item) => body.governorates.includes(item));
+      db.prepare(`INSERT INTO provider_profiles(user_id,bio,governorates,updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET bio=excluded.bio,governorates=excluded.governorates,updated_at=excluded.updated_at`)
+        .run(user.id, bio, JSON.stringify(governorates), getNow().toISOString());
+      saveAudit(db, user.id, 'تحديث ملف مقدم الخدمة للعملاء');
+      return jsonResponse(res, 200, { profile: providerProfileOf(db, user.id) });
+    }
+
+    if (method === 'PUT' && pathname === '/api/account/push') {
+      httpErrorIf(user.is_guest, 403, 'سجّل الدخول لتفعيل الإشعارات.', 'guest_account');
+      const body = await readJson(req);
+      httpErrorIf(typeof body.enabled !== 'boolean', 400, 'اختر تفعيل الإشعارات أو إيقافها.', 'invalid_push_setting');
+      db.prepare('UPDATE users SET push_enabled=? WHERE id=?').run(body.enabled ? 1 : 0, user.id);
+      saveAudit(db, user.id, body.enabled ? 'تفعيل إشعارات الهاتف' : 'إيقاف إشعارات الهاتف');
+      return jsonResponse(res, 200, { push_enabled: body.enabled });
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/push/broadcast') {
+      requireRole(user, ['admin']);
+      httpErrorIf(!oneSignalEnabled, 409, 'أضف مفاتيح OneSignal في إعدادات الاستضافة أولًا.', 'push_not_configured');
+      const body = await readJson(req);
+      const title = validateText(body.title, 'عنوان الإشعار', { min: 2, max: 80 });
+      const message = validateText(body.message, 'نص الإشعار', { min: 2, max: 300 });
+      const chosen = Array.isArray(body.user_ids) ? [...new Set(body.user_ids.map(String))] : null;
+      httpErrorIf(chosen && (!chosen.length || chosen.length > 500), 400, 'اختر من حساب واحد إلى 500 حساب.', 'invalid_recipients');
+      httpErrorIf(!chosen && !Object.hasOwn(PUSH_AUDIENCES, String(body.audience)), 400, 'اختر من يصلهم الإشعار.', 'invalid_audience');
+      const recipients = pushAudience(body.audience, chosen);
+      httpErrorIf(!recipients.length, 409, 'لا يوجد بين المختارين حساب نشط مفعّل للإشعارات.', 'empty_audience');
+      const createdAt = getNow().toISOString();
+      httpErrorIf(Boolean(db.prepare('SELECT 1 FROM push_broadcasts WHERE title=? AND message=? AND created_at>?')
+        .get(title, message, new Date(getNow().getTime() - 60_000).toISOString())),
+      409, 'أُرسل هذا الإشعار قبل لحظات.', 'duplicate_broadcast');
+      const id = slugId('PUSH');
+      dbTransaction(db, () => {
+        db.prepare('INSERT INTO push_broadcasts(id,title,message,audience,recipients,created_by,created_at) VALUES(?,?,?,?,?,?,?)')
+          .run(id, title, message, chosen ? 'chosen' : body.audience, recipients.length, user.id, createdAt);
+        for (const recipient of recipients) persistNotification(db, recipient.id, title, message);
+        saveAudit(db, user.id, `إشعار هاتف «${title}» إلى ${recipients.length} مستلم`);
+      });
+      void (async () => {
+        try {
+          for (let index = 0; index < recipients.length; index += 2000) {
+            await sendOneSignalPush(recipients.slice(index, index + 2000).map((item) => item.id), title, message);
+          }
+          db.prepare("UPDATE push_broadcasts SET status='sent' WHERE id=?").run(id);
+        } catch (failure) {
+          log(`OneSignal broadcast ${id} failed: ${failure.message}`);
+          db.prepare("UPDATE push_broadcasts SET status='failed',error=? WHERE id=?").run(String(failure.message).slice(0, 200), id);
+        }
+      })();
+      return jsonResponse(res, 201, { id, recipients: recipients.length, left_out: chosen ? chosen.length - recipients.length : 0 });
+    }
+
+    if (pathname === '/api/provider/payout-account' && ['GET', 'PUT', 'DELETE'].includes(method)) {
+      requireRole(user, ['provider']);
+      const current = providerPayoutAccountOf(user.id);
+      httpErrorIf(!current, 409, 'لا يوجد طلب تسجيل مقبول لمقدم الخدمة.', 'provider_application_missing');
+      if (method === 'PUT') {
+        const account = validatePayoutAccount(await readJson(req));
+        httpErrorIf(['bank_name', 'account_name', 'account_number', 'iban'].every((key) => account[key] === current[key]),
+          400, 'هذا هو حسابك الحالي نفسه.', 'payout_account_unchanged');
+        dbTransaction(db, () => {
+          db.prepare("UPDATE payout_account_requests SET status='cancelled',reviewed_at=? WHERE user_id=? AND status='pending'")
+            .run(getNow().toISOString(), user.id);
+          db.prepare(`INSERT INTO payout_account_requests(id,user_id,bank_name,account_name,account_number,iban,status,created_at)
+            VALUES(?,?,?,?,?,?,'pending',?)`).run(slugId('PAYACC'), user.id, account.bank_name, account.account_name,
+            account.account_number, account.iban, getNow().toISOString());
+          notifyAdmins(db, 'طلب تغيير الحساب البنكي لمقدم خدمة', user.name);
+          saveAudit(db, user.id, 'طلب تغيير الحساب البنكي لاستلام المستحقات');
+        });
+      } else if (method === 'DELETE') {
+        db.prepare("UPDATE payout_account_requests SET status='cancelled',reviewed_at=? WHERE user_id=? AND status='pending'")
+          .run(getNow().toISOString(), user.id);
+        saveAudit(db, user.id, 'إلغاء طلب تغيير الحساب البنكي');
+      }
+      return jsonResponse(res, 200, { payout_account: providerPayoutAccountOf(user.id), request: pendingPayoutRequestOf(user.id), last: lastPayoutRequestOf(user.id) });
+    }
+
+    let payoutRequestMatch = pathname.match(/^\/api\/admin\/payout-account-requests\/([A-Za-z0-9_-]+)\/(approve|reject)$/);
+    if (method === 'POST' && payoutRequestMatch) {
+      requireRole(user, ['admin']);
+      const [, requestId, action] = payoutRequestMatch;
+      const body = await readJson(req);
+      const reason = action === 'reject' ? validateText(body.reason, 'سبب الرفض', { min: 2, max: 300 }) : '';
+      dbTransaction(db, () => {
+        const request = db.prepare("SELECT * FROM payout_account_requests WHERE id=? AND status='pending'").get(requestId);
+        httpErrorIf(!request, 409, 'لم يعد الطلب بانتظار المراجعة.', 'payout_request_changed');
+        if (action === 'approve') {
+          db.prepare(`UPDATE provider_applications SET bank_name=?,account_holder_english=?,bank_account_number=?,bank_iban=?
+            WHERE user_id=?`).run(request.bank_name, request.account_name, request.account_number, request.iban, request.user_id);
+          createNotification(db, request.user_id, 'تم اعتماد حسابك البنكي الجديد', `${request.bank_name} · ${maskAccount(request.account_number)}`, '', { email: true });
+        } else {
+          createNotification(db, request.user_id, 'رُفض طلب تغيير الحساب البنكي', reason, '', { email: true });
+        }
+        db.prepare('UPDATE payout_account_requests SET status=?,reason=?,reviewed_at=?,reviewed_by=? WHERE id=?')
+          .run(action === 'approve' ? 'approved' : 'rejected', reason, getNow().toISOString(), user.id, request.id);
+        saveAudit(db, user.id, `${action === 'approve' ? 'اعتماد' : 'رفض'} تغيير الحساب البنكي لمقدم خدمة`);
+      });
+      return jsonResponse(res, 200, { ok: true });
+    }
+
+    payoutRequestMatch = pathname.match(/^\/api\/admin\/provider-payout-account\/([A-Za-z0-9_-]+)$/);
+    if (method === 'PUT' && payoutRequestMatch) {
+      requireRole(user, ['admin']);
+      const providerId = payoutRequestMatch[1];
+      httpErrorIf(!providerPayoutAccountOf(providerId), 404, 'لم يُعثر على مقدم الخدمة.', 'not_found');
+      const account = validatePayoutAccount(await readJson(req));
+      dbTransaction(db, () => {
+        db.prepare(`UPDATE provider_applications SET bank_name=?,account_holder_english=?,bank_account_number=?,bank_iban=?
+          WHERE user_id=?`).run(account.bank_name, account.account_name, account.account_number, account.iban, providerId);
+        db.prepare("UPDATE payout_account_requests SET status='cancelled',reviewed_at=?,reviewed_by=? WHERE user_id=? AND status='pending'")
+          .run(getNow().toISOString(), user.id, providerId);
+        createNotification(db, providerId, 'حدّثت الإدارة حسابك البنكي لاستلام المستحقات', `${account.bank_name} · ${maskAccount(account.account_number)}`, '', { email: true });
+        saveAudit(db, user.id, 'تعديل الحساب البنكي لمقدم خدمة');
+      });
+      return jsonResponse(res, 200, { payout_account: providerPayoutAccountOf(providerId) });
+    }
+
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const roles = user.is_guest ? ['customer'] : userRoles(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role);
       const loaded = loadBootstrap(db, user, getNow(), livePayments);
@@ -2751,12 +2948,27 @@ export async function createRiwaqApp({
         ...content.bootstrap(user),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         version: loadDataVersion(db, user),
-        user: { ...user, roles, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
+        pushAdmin: user.role === 'admin' ? {
+          configured: oneSignalEnabled,
+          audiences: Object.fromEntries(Object.keys(PUSH_AUDIENCES).map((key) => [key, pushAudience(key).length])),
+          broadcasts: db.prepare('SELECT id,title,message,audience,recipients,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC LIMIT 20').all(),
+        } : undefined,
+        user: { ...user, roles, push_enabled: user.is_guest ? false : db.prepare('SELECT push_enabled FROM users WHERE id=?').get(user.id)?.push_enabled !== 0, whatsapp_offers: !user.is_guest && user.role !== 'admin' ? whatsapp.optedIn(user.id) : undefined },
         paymentMode: livePayments ? 'live' : 'sandbox',
         thawaniCheckout: settings[thawaniSetting],
         thawaniPayments: user.role === 'admin' ? thawani.payments() : undefined,
         refundAccount: user.role === 'customer' && !user.is_guest ? refundAccountOf(user.id) : undefined,
         payoutHoldDays: user.is_guest ? undefined : settings.payout_hold_days,
+        payoutAccount: user.role === 'provider' ? providerPayoutAccountOf(user.id) : undefined,
+        payoutAccountRequest: user.role === 'provider' ? pendingPayoutRequestOf(user.id) : undefined,
+        payoutAccountLast: user.role === 'provider' ? lastPayoutRequestOf(user.id) : undefined,
+        payoutAccountRequests: user.role === 'admin'
+          ? db.prepare(`SELECT r.id,r.user_id,u.name AS provider,r.bank_name,r.account_name,r.account_number,r.iban,r.created_at,
+              a.bank_name AS current_bank_name,a.account_holder_english AS current_account_name,
+              a.bank_account_number AS current_account_number,a.bank_iban AS current_iban
+            FROM payout_account_requests r JOIN users u ON u.id=r.user_id LEFT JOIN provider_applications a ON a.user_id=r.user_id
+            WHERE r.status='pending' ORDER BY r.created_at`).all()
+          : undefined,
         refundAccounts: user.role === 'admin'
           ? db.prepare('SELECT user_id,bank_name,account_name,account_number,iban,updated_at FROM customer_refund_accounts').all()
           : undefined,
@@ -3097,6 +3309,8 @@ export async function createRiwaqApp({
       400, 'اختر نوعًا من أنواع خدماتك المحددة.', 'invalid_provider_category');
       const name = validateText(body.name, 'اسم الخدمة', { min: 2, max: 100 });
       const description = validateText(body.description ?? '', 'وصف الخدمة', { min: 0, max: 500 });
+      httpErrorIf(body.category === 'wedding_cars' && !(String(body.vehicle_type ?? '').trim() && String(body.decoration_package ?? '').trim()),
+        400, 'أدخل نوع السيارة وباقة الزينة لخدمات السيارات.', 'vehicle_details_required');
       const vehicleType = body.category === 'wedding_cars'
         ? validateText(body.vehicle_type, 'نوع السيارة', { min: 1, max: 100 }) : '';
       const decorationPackage = body.category === 'wedding_cars'
@@ -3531,6 +3745,9 @@ export async function createRiwaqApp({
       400, 'اختر نوعًا من تخصصات مقدم الخدمة المحددة.', 'invalid_provider_category');
       const name = validateText(body.name ?? existing?.name, 'اسم الخدمة', { min: 2, max: 100 });
       const description = validateText(body.description ?? existing?.description ?? '', 'وصف الخدمة', { min: 0, max: 500 });
+      httpErrorIf(category === 'wedding_cars' && !(String(body.vehicle_type ?? existing?.vehicle_type ?? '').trim()
+        && String(body.decoration_package ?? existing?.decoration_package ?? '').trim()),
+      400, 'أدخل نوع السيارة وباقة الزينة لخدمات السيارات.', 'vehicle_details_required');
       const vehicleType = category === 'wedding_cars'
         ? validateText(body.vehicle_type ?? existing?.vehicle_type ?? '', 'نوع السيارة', { min: 1, max: 100 }) : '';
       const decorationPackage = category === 'wedding_cars'
@@ -4289,6 +4506,7 @@ export async function createRiwaqApp({
       const bankAccountName = typeof body.bank_account_name === 'string' ? validateText(body.bank_account_name, 'اسم صاحب الحساب', { min: 2, max: 120 }) : '';
       const bankIban = typeof body.bank_iban === 'string' ? body.bank_iban.trim().replace(/\s+/g, '').toUpperCase() : '';
       httpErrorIf(Boolean(bankIban) && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(bankIban), 400, 'رقم IBAN غير صالح.', 'invalid_iban');
+      const bankAccountNumber = venueAccountNumber(body.bank_account_number, '');
       if (user.role === 'owner') {
         httpErrorIf(!bankName || !bankAccountName || !bankIban, 400, 'بيانات البنك والحساب مطلوبة لصاحب القاعه.', 'bank_details_required');
       }
@@ -4301,12 +4519,12 @@ export async function createRiwaqApp({
       const status = user.role === 'admin'
         ? (body.status === 'inactive' ? 'inactive' : 'active')
         : settings.auto_approve_venues ? 'active' : 'review';
-      db.prepare(`INSERT INTO venues(id,venue_number,license_number,governorate,name,city,area,capacity,price,deposit,cancellation_policy,cancellation_days,booking_start,booking_end,packages,latitude,longitude,type,features,policies,change_policy,installment_details,market_code,owner_id,status,is_featured,offer_title,offer_description,offer_expires_at,bank_name,bank_account_name,bank_iban,created_at,updated_at,policy_answers)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      db.prepare(`INSERT INTO venues(id,venue_number,license_number,governorate,name,city,area,capacity,price,deposit,cancellation_policy,cancellation_days,booking_start,booking_end,packages,latitude,longitude,type,features,policies,change_policy,installment_details,market_code,owner_id,status,is_featured,offer_title,offer_description,offer_expires_at,bank_name,bank_account_name,bank_iban,created_at,updated_at,policy_answers,bank_account_number)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id, nextVenueNumber(db), licenseNumber, governorate, name, city, area, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, type, JSON.stringify(features), policies, changePolicy, installmentDetails, market.code,
         user.role === 'owner' ? user.id : null, status, promotion.isFeatured ? 1 : 0, promotion.offerTitle,
         promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, getNow().toISOString(), getNow().toISOString(),
-        JSON.stringify(policyAnswers.answers),
+        JSON.stringify(policyAnswers.answers), bankAccountNumber,
       );
       saveAudit(db, user.id, `تسجيل قاعة «${name}»`);
       notifyAdmins(db, 'طلب قاعة جديد', `${name} · ${city}`, 'notify_admin_new_venue');
@@ -4375,6 +4593,7 @@ export async function createRiwaqApp({
         ? venue.bank_iban
         : String(body.bank_iban).trim().replace(/\s+/g, '').toUpperCase();
       httpErrorIf(Boolean(bankIban) && !/^[A-Z]{2}[A-Z0-9]{13,32}$/.test(bankIban), 400, 'رقم IBAN غير صالح.', 'invalid_iban');
+      const bankAccountNumber = venueAccountNumber(body.bank_account_number, venue.bank_account_number || '');
       if (user.role === 'owner') {
         httpErrorIf(!bankName || !bankAccountName || !bankIban, 400, 'بيانات البنك والحساب مطلوبة لصاحب القاعه.', 'bank_details_required');
       }
@@ -4416,15 +4635,16 @@ export async function createRiwaqApp({
           booking_start: bookingTimes.start, booking_end: bookingTimes.end, packages,
           latitude: coordinates.latitude, longitude: coordinates.longitude, features, policies, policy_answers: policyAnswers,
           offer_title: promotion.offerTitle, offer_description: promotion.offerDescription, offer_expires_at: promotion.offerExpiresAt,
-          bank_name: bankName, bank_account_name: bankAccountName, bank_iban: bankIban, setup_complete: Boolean(setupComplete),
+          bank_name: bankName, bank_account_name: bankAccountName, bank_iban: bankIban, bank_account_number: bankAccountNumber,
+          setup_complete: Boolean(setupComplete),
         }));
         saveAudit(db, user.id, `تعديل بيانات قاعة «${name}» بانتظار الإرسال`);
         return jsonResponse(res, 200, { venue: venueEditView(venue, edit), edit_revision: edit.revision });
       }
       db.prepare(`UPDATE venues SET license_number=?,governorate=?,name=?,city=?,area=?,type=?,capacity=?,price=?,deposit=?,cancellation_policy=?,cancellation_days=?,booking_start=?,booking_end=?,packages=?,latitude=?,longitude=?,features=?,policies=?,change_policy=?,installment_details=?,owner_id=?,status=?,setup_complete=?,
-        is_featured=?,offer_title=?,offer_description=?,offer_expires_at=?,bank_name=?,bank_account_name=?,bank_iban=?,policy_answers=?,updated_at=? WHERE id=?`)
+        is_featured=?,offer_title=?,offer_description=?,offer_expires_at=?,bank_name=?,bank_account_name=?,bank_iban=?,bank_account_number=?,policy_answers=?,updated_at=? WHERE id=?`)
         .run(licenseNumber, location.governorate, name, location.city, area, type, capacity, startingPrice, deposit, cancellation.policy, cancellation.days, bookingTimes.start, bookingTimes.end, JSON.stringify(packages), coordinates.latitude, coordinates.longitude, JSON.stringify(features), policies, changePolicy, installmentDetails, ownerId, status, setupComplete,
-          promotion.isFeatured ? 1 : 0, promotion.offerTitle, promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, JSON.stringify(policyAnswers), getNow().toISOString(), venue.id);
+          promotion.isFeatured ? 1 : 0, promotion.offerTitle, promotion.offerDescription, promotion.offerExpiresAt, bankName, bankAccountName, bankIban, bankAccountNumber, JSON.stringify(policyAnswers), getNow().toISOString(), venue.id);
       if (user.role === 'owner') syncOwnerApplicationVenueMedia(db, venue.id);
       saveAudit(db, user.id, `تحديث قاعة «${name}»`);
       return jsonResponse(res, 200, { venue: venueFromRow(db.prepare('SELECT * FROM venues WHERE id=?').get(venue.id)) });
@@ -4450,7 +4670,7 @@ export async function createRiwaqApp({
           httpErrorIf(Boolean(db.prepare('SELECT 1 FROM venue_edit_uploads WHERE venue_id=?').get(venue.id)),
             409, 'انتظر اكتمال رفع الملفات قبل إرسال التعديلات.', 'venue_upload_in_progress');
           db.prepare("UPDATE venue_edit_drafts SET status='pending',updated_at=? WHERE venue_id=?").run(getNow().toISOString(), venue.id);
-          notifyAdmins(db, 'تعديلات قاعة للمراجعة', venue.name);
+          notifyAdmins(db, venueBankChanged(edit) ? 'تغيير الحساب البنكي لقاعة للمراجعة' : 'تعديلات قاعة للمراجعة', venue.name);
           saveAudit(db, user.id, `إرسال تعديلات قاعة «${venue.name}» للمراجعة`);
         } else if (action === 'discard') {
           db.prepare('DELETE FROM venue_edit_uploads WHERE venue_id=?').run(venue.id);
@@ -4462,6 +4682,8 @@ export async function createRiwaqApp({
             // Drafts saved before policy answers existed have none; treat them as unchanged.
             if (edit.base.fields.policy_answers === undefined) edit.base.fields.policy_answers = venue.policy_answers;
             if (edit.draft.fields.policy_answers === undefined) edit.draft.fields.policy_answers = venue.policy_answers;
+            if (edit.base.fields.bank_account_number === undefined) edit.base.fields.bank_account_number = venue.bank_account_number;
+            if (edit.draft.fields.bank_account_number === undefined) edit.draft.fields.bank_account_number = venue.bank_account_number;
             httpErrorIf(JSON.stringify(venueEditSnapshot(db, venue)) !== JSON.stringify(edit.base), 409,
               'تغيرت بيانات القاعة المنشورة منذ إرسال التعديلات. ارفض الطلب واطلب من المالك إعادة إرساله.', 'venue_edit_conflict');
             const values = VENUE_EDIT_FIELDS.map((key) => {
@@ -4488,7 +4710,7 @@ export async function createRiwaqApp({
                 .run(oldPath, edit.owner_id);
             }
             syncOwnerApplicationVenueMedia(db, venue.id);
-            createNotification(db, edit.owner_id, 'تم اعتماد تعديلات القاعة', venue.name);
+            createNotification(db, edit.owner_id, venueBankChanged(edit) ? 'تم اعتماد تعديلات القاعة وحسابها البنكي' : 'تم اعتماد تعديلات القاعة', venue.name);
           } else {
             if (db.prepare('SELECT 1 FROM users WHERE id=?').get(edit.owner_id)) {
               createNotification(db, edit.owner_id, 'رُفضت تعديلات القاعة', `${venue.name} · ${reason}`);

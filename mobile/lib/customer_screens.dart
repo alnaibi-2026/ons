@@ -10,7 +10,7 @@ import 'customer_pages.dart';
 import 'venue_detail.dart';
 import 'format.dart';
 import 'map_view.dart';
-import 'provider_extras.dart';
+import 'service_directory.dart';
 import 'widgets.dart';
 
 /// Guests can look around; booking and favourites need an account, as on the website.
@@ -711,62 +711,199 @@ class ServicesTab extends StatefulWidget {
 }
 
 class _ServicesTabState extends State<ServicesTab> {
-  String _category = '';
-  DateTimeRange? _dates;
-  Set<String> _busyProviders = {};
+  final ServiceFilters _filters = ServiceFilters();
+
+  AppState get state => widget.state;
 
   /// Keeps only providers free on at least one day of the range, as the website's date filter does.
-  Future<void> _pickDates() async {
+  Future<DateTimeRange?> _pickDates(DateTimeRange? current) async {
     final now = DateTime.now();
-    final picked = await showDateRangePicker(
+    return showDateRangePicker(
       context: context,
       firstDate: now,
       lastDate: now.add(const Duration(days: 730)),
-      initialDateRange: _dates,
+      initialDateRange: current,
     );
-    if (picked == null) return;
+  }
+
+  Future<void> _applyDates(DateTimeRange? dates) async {
+    if (dates == null) {
+      setState(() {
+        _filters.dates = null;
+        _filters.busyProviders = {};
+      });
+      return;
+    }
     try {
-      final result = await widget.state.api.get(
-          '/api/service-availability?from=${isoDate(picked.start)}&to=${isoDate(picked.end)}');
+      final result = await state.api.get('/api/service-availability?from=${isoDate(dates.start)}&to=${isoDate(dates.end)}');
       if (!mounted) return;
       setState(() {
-        _dates = picked;
-        _busyProviders = (result['unavailableProviderIds'] as List? ?? const []).map((id) => '$id').toSet();
+        _filters.dates = dates;
+        _filters.busyProviders = (result['unavailableProviderIds'] as List? ?? const []).map((id) => '$id').toSet();
       });
     } on ApiError catch (failure) {
-      widget.state.onMessage?.call(failure.message, error: true);
+      state.onMessage?.call(failure.message, error: true);
     }
+  }
+
+  Future<void> _openFilters() async {
+    final governorates = omanGovernorates(state);
+    var governorate = _filters.governorate, sort = _filters.sort;
+    var dates = _filters.dates;
+    final minPrice = TextEditingController(text: _filters.minPrice), maxPrice = TextEditingController(text: _filters.maxPrice);
+    final apply = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('خيارات البحث', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('service-governorate'),
+                isExpanded: true,
+                initialValue: governorates.contains(governorate) ? governorate : '',
+                decoration: InputDecoration(labelText: tr('المحافظة')),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('كل المحافظات')),
+                  for (final name in governorates) DropdownMenuItem(value: name, child: Text(name)),
+                ],
+                onChanged: (value) => setSheet(() => governorate = value ?? ''),
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('service-min-price'),
+                    controller: minPrice,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: tr('السعر من'), hintText: tr('أي سعر')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('service-max-price'),
+                    controller: maxPrice,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: tr('السعر إلى'), hintText: tr('أي سعر')),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('service-sort'),
+                isExpanded: true,
+                initialValue: sort,
+                decoration: InputDecoration(labelText: tr('الترتيب')),
+                items: [for (final entry in serviceSorts.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+                onChanged: (value) => setSheet(() => sort = value ?? ''),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                key: const ValueKey('service-dates'),
+                onPressed: () async {
+                  final picked = await _pickDates(dates);
+                  if (picked != null) setSheet(() => dates = picked);
+                },
+                icon: const Icon(Icons.date_range_outlined, size: 18),
+                label: Text(dates == null ? tr('المتاح في تاريخ معيّن') : '${isoDate(dates!.start)} – ${isoDate(dates!.end)}'),
+              ),
+              if (dates != null) TextButton(onPressed: () => setSheet(() => dates = null), child: const Text('إزالة التاريخ')),
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => setSheet(() {
+                      governorate = '';
+                      sort = '';
+                      dates = null;
+                      minPrice.clear();
+                      maxPrice.clear();
+                    }),
+                    child: const Text('مسح الفلاتر'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    key: const ValueKey('service-filters-apply'),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('عرض النتائج'),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (apply != true || !mounted) return;
+    final min = minPrice.text.trim(), max = maxPrice.text.trim();
+    final low = double.tryParse(min), high = double.tryParse(max);
+    if ((min.isNotEmpty && (low == null || low < 0)) || (max.isNotEmpty && (high == null || high < 0)) || (low != null && high != null && low > high)) {
+      state.onMessage?.call('أدخل نطاق سعر صالحًا.', error: true);
+      return;
+    }
+    setState(() {
+      _filters.governorate = governorate;
+      _filters.sort = sort;
+      _filters.minPrice = min;
+      _filters.maxPrice = max;
+    });
+    if (dates != _filters.dates) await _applyDates(dates);
   }
 
   @override
   Widget build(BuildContext context) {
-    final state = widget.state;
     final venueBooking = widget.venueBooking;
-    final services = state.services
-        .where((service) => _category.isEmpty || service['category'] == _category)
-        .where((service) => _dates == null || !_busyProviders.contains(text(service['provider_id'])))
-        .toList();
+    final services = _filters.apply(state);
+    final categories = providerCategories.keys.where((key) => _filters.category.isEmpty || _filters.category == key).toList();
+    final filtered = _filters.active > 0 || _filters.query.isNotEmpty;
     return RefreshIndicator(
       onRefresh: state.reload,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Wrap(spacing: 8, children: [
-            ChoiceChip(label: const Text('الكل'), selected: _category.isEmpty, onSelected: (_) => setState(() => _category = '')),
-            for (final entry in providerCategories.entries)
-              ChoiceChip(label: Text(entry.value), selected: _category == entry.key, onSelected: (_) => setState(() => _category = entry.key)),
-          ]),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            OutlinedButton.icon(
-              key: const ValueKey('service-dates'),
-              onPressed: _pickDates,
-              icon: const Icon(Icons.date_range_outlined, size: 18),
-              label: Text(_dates == null ? tr('المتاح في تاريخ معيّن') : '${isoDate(_dates!.start)} – ${isoDate(_dates!.end)}'),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('service-query'),
+                decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: tr('اسم مقدم الخدمة أو الخدمة')),
+                onChanged: (value) => setState(() => _filters.query = value),
+              ),
             ),
-            if (_dates != null)
-              TextButton(onPressed: () => setState(() => _dates = null), child: const Text('إزالة التاريخ')),
+            const SizedBox(width: 8),
+            Badge(
+              isLabelVisible: _filters.active > 0,
+              label: Text('${_filters.active}'),
+              child: IconButton.filledTonal(
+                key: const ValueKey('service-filters'),
+                tooltip: tr('خيارات البحث'),
+                onPressed: _openFilters,
+                icon: const Icon(Icons.tune_rounded),
+              ),
+            ),
           ]),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              ChoiceChip(label: const Text('كل الخدمات'), selected: _filters.category.isEmpty, onSelected: (_) => setState(() => _filters.category = '')),
+              for (final entry in providerCategories.entries)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 8),
+                  child: ChoiceChip(
+                    label: Text(entry.value),
+                    selected: _filters.category == entry.key,
+                    onSelected: (_) => setState(() => _filters.category = entry.key),
+                  ),
+                ),
+            ]),
+          ),
           if (venueBooking != null)
             Card(
               color: goldSoft,
@@ -777,32 +914,48 @@ class _ServicesTabState extends State<ServicesTab> {
                 subtitle: Text(text(venueBooking['date']), textDirection: TextDirection.ltr, textAlign: TextAlign.right),
               ),
             ),
-          const SizedBox(height: 12),
-          if (services.isEmpty) const EmptyState('لا توجد خدمات متاحة الآن', icon: Icons.room_service_outlined),
-          for (final service in services)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Card(
-                clipBehavior: Clip.antiAlias,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                ListTile(
-                  contentPadding: const EdgeInsets.all(14),
-                  title: Text(text(service['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${categoryLabel(service['category'])} · ${service['provider_name']}\n${service['start']} – ${service['end']}'),
-                  isThreeLine: true,
-                  trailing: Text(money(service['price']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
-                  onTap: service['booking_enabled'] == false
-                      ? () => showMessage(context, 'حجز الخدمات متوقف مؤقتًا.', error: true)
-                      : () async {
-                          if (!await requireAccount(context, state) || !context.mounted) return;
-                          await Navigator.push(context,
-                              MaterialPageRoute(builder: (_) => BookServicePage(state: state, service: service, venueBookingId: text(venueBooking?['id']))));
-                        },
-                ),
-                Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 12), child: ServicePortfolioStrip(state: state, service: service)),
-                ]),
-              ),
-            ),
+          const SizedBox(height: 8),
+          if (state.services.isEmpty) const EmptyState('لا توجد خدمات متاحة الآن', icon: Icons.room_service_outlined),
+          if (state.services.isNotEmpty)
+            for (final category in categories) ...[
+              Builder(builder: (context) {
+                final options = services.where((service) => service['category'] == category).toList();
+                final providers = <String>[];
+                for (final service in options) {
+                  final id = text(service['provider_id']);
+                  if (!providers.contains(id)) providers.add(id);
+                }
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 8),
+                    child: Row(children: [
+                      Expanded(child: Text(categoryLabel(category), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+                      Text(providers.isEmpty ? '' : '${providers.length} ${tr('مقدم خدمة')}', style: const TextStyle(color: muted)),
+                    ]),
+                  ),
+                  if (providers.isEmpty)
+                    Text(
+                      _filters.dates != null
+                          ? tr('لا يوجد مقدمو خدمة متاحون ضمن الفترة المحددة.')
+                          : filtered
+                              ? tr('لا توجد نتائج بهذه المواصفات.')
+                              : tr('لا توجد عروض متاحة حاليًا لهذا النوع.'),
+                      style: const TextStyle(color: muted),
+                    ),
+                  for (final id in providers)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: ServiceProviderCard(
+                        state: state,
+                        providerId: id,
+                        category: category,
+                        options: options.where((service) => text(service['provider_id']) == id).toList(),
+                        venueBookingId: text(venueBooking?['id']),
+                      ),
+                    ),
+                ]);
+              }),
+            ],
         ],
       ),
     );

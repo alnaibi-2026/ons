@@ -69,7 +69,7 @@ export const TEMPLATE_PURPOSES = {
 /** Templates the administrator sends by hand, to a group or to chosen accounts. */
 export const MANUAL_PURPOSES = Object.keys(TEMPLATE_PURPOSES).filter((purpose) => !TEMPLATE_PURPOSES[purpose].automatic);
 /** Who is in each group. Every account is also a customer; owners and providers count by any of their roles. */
-const AUDIENCES = {
+export const AUDIENCES = {
   customers: "u.role='customer'",
   owners: "(u.role='owner' OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='owner'))",
   providers: "(u.role='provider' OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role='provider'))",

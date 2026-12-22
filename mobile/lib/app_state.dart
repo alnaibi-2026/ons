@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'format.dart';
+import 'push.dart';
 
 /// Holds the signed-in user and the data the server returns for their role.
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
@@ -134,6 +135,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       config = await api.get('/api/public-config');
     } catch (_) {}
+    await PushService.setup(text(config['oneSignalAppId']));
     if (api.hasSession) {
       try {
         await reload();
@@ -164,6 +166,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       applyCategoryTypes(result['providerCategoryTypes']);
       user = Map<String, dynamic>.from(result['user'] as Map);
       _version = text(result['version']);
+      unawaited(_linkPhone());
       error = null;
       _startPolling();
     } on ApiError catch (failure) {
@@ -179,6 +182,37 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool get pushEnabled => !isGuest && user?['push_enabled'] != false;
+  bool get pushAvailable => PushService.available && !isGuest;
+
+  /// Links the phone after sign-in and asks for permission once, the first time.
+  Future<void> _linkPhone() async {
+    if (!PushService.available || isGuest || !pushEnabled) return;
+    await PushService.signIn(text(user?['id']), appLanguage);
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool('ons_push_asked') == true) return;
+      await preferences.setBool('ons_push_asked', true);
+      await PushService.enable();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Turns phone notifications on or off for the account on every device.
+  Future<void> setPush(bool enabled) async {
+    if (enabled) {
+      final granted = await PushService.enable();
+      await PushService.signIn(text(user?['id']), appLanguage);
+      if (!granted) {
+        onMessage?.call('اسمح لتطبيق أنس بالإشعارات من إعدادات الهاتف لتصلك.', error: true);
+      }
+    }
+    await api.put('/api/account/push', {'enabled': enabled});
+    if (!enabled) await PushService.disable();
+    user = {...?user, 'push_enabled': enabled};
+    notifyListeners();
+  }
+
   Future<void> switchRole(String next) async {
     page = '';
     final result = await api.post('/api/auth/role', {'role': next});
@@ -192,6 +226,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       await api.post('/api/auth/logout');
     } catch (_) {}
     await api.clear();
+    await PushService.signOut();
     _signedOut();
   }
 

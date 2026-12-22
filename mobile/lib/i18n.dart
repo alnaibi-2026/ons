@@ -7,6 +7,8 @@ import 'i18n_en.dart';
 /// Templates for strings built with values, matched after the exact dictionary.
 final List<(RegExp, String)> _patterns = [
   (RegExp(r'^(\d+) غير مقروءة$'), r'$1 unread'),
+  (RegExp(r'^رُفض آخر طلب تغيير: (.+)$'), r'Your last change request was declined: $1'),
+  (RegExp(r'^يُسترد المبلغ عند الإلغاء قبل الموعد بـ(\d+) أيام على الأقل\.$'), r'Refunded if cancelled at least $1 days before.'),
   (RegExp(r'^تصبح المستحقات قابلة للتحويل بعد يومين من انتهاء المناسبة إذا لم يعترض العميل\.$'), 'Dues become payable 2 days after the event ends if the customer does not object.'),
   (RegExp(r'^تصبح المستحقات قابلة للتحويل بعد (\d+) (?:أيام|يومًا) من انتهاء المناسبة إذا لم يعترض العميل\.$'), r'Dues become payable $1 days after the event ends if the customer does not object.'),
   (RegExp(r'^الإشعارات، (\d+) غير مقروءة$'), r'Notifications, $1 unread'),

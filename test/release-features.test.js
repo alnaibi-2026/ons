@@ -883,3 +883,195 @@ test('the payout hold is set by the administrator, and one bank batch records ev
   assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND title='سُجل تحويل مستحقاتك'").get(f.owner.id).n, 1);
   assert.equal((await batch([{ kind: 'venue', id: f.venue.id, amount: 1 }], 'BM-BATCH-2')).body.code, 'payout_amount_exceeds_balance');
 });
+
+test('an owner\'s new bank account waits for the administrator before payouts use it', async (t) => {
+  const f = await setup(t);
+  const owner = await f.register('owner@example.test', 'owner');
+  const customer = await f.register('customer@example.test', 'customer');
+  const venue = f.app.db.prepare("SELECT id FROM venues WHERE status='active' LIMIT 1").get();
+  f.app.db.prepare("UPDATE venues SET owner_id=?,bank_name='بنك ظفار',bank_account_name='Old Holder',bank_iban='OM12TEST000000000000000001',bank_account_number='111111111' WHERE id=?")
+    .run(owner.id, venue.id);
+  const balanceRow = async () => (await f.admin('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id);
+  const change = { bank_name: 'بنك مسقط', bank_account_name: 'New Holder', bank_iban: 'OM12BMCT0000000123456789', bank_account_number: '0301 2345 6789' };
+  assert.equal((await owner.request(`/api/venues/${venue.id}`, { ...change, bank_account_number: '12ab' }, 'PATCH')).body.code, 'invalid_account_number');
+  const staged = await owner.request(`/api/venues/${venue.id}`, change, 'PATCH');
+  assert.equal(staged.status, 200, JSON.stringify(staged.body));
+  assert.equal(staged.body.venue.bank_account_number, '030123456789');
+  assert.equal((await balanceRow()).bank_account_number, '111111111', 'payouts keep the approved account');
+  assert.equal((await balanceRow()).bank_name, 'بنك ظفار');
+  assert.equal((await owner.request(`/api/venues/${venue.id}/edit/submit`, { revision: staged.body.edit_revision })).status, 200);
+  const adminId = f.app.db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get().id;
+  const titles = (id) => f.app.db.prepare('SELECT title FROM notifications WHERE user_id=?').all(id).map((item) => item.title);
+  assert.ok(titles(adminId).includes('تغيير الحساب البنكي لقاعة للمراجعة'));
+  const pending = f.app.db.prepare('SELECT revision FROM venue_edit_drafts WHERE venue_id=?').get(venue.id);
+  assert.equal((await f.admin(`/api/venues/${venue.id}/edit/approve`, { revision: pending.revision })).status, 200);
+  const approved = await balanceRow();
+  assert.deepEqual([approved.bank_name, approved.bank_account_name, approved.bank_account_number], ['بنك مسقط', 'New Holder', '030123456789']);
+  assert.ok(titles(owner.id).includes('تم اعتماد تعديلات القاعة وحسابها البنكي'));
+  const seen = (await customer.request('/api/bootstrap')).body.venues.find((item) => item.id === venue.id);
+  assert.equal(seen.bank_account_number, undefined);
+});
+
+test('a provider\'s new payout account waits for the administrator, who can also edit it', async (t) => {
+  const f = await setup(t);
+  const provider = await f.register('provider@example.test', 'provider');
+  const other = await f.register('provider2@example.test', 'provider');
+  const route = '/api/provider/payout-account';
+  assert.equal((await provider.request(route)).body.code, 'provider_application_missing');
+  f.app.db.prepare(`INSERT INTO provider_applications(id,user_id,provider_full_name,phone,service_type,bank_name,bank_account_number,
+    bank_alias,bank_iban,account_holder_english,has_commercial_record,status,created_at)
+    VALUES('PA-1',?,'مقدم','91234567','photography','بنك ظفار','222222222','alias','','Old Holder',0,'approved','2030-01-01')`).run(provider.id);
+  const current = () => ({ ...f.app.db.prepare('SELECT bank_name,bank_account_number,account_holder_english FROM provider_applications WHERE user_id=?').get(provider.id) });
+  const account = { bank_name: 'بنك مسقط', account_name: 'New Holder', account_number: '0301 2345 6789', iban: '' };
+  assert.equal((await provider.request(route, { ...account, account_number: 'x1' }, 'PUT')).body.code, 'invalid_account_number');
+  assert.equal((await provider.request(route, { bank_name: 'بنك ظفار', account_name: 'Old Holder', account_number: '222222222' }, 'PUT')).body.code, 'payout_account_unchanged');
+  assert.equal((await other.request(route, account, 'PUT')).status, 409);
+  const asked = await provider.request(route, account, 'PUT');
+  assert.equal(asked.status, 200, JSON.stringify(asked.body));
+  assert.equal(asked.body.request.account_number, '030123456789');
+  assert.equal(current().bank_name, 'بنك ظفار', 'nothing changes before approval');
+  assert.equal((await provider.request(route, { ...account, account_number: '0301234567890' }, 'PUT')).status, 200);
+  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM payout_account_requests WHERE status='pending'").get().n, 1, 'a new request replaces the old one');
+  const listed = (await f.admin('/api/bootstrap')).body.payoutAccountRequests;
+  assert.deepEqual(listed.map((item) => [item.user_id, item.account_number, item.current_account_number]), [[provider.id, '0301234567890', '222222222']]);
+  assert.equal((await provider.request('/api/bootstrap')).body.payoutAccountRequests, undefined);
+  const review = (action, body = {}, request = f.admin) => request(`/api/admin/payout-account-requests/${listed[0].id}/${action}`, body);
+  assert.equal((await review('approve', {}, provider.request)).status, 403);
+  assert.equal((await review('reject')).status, 400, 'a rejection needs a reason');
+  assert.equal((await review('approve')).status, 200);
+  assert.deepEqual(current(), { bank_name: 'بنك مسقط', bank_account_number: '0301234567890', account_holder_english: 'New Holder' });
+  assert.equal((await review('approve')).status, 409);
+  const boot = (await provider.request('/api/bootstrap')).body;
+  assert.equal(boot.payoutAccount.account_number, '0301234567890');
+  assert.equal(boot.payoutAccountRequest, null);
+  assert.equal(boot.payoutAccountLast.status, 'approved');
+
+  await provider.request(route, { ...account, bank_name: 'بنك صحار' }, 'PUT');
+  const second = (await f.admin('/api/bootstrap')).body.payoutAccountRequests[0];
+  assert.equal((await f.admin(`/api/admin/payout-account-requests/${second.id}/reject`, { reason: 'الاسم لا يطابق' })).status, 200);
+  assert.equal(current().bank_name, 'بنك مسقط');
+  assert.equal((await provider.request('/api/bootstrap')).body.payoutAccountLast.reason, 'الاسم لا يطابق');
+
+  await provider.request(route, { ...account, bank_name: 'بنك صحار' }, 'PUT');
+  assert.equal((await provider.request(route, undefined, 'DELETE')).body.request, null);
+  const edited = await f.admin(`/api/admin/provider-payout-account/${provider.id}`, { ...account, account_name: 'Admin Fixed' }, 'PUT');
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(current().account_holder_english, 'Admin Fixed');
+  assert.equal((await provider.request(`/api/admin/provider-payout-account/${provider.id}`, account, 'PUT')).status, 403);
+});
+
+test('phone notifications reach only accounts that keep them on, and the administrator can send one to a group', async (t) => {
+  const pushes = [];
+  const f = await setup(t, {
+    oneSignalConfig: { appId: '12345678-1234-1234-1234-123456789abc', apiKey: 'onesignal-test-key' },
+    oneSignalFetch: async (url, request) => { pushes.push(JSON.parse(request.body)); return new Response('{}', { status: 200 }); },
+  });
+  const customer = await f.register('customer@example.test', 'customer');
+  const quiet = await f.register('quiet@example.test', 'customer');
+  const owner = await f.register('owner@example.test', 'owner');
+  assert.equal((await customer.request('/api/bootstrap')).body.user.push_enabled, true);
+  assert.equal((await quiet.request('/api/account/push', { enabled: 'no' }, 'PUT')).body.code, 'invalid_push_setting');
+  assert.equal((await quiet.request('/api/account/push', { enabled: false }, 'PUT')).body.push_enabled, false);
+  assert.equal((await quiet.request('/api/bootstrap')).body.user.push_enabled, false);
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 50); });
+
+  const send = (body, request = f.admin) => request('/api/admin/push/broadcast', body);
+  assert.equal((await send({ title: 'عرض', message: 'خصم', audience: 'customers' }, customer.request)).status, 403);
+  assert.equal((await send({ title: 'عرض', message: 'خصم', audience: 'nobody' })).body.code, 'invalid_audience');
+  assert.equal((await send({ title: '', message: 'خصم', audience: 'customers' })).status, 400);
+  const sent = await send({ title: 'عرض الشتاء', message: 'خصم على حجوزات ديسمبر', audience: 'customers' });
+  assert.equal(sent.status, 201, JSON.stringify(sent.body));
+  await settle();
+  const customerIds = f.app.db.prepare("SELECT id FROM users WHERE role='customer' AND active=1 AND push_enabled=1").all().map((item) => item.id);
+  assert.equal(sent.body.recipients, customerIds.length);
+  const broadcast = pushes.at(-1);
+  assert.deepEqual(new Set(broadcast.include_aliases.external_id), new Set(customerIds));
+  assert.ok(!broadcast.include_aliases.external_id.includes(quiet.id), 'an account that turned notifications off is skipped');
+  assert.ok(!broadcast.include_aliases.external_id.includes(owner.id));
+  assert.deepEqual(broadcast.headings, { ar: 'عرض الشتاء', en: 'عرض الشتاء' });
+  const inbox = (await customer.request('/api/bootstrap')).body.notifications.map((item) => item.title);
+  assert.ok(inbox.includes('عرض الشتاء'), 'it also lands in the in-app notifications');
+  assert.equal((await send({ title: 'عرض الشتاء', message: 'خصم على حجوزات ديسمبر', audience: 'customers' })).body.code, 'duplicate_broadcast');
+  const admin = (await f.admin('/api/bootstrap')).body.pushAdmin;
+  assert.equal(admin.configured, true);
+  assert.equal(admin.broadcasts[0].status, 'sent');
+  assert.equal(admin.audiences.customers, customerIds.length);
+
+  const chosen = await send({ title: 'تنبيه', message: 'حدّث بيانات القاعة', user_ids: [owner.id, quiet.id] });
+  assert.deepEqual([chosen.body.recipients, chosen.body.left_out], [1, 1]);
+  await settle();
+  assert.deepEqual(pushes.at(-1).include_aliases.external_id, [owner.id]);
+
+  // Everyday notices (bookings, approvals, payouts) follow the same choice.
+  const provider = await f.register('provider@example.test', 'provider');
+  f.app.db.prepare(`INSERT INTO provider_applications(id,user_id,provider_full_name,phone,service_type,bank_name,bank_account_number,
+    bank_alias,bank_iban,account_holder_english,has_commercial_record,status,created_at)
+    VALUES('PA-1',?,'مقدم','91234567','photography','بنك ظفار','222222222','alias','','Holder',0,'approved','2030-01-01')`).run(provider.id);
+  const notify = async (number) => {
+    const before = pushes.length;
+    assert.equal((await f.admin(`/api/admin/provider-payout-account/${provider.id}`,
+      { bank_name: 'بنك مسقط', account_name: 'Holder', account_number: number }, 'PUT')).status, 200);
+    await settle();
+    return pushes.slice(before).filter((push) => push.include_aliases.external_id.includes(provider.id)).length;
+  };
+  assert.equal(await notify('333333333'), 1);
+  await provider.request('/api/account/push', { enabled: false }, 'PUT');
+  assert.equal(await notify('444444444'), 0);
+  assert.ok((await provider.request('/api/bootstrap')).body.notifications.length > 1, 'the in-app notice is still kept');
+});
+
+test('the administrator is told when phone notifications are not set up', async (t) => {
+  const f = await setup(t);
+  assert.equal((await f.admin('/api/admin/push/broadcast', { title: 'عرض', message: 'خصم', audience: 'all' })).body.code, 'push_not_configured');
+  assert.equal((await f.admin('/api/bootstrap')).body.pushAdmin.configured, false);
+});
+
+test('wedding car services need the car and the decoration package, from the provider or the administrator', async (t) => {
+  const f = await setup(t);
+  const provider = await f.register('cars@example.test', 'provider');
+  assert.equal((await provider.request('/api/provider/categories', { categories: ['wedding_cars'] }, 'PUT')).status, 200);
+  const service = { category: 'wedding_cars', name: 'سيارة العرس', description: '', price: 120, start: '17:00', end: '22:00', cancellation_policy: 'non_refundable', cancellation_days: 1, active: true };
+  const missing = await f.admin(`/api/admin/providers/${provider.id}/services`, service);
+  assert.equal(missing.body.code, 'vehicle_details_required');
+  assert.match(missing.body.error, /نوع السيارة وباقة الزينة/);
+  assert.equal((await provider.request('/api/provider/services', service)).body.code, 'vehicle_details_required');
+  const saved = await f.admin(`/api/admin/providers/${provider.id}/services`, { ...service, vehicle_type: 'مرسيدس', decoration_package: 'ورد أبيض' });
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  const id = f.app.db.prepare("SELECT id FROM provider_services WHERE name='سيارة العرس'").get().id;
+  const edited = await f.admin(`/api/admin/providers/${provider.id}/services/${id}`, { ...service, price: 150 }, 'PATCH');
+  assert.equal(edited.status, 200, 'an edit keeps the saved car details');
+});
+
+test('customers see each provider with an introduction, the governorates served and approved reviews', async (t) => {
+  const f = await setup(t);
+  const provider = await f.register('studio@example.test', 'provider');
+  const customer = await f.register('customer@example.test', 'customer');
+  assert.equal((await provider.request('/api/provider/categories', { categories: ['photography'] }, 'PUT')).status, 200);
+  const service = { category: 'photography', name: 'تصوير الحفل', description: '', price: 80, start: '17:00', end: '20:00', cancellation_policy: 'non_refundable', cancellation_days: 1, active: true };
+  assert.equal((await f.admin(`/api/admin/providers/${provider.id}/services`, service)).status, 201);
+  const save = (body, request = provider.request) => request('/api/provider/profile', body, 'PUT');
+  assert.equal((await save({ bio: 'x', governorates: ['المريخ'] })).body.code, 'invalid_governorate');
+  assert.equal((await save({ bio: 'x'.repeat(601), governorates: [] })).status, 400);
+  assert.equal((await save({ bio: 'x', governorates: [] }, customer.request)).status, 403);
+  const saved = await save({ bio: 'مصور حفلات منذ عشر سنوات', governorates: ['محافظة ظفار', 'محافظة مسقط', 'محافظة مسقط'] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.profile.governorates, ['محافظة مسقط', 'محافظة ظفار']);
+  assert.equal((await provider.request('/api/bootstrap')).body.providerProfile.bio, 'مصور حفلات منذ عشر سنوات');
+
+  const db = f.app.db;
+  const serviceId = db.prepare('SELECT id FROM provider_services WHERE provider_id=?').get(provider.id).id;
+  for (const [id, status, rating, date] of [['SB-1', 'approved', 5, '2030-01-02'], ['SB-2', 'pending', 1, '2030-01-05']]) {
+    db.prepare(`INSERT INTO service_bookings(id,service_id,provider_id,customer_id,service_name,category,date,price,commission_rate,start,end,status,payment_status,
+      cancellation_policy,cancellation_days,created_at,updated_at) VALUES(?,?,?,?,?,'photography',?,?,10,?,?,'confirmed','paid','non_refundable',1,?,?)`)
+      .run(id, serviceId, provider.id, customer.id, 'تصوير الحفل', date, 80, '17:00', '20:00', '2030-01-01', '2030-01-01');
+    db.prepare("INSERT INTO service_reviews(booking_id,rating,message,status,created_at) VALUES(?,?,?,?,'2030-01-03')").run(id, rating, `رأي ${id}`, status);
+  }
+  const boot = (await customer.request('/api/bootstrap')).body;
+  const listed = boot.serviceProviders.find((item) => item.id === provider.id);
+  assert.deepEqual([listed.bio, listed.governorates, listed.rating, listed.reviews, listed.bookings_count],
+    ['مصور حفلات منذ عشر سنوات', ['محافظة مسقط', 'محافظة ظفار'], 5, 1, 2]);
+  const reviews = boot.serviceReviews.filter((item) => item.provider_id === provider.id);
+  assert.deepEqual(reviews.map((item) => item.message), ['رأي SB-1'], 'only approved reviews are shown');
+  assert.equal(reviews[0].customer, 'حساب', 'only the first name of the customer');
+  assert.equal((await provider.request('/api/bootstrap')).body.serviceProviders, undefined);
+});

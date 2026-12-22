@@ -256,6 +256,23 @@ const ENGLISH = {
   'لا توجد رسائل.': 'No messages.', 'إعلان جديد': 'New ad', 'العنوان': 'Title', 'الموضع': 'Placement',
   'الفترة': 'Period', 'متوقف': 'Paused', 'متوقفة': 'Paused', 'لا توجد إعلانات.': 'No ads.',
   'تسجيل تحويل': 'Record payout', 'أرصدة أصحاب القاعات': 'Venue owner balances',
+  'إشعارات الهاتف': 'Phone notifications', 'نوع السيارة': 'Car type', 'باقة الزينة': 'Decoration package', 'الربط': 'Connection', 'OneSignal مربوط': 'OneSignal connected', 'إرسال إشعار': 'Send notification',
+  'تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.': 'Notifications reach the mobile app and the browser even when Ons is closed, for everyone who turned them on and has not turned them off.',
+  'تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.': 'Booking, approval, rejection, payment and payout notices go out automatically. You can also send one by hand here.',
+  'لربط OneSignal:': 'To connect OneSignal:',
+  'أنشئ تطبيقًا في OneSignal وفعّل منصة Android (ارفع ملف حساب الخدمة من Firebase) ومنصة Web بنطاق الموقع.': 'Create an app in OneSignal, enable Android (upload the Firebase service account file) and Web with the site domain.',
+  'يقرأ التطبيق المعرّف من الموقع تلقائيًا، فلا يحتاج إلى نسخة جديدة.': 'The app reads the ID from the site, so it needs no new version.',
+  'آخر الإشعارات اليدوية': 'Recent manual notifications', 'الإشعار': 'Notification', 'لم تُرسل إشعارات يدوية بعد.': 'No manual notifications yet.',
+  'إرسال إشعار للهاتف': 'Send a phone notification', 'العنوان (حتى 80 حرفًا)': 'Title (up to 80 characters)', 'النص (حتى 300 حرف)': 'Text (up to 300 characters)',
+  'المجموعة (من لم يوقف الإشعارات)': 'Group (accounts with notifications on)', 'يظهر الإشعار أيضًا في صفحة الإشعارات داخل حساب كل مستلم.': 'It also appears on each recipient\'s notifications page.',
+  'جارٍ الإرسال': 'Sending', 'أُرسل': 'Sent', 'تعذر الإرسال': 'Failed',
+  'رقم الحساب البنكي': 'Bank account number', 'تعديل الحساب': 'Edit account',
+  'طلبات تغيير الحساب البنكي لمقدمي الخدمات': 'Provider bank account change requests',
+  'لا تُستخدم الحسابات الجديدة في التحويلات حتى تعتمدها. تأكد من صاحب الحساب قبل الموافقة.': 'New accounts are not used for payouts until you approve them. Check the account holder before approving.',
+  'مقدم الخدمة': 'Provider', 'الحساب الحالي': 'Current account', 'الحساب المطلوب': 'Requested account', 'تاريخ الطلب': 'Requested on',
+  'رفض طلب تغيير الحساب البنكي': 'Reject the bank account change', 'سبب الرفض (يصل لمقدم الخدمة)': 'Reason (sent to the provider)',
+  'IBAN (اختياري)': 'IBAN (optional)',
+  'يغيّر هذا الطلب الحساب البنكي الذي تُحوَّل إليه مستحقات القاعة. تأكد من صاحب القاعة قبل الاعتماد.': 'This request changes the bank account the venue is paid into. Check with the venue owner before approving.',
   'أرصدة مقدمي الخدمات': 'Service provider balances', 'آخر التحويلات': 'Recent payouts',
   'القاعة والمالك': 'Venue & owner', 'المستحق': 'Earned', 'المحوَّل': 'Transferred', 'المتبقي': 'Remaining',
   'الصافي': 'Net', 'الجهة': 'Recipient', 'المبلغ': 'Amount', 'المرجع': 'Reference',
@@ -427,7 +444,7 @@ const PAGE_GROUPS = [
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
   ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['blog', 'المدونة']]],
-  ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب والقوالب'], ['settings', 'إعدادات النظام']]],
+  ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
 
@@ -440,6 +457,7 @@ const ICONS = {
   ads: '<path d="M4 10v4h4l8 5V5L8 10zM20 9v6"/>',
   payouts: '<path d="M4 8h15l-4-4M20 16H5l4 4"/>',
   packages: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
+  push: '<path d="M6 9a6 6 0 0 1 12 0c0 6 3 7 3 7H3s3-1 3-7M10 20a2 2 0 0 0 4 0"/>',
   whatsapp: '<path d="M4 20l1.5-4.5A8 8 0 1 1 8.5 18.5zM9 9c0 3 3 6 6 6l1-1.5-2-1-1 1c-1-.5-2-1.5-2.5-2.5l1-1-1-2z"/>',
   payments: '<path d="M3 6h18v13H3zM3 10h18M7 15h4"/>',
   commissions: '<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
@@ -816,7 +834,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, home, faqs, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -1288,6 +1306,7 @@ function ownerApplicationDetails(application) {
         ['البنك', venue.bank_name],
         ['اسم صاحب الحساب', venue.bank_account_name],
         ['IBAN', venue.bank_iban],
+        ['رقم الحساب', venue.bank_account_number],
       ];
       const venueMedia = venue.media || [];
       const images = [
@@ -1535,6 +1554,100 @@ function whatsappTemplateCard(t, w) {
   </article>`;
 }
 
+const PUSH_STATUS = { sending: ['جارٍ الإرسال', 'warn'], sent: ['أُرسل', 'ok'], failed: ['تعذر الإرسال', 'bad'] };
+
+/** Phone notifications through OneSignal: they reach the app and the browser even when Ons is closed. */
+function push() {
+  const p = state.data.pushAdmin || {};
+  const rows = (p.broadcasts || []).map((b) => {
+    const [label, tone] = PUSH_STATUS[b.status] || [b.status, ''];
+    return `<tr><td>${h(String(b.created_at).slice(0, 16).replace('T', ' '))}</td><td><b>${h(b.title)}</b><small>${h(b.message)}</small></td>
+      <td>${h(AUDIENCE_LABELS[b.audience] || b.audience)}</td><td>${h(b.recipients)}</td><td>${pill(label, tone)}${b.error ? `<small>${h(b.error)}</small>` : ''}</td></tr>`;
+  });
+  const setup = p.configured
+    ? `<p>${pill('OneSignal مربوط', 'ok')} تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.</p>
+      <p>تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.</p>
+      <p>${btn('إرسال إشعار', 'push-broadcast', {}, 'primary')}</p>`
+    : `<p>${pill('غير مربوط', 'warn')} لربط OneSignal:</p>
+      <ol><li>أنشئ تطبيقًا في OneSignal وفعّل منصة Android (ارفع ملف حساب الخدمة من Firebase) ومنصة Web بنطاق الموقع.</li>
+      <li>أضف في إعدادات الاستضافة المتغيرين <bdi>ONESIGNAL_APP_ID</bdi> و <bdi>ONESIGNAL_REST_API_KEY</bdi>، ثم أعد تشغيل الموقع.</li>
+      <li>يقرأ التطبيق المعرّف من الموقع تلقائيًا، فلا يحتاج إلى نسخة جديدة.</li></ol>`;
+  return `${head('إشعارات الهاتف')}${panel('الربط', setup)}
+    ${panel('آخر الإشعارات اليدوية', table(['الوقت', 'الإشعار', 'إلى', 'المستلمون', 'الحالة'], rows, 'لم تُرسل إشعارات يدوية بعد.'))}`;
+}
+
+function pushBroadcastDialog() {
+  const counts = state.data.pushAdmin?.audiences || {};
+  const people = (state.data.users || []).filter((u) => u.role !== 'admin' && u.active);
+  const groups = Object.entries(AUDIENCE_LABELS).filter(([key]) => key !== 'chosen');
+  openDialog({
+    title: 'إرسال إشعار للهاتف',
+    submit: 'إرسال',
+    body: `${field({ name: 'title', label: 'العنوان (حتى 80 حرفًا)', required: true })}
+      ${field({ name: 'message', label: 'النص (حتى 300 حرف)', type: 'textarea', rows: 3, required: true })}
+      <fieldset class="field"><span>إلى من؟</span>
+        <label><input type="radio" name="target" value="group" checked /> مجموعة كاملة</label>
+        <label><input type="radio" name="target" value="chosen" /> حسابات أختارها بالاسم</label></fieldset>
+      <div data-target="group">${field({ name: 'audience', label: 'المجموعة (من لم يوقف الإشعارات)', options: groups.map(([key, label]) => [key, `${label} (${counts[key] ?? 0})`]) })}</div>
+      <div data-target="chosen" hidden>
+        <label class="field"><span>ابحث بالاسم أو البريد أو الهاتف</span><input type="search" data-people-search /></label>
+        <p class="list-note"><span data-people-count>لم تختر أحدًا بعد.</span></p>
+        <div class="people-picker">${people.map((u) => {
+          const roles = (u.roles || [u.role]).filter((role) => role !== 'customer' || u.role === 'customer').map((role) => ROLES[role] || role).join('، ');
+          return `<label class="people-row" data-search="${h(`${u.name} ${u.email} ${u.phone || ''}`.toLowerCase())}">
+            <input type="checkbox" name="user_ids" value="${h(u.id)}" />
+            <span><b>${h(u.name)}</b><small>${h(roles)} · <bdi>${h(u.phone || u.email)}</bdi></small></span></label>`;
+        }).join('')}</div></div>
+      <p class="list-note"><span>يظهر الإشعار أيضًا في صفحة الإشعارات داخل حساب كل مستلم.</span></p>`,
+    onOpen: (form) => {
+      const sync = () => {
+        const target = form.querySelector('[name="target"]:checked').value;
+        for (const part of form.querySelectorAll('[data-target]')) part.hidden = part.dataset.target !== target;
+      };
+      for (const radio of form.querySelectorAll('[name="target"]')) radio.addEventListener('change', sync);
+      form.querySelector('[data-people-search]').addEventListener('input', (event) => {
+        const q = event.target.value.trim().toLowerCase();
+        for (const row of form.querySelectorAll('.people-row')) row.hidden = Boolean(q) && !row.dataset.search.includes(q);
+      });
+      form.querySelector('.people-picker').addEventListener('change', () => {
+        const count = form.querySelectorAll('[name="user_ids"]:checked').length;
+        form.querySelector('[data-people-count]').textContent = count ? `اخترت ${count} حساب.` : 'لم تختر أحدًا بعد.';
+      });
+    },
+    onSubmit: async (data) => {
+      const chosen = data.get('target') === 'chosen';
+      const ids = data.getAll('user_ids').map(String);
+      if (chosen && !ids.length) throw new Error('اختر حسابًا واحدًا على الأقل.');
+      const text = (name) => String(data.get(name) || '').trim();
+      const result = await post('/api/admin/push/broadcast', {
+        title: text('title'), message: text('message'), ...(chosen ? { user_ids: ids } : { audience: data.get('audience') }),
+      });
+      toast(`أُرسل الإشعار إلى ${result.recipients} مستلم.${result.left_out ? ` لم يصل لـ ${result.left_out} لأنهم أوقفوا الإشعارات أو حساباتهم موقوفة.` : ''}`);
+    },
+  });
+}
+
+/** Wedding car services name the car and the decoration package; other services have neither. */
+const vehicleFields = (s = {}) => `<div class="row" data-vehicle-fields hidden>
+  ${field({ name: 'vehicle_type', label: 'نوع السيارة', value: s.vehicle_type || '' })}
+  ${field({ name: 'decoration_package', label: 'باقة الزينة', value: s.decoration_package || '' })}</div>`;
+
+function bindVehicleFields(form) {
+  const category = form.querySelector('[name="category"]');
+  const box = form.querySelector('[data-vehicle-fields]');
+  const sync = () => {
+    const cars = category.value === 'wedding_cars';
+    box.hidden = !cars;
+    for (const input of box.querySelectorAll('input')) input.required = cars;
+  };
+  category.addEventListener('change', sync);
+  sync();
+}
+
+const vehicleValues = (form) => (form.get('category') === 'wedding_cars'
+  ? { vehicle_type: String(form.get('vehicle_type') || '').trim(), decoration_package: String(form.get('decoration_package') || '').trim() }
+  : {});
+
 function whatsapp() {
   const w = state.data.whatsapp || {};
   const connection = w.connected
@@ -1667,8 +1780,20 @@ function whatsappBroadcastDialog(id) {
   });
 }
 
-const bankAccount = (b) => (b.bank_iban
-  ? `<bdi>${h(b.bank_iban)}</bdi><small>${h(b.bank_account_name)} · ${h(b.bank_name)}</small>` : pill('بيانات الحساب ناقصة', 'warn'));
+const bankAccount = (b) => (b.bank_iban || b.bank_account_number
+  ? `<bdi>${h(b.bank_account_number || b.bank_iban)}</bdi>${b.bank_account_number && b.bank_iban ? `<small dir="ltr">${h(b.bank_iban)}</small>` : ''}<small>${h(b.bank_account_name)} · ${h(b.bank_name)}</small>` : pill('بيانات الحساب ناقصة', 'warn'));
+
+/** A provider's request to be paid into a new account, beside the account in use. */
+function payoutRequestsPanel() {
+  const requests = state.data.payoutAccountRequests || [];
+  if (!requests.length) return '';
+  const account = (name, bank, number, iban) => `<bdi>${h(number)}</bdi>${iban ? `<small dir="ltr">${h(iban)}</small>` : ''}<small>${h(name)} · ${h(bank)}</small>`;
+  return panel('طلبات تغيير الحساب البنكي لمقدمي الخدمات', `<p>لا تُستخدم الحسابات الجديدة في التحويلات حتى تعتمدها. تأكد من صاحب الحساب قبل الموافقة.</p>
+    ${table(['مقدم الخدمة', 'الحساب الحالي', 'الحساب المطلوب', 'تاريخ الطلب', ''], requests.map((r) => `<tr><td>${h(r.provider)}</td>
+      <td>${account(r.current_account_name, r.current_bank_name, r.current_account_number, r.current_iban)}</td>
+      <td>${account(r.account_name, r.bank_name, r.account_number, r.iban)}</td><td>${h(String(r.created_at).slice(0, 10))}</td>
+      <td class="actions">${btn('اعتماد', 'payout-request-approve', { id: r.id }, 'primary')}${btn('رفض', 'payout-request-reject', { id: r.id }, 'danger')}</td></tr>`))}`);
+}
 
 /** Everything that can be transferred today, one row per bank transfer. */
 const payoutStatementRows = () => [
@@ -1680,6 +1805,7 @@ const payoutStatementRows = () => [
   'صاحب الحساب': b.bank_account_name || '',
   'البنك': b.bank_name || '',
   'الآيبان': b.bank_iban || '',
+  'رقم الحساب': b.bank_account_number || '',
   'المبلغ': b.remaining,
   'العملة': b.currency,
 }));
@@ -1760,10 +1886,10 @@ function payouts() {
   const d = state.data;
   const owners = d.payoutBalances.map((b) =>
     `<tr><td>${h(b.venue)}<small>${h(b.owner)}</small></td><td>${bankAccount(b)}</td><td>${money(b.earned, b.currency)}</td><td>${money(b.held, b.currency)}</td><td>${money(b.transferred, b.currency)}</td><td>${money(b.remaining, b.currency)}</td>
-     <td>${b.remaining > 0 ? btn('تسجيل تحويل', 'owner-payout', { id: b.venue_id }, 'primary') : ''}</td></tr>`);
+     <td class="actions">${b.remaining > 0 ? btn('تسجيل تحويل', 'owner-payout', { id: b.venue_id }, 'primary') : ''}${btn('تعديل الحساب', 'edit-venue', { id: b.venue_id })}</td></tr>`);
   const providers = d.serviceBalances.map((b) =>
     `<tr><td>${h(b.provider_name)}</td><td>${bankAccount(b)}</td><td>${money(b.net, 'OMR')}</td><td>${money(b.held, 'OMR')}</td><td>${money(b.transferred, 'OMR')}</td><td>${money(b.remaining, 'OMR')}</td>
-     <td>${b.remaining > 0 ? btn('تسجيل تحويل', 'service-payout', { id: b.provider_id }, 'primary') : ''}</td></tr>`);
+     <td class="actions">${b.remaining > 0 ? btn('تسجيل تحويل', 'service-payout', { id: b.provider_id }, 'primary') : ''}${btn('تعديل الحساب', 'provider-payout-account', { id: b.provider_id })}</td></tr>`);
   const recent = [
     ...d.ownerPayouts.map((p) => `<tr><td>${h(p.venue)}</td><td>${money(p.amount, p.currency)}</td><td>${h(p.transfer_date)}</td><td>${h(p.reference)}</td></tr>`),
     ...d.servicePayouts.map((p) => `<tr><td>${h(p.provider_name)}</td><td>${money(p.amount, 'OMR')}</td><td>${h(p.transfer_date)}</td><td>${h(p.reference)}</td></tr>`),
@@ -1772,6 +1898,7 @@ function payouts() {
   return `${head('التحويلات المالية', payable ? '<button class="btn primary" type="button" data-action="export-payouts">كشف التحويل (Excel)</button>' : '')}
     ${panel('استرداد المبالغ للعملاء', `<p>ثواني لا تُرجع المبالغ تلقائيًا. عندما يصبح للعميل مبلغ مستحق، حوّله من حساب المنصة إلى حسابه البنكي، ثم سجّل مرجع التحويل من صفحة الحجز.</p>
       <p>${pill(`${refundsDue()} بانتظار التحويل`, refundsDue() ? 'warn' : 'ok')}</p>`)}
+    ${payoutRequestsPanel()}
     ${bankFilesPanel()}
     <p class="list-note"><span>${`تصبح المستحقات قابلة للتحويل بعد ${holdPeriodText()} من انتهاء المناسبة إذا لم يعترض العميل.`}</span></p>
     ${panel('أرصدة أصحاب القاعات', table(['القاعة والمالك', 'الحساب البنكي', 'المستحق', 'موقوف مؤقتًا', 'المحوَّل', 'المتاح للتحويل', ''], owners, 'لا توجد أرصدة.'))}
@@ -2163,8 +2290,10 @@ function venueEditDialog(id) {
     packages: 'الباقات', latitude: 'خط العرض', longitude: 'خط الطول', features: 'المزايا',
     policies: 'سياسات القاعة', offer_title: 'عنوان العرض', offer_description: 'تفاصيل العرض',
     offer_expires_at: 'انتهاء العرض', bank_name: 'البنك', bank_account_name: 'صاحب الحساب',
-    bank_iban: 'IBAN', setup_complete: 'اكتملت البيانات', policy_answers: 'بنود السياسات',
+    bank_iban: 'IBAN', bank_account_number: 'رقم الحساب', setup_complete: 'اكتملت البيانات', policy_answers: 'بنود السياسات',
   };
+  const bankChanged = ['bank_name', 'bank_account_name', 'bank_iban', 'bank_account_number']
+    .some((key) => edit.fields[key] !== undefined && String(venue[key] ?? '') !== String(edit.fields[key] ?? ''));
   const normalize = (key, value) => key === 'packages' && Array.isArray(value)
     ? value.map(({ included_services, ...item }) => ({
       ...item, ...(included_services && Object.keys(included_services).length ? { included_services } : {}),
@@ -2196,6 +2325,7 @@ function venueEditDialog(id) {
   openDialog({
     title: `مراجعة تعديلات ${venue.name}`,
     body: `<p>البيانات الحالية باقية للزوار حتى اعتماد هذا الطلب. تحقق من التفاصيل والملفات قبل الموافقة.</p>
+      ${bankChanged ? '<p class="form-error" style="display:block">يغيّر هذا الطلب الحساب البنكي الذي تُحوَّل إليه مستحقات القاعة. تأكد من صاحب القاعة قبل الاعتماد.</p>' : ''}
       <div class="venue-edit-diff">${table(['الحقل', 'الحالي', 'المطلوب'], changes, 'لا توجد تغييرات في البيانات النصية.')}</div>
       <h3>الموقع الحالي</h3>${venueMapLink(venue.latitude, venue.longitude) || '<p>لا يوجد موقع.</p>'}
       <h3>الموقع المطلوب</h3>${venueMapLink(edit.fields.latitude, edit.fields.longitude) || '<p>لا يوجد موقع.</p>'}
@@ -2249,6 +2379,7 @@ function venueDialog(id) {
       <div class="row">${field({ name: 'offer_title', label: 'عنوان العرض', value: v?.offer_title })}${field({ name: 'offer_expires_at', label: 'انتهاء العرض', type: 'date', value: v?.offer_expires_at })}</div>
       ${field({ name: 'offer_description', label: 'تفاصيل العرض', type: 'textarea', value: v?.offer_description, rows: 2 })}
       <div class="row">${field({ name: 'bank_name', label: 'اسم البنك', value: v?.bank_name })}${field({ name: 'bank_account_name', label: 'اسم صاحب الحساب', value: v?.bank_account_name })}${field({ name: 'bank_iban', label: 'IBAN', value: v?.bank_iban })}</div>
+      ${field({ name: 'bank_account_number', label: 'رقم الحساب البنكي', value: v?.bank_account_number })}
       <div class="row">${field({ name: 'status', label: 'الحالة', value: v?.status || 'active', options: Object.entries(VENUE_STATUS).map(([k, [l]]) => [k, l]) })}
       ${v ? field({ name: 'owner_id', label: 'المالك', value: v.owner_id || '', options: venueOwnerOptions(d.users, v) }) : ''}
       ${v ? field({ name: 'commission_rate', label: 'نسبة العمولة %', type: 'number', step: '0.01', min: 0, max: 100, value: v.commission_rate }) : ''}</div>
@@ -2344,6 +2475,7 @@ function venueDialog(id) {
         latitude: number('latitude'), longitude: number('longitude'),
         offer_title: String(form.get('offer_title')).trim(), offer_description: String(form.get('offer_description')).trim(), offer_expires_at: String(form.get('offer_expires_at')).trim(),
         bank_name: String(form.get('bank_name')).trim(), bank_account_name: String(form.get('bank_account_name')).trim(), bank_iban: String(form.get('bank_iban')).trim(),
+        bank_account_number: String(form.get('bank_account_number') || '').trim(),
         status: form.get('status'), is_featured: form.get('is_featured') === 'on',
         policy_answers: readPolicyFields(form),
       };
@@ -2936,7 +3068,7 @@ const handlers = {
         ${field({ name: 'category', label: 'التخصص', required: true, options: categories.map((category) => [category, PROVIDER_CATEGORY_LABELS[category] || category]) })}
         ${field({ name: 'name', label: 'اسم الخدمة', required: true })}
         ${field({ name: 'price', label: 'السعر (OMR)', type: 'number', step: '0.01', min: 0.01, required: true })}
-        </div>${field({ name: 'description', label: 'الوصف', type: 'textarea', rows: 3 })}
+        </div>${vehicleFields()}${field({ name: 'description', label: 'الوصف', type: 'textarea', rows: 3 })}
         <div class="row">${field({ name: 'start', label: 'وقت البدء', type: 'time', value: '17:00', required: true })}
         ${field({ name: 'end', label: 'وقت الانتهاء', type: 'time', value: '20:00', required: true })}
         ${field({ name: 'cancellation_policy', label: 'سياسة الإلغاء', options: [['non_refundable','غير قابلة للاسترداد'],['deadline','استرداد قبل مهلة']], value: 'non_refundable' })}
@@ -2953,9 +3085,11 @@ const handlers = {
           cancellation_policy: String(form.get('cancellation_policy')),
           cancellation_days: Number(form.get('cancellation_days')),
           active: form.has('active'),
+          ...vehicleValues(form),
         } });
         toast('تمت إضافة الخدمة.');
       },
+      onOpen: bindVehicleFields,
     });
   },
   'edit-provider-service': ({ provider, service }) => {
@@ -2969,7 +3103,7 @@ const handlers = {
         ${field({ name: 'category', label: 'التخصص', required: true, options: categories.map((category) => [category, PROVIDER_CATEGORY_LABELS[category] || category]), value: s.category })}
         ${field({ name: 'name', label: 'اسم الخدمة', value: s.name, required: true })}
         ${field({ name: 'price', label: 'السعر (OMR)', type: 'number', step: '0.01', min: 0.01, value: s.price, required: true })}
-        </div>${field({ name: 'description', label: 'الوصف', type: 'textarea', value: s.description, rows: 3 })}
+        </div>${vehicleFields(s)}${field({ name: 'description', label: 'الوصف', type: 'textarea', value: s.description, rows: 3 })}
         <div class="row">${field({ name: 'start', label: 'وقت البدء', type: 'time', value: s.start, required: true })}
         ${field({ name: 'end', label: 'وقت الانتهاء', type: 'time', value: s.end, required: true })}
         ${field({ name: 'cancellation_policy', label: 'سياسة الإلغاء', options: [['non_refundable','غير قابلة للاسترداد'],['deadline','استرداد قبل مهلة']], value: s.cancellation_policy })}
@@ -2987,9 +3121,11 @@ const handlers = {
           cancellation_policy: String(form.get('cancellation_policy')),
           cancellation_days: Number(form.get('cancellation_days')),
           active: form.has('active'),
+          ...vehicleValues(form),
         } });
         toast('تم تحديث الخدمة.');
       },
+      onOpen: bindVehicleFields,
     });
   },
   'approve-provider-portfolio': ({ id }) => act(() => post(`/api/admin/provider-portfolio/${id}/approve`), 'تم اعتماد صورة أعمال المقدم.'),
@@ -3121,6 +3257,22 @@ const handlers = {
     } }));
   },
   'bank-file': ({ scope }) => downloadBankFile(scope).catch((error) => toast(error.message, true)),
+  'payout-request-approve': ({ id }) => {
+    const r = (state.data.payoutAccountRequests || []).find((item) => item.id === id);
+    confirmDialog(`اعتماد الحساب الجديد لـ ${r?.provider || ''}؟ ستُحوَّل مستحقاته إليه من الآن.`,
+      () => post(`/api/admin/payout-account-requests/${id}/approve`), 'اعتماد');
+  },
+  'payout-request-reject': ({ id }) => simpleDialog('رفض طلب تغيير الحساب البنكي', [{ name: 'reason', label: 'سبب الرفض (يصل لمقدم الخدمة)', required: true }],
+    (v) => post(`/api/admin/payout-account-requests/${id}/reject`, { reason: v.reason }), 'رفض'),
+  'provider-payout-account': ({ id }) => {
+    const b = state.data.serviceBalances.find((item) => item.provider_id === id) || {};
+    simpleDialog(`الحساب البنكي لـ ${b.provider_name || ''}`, [
+      { name: 'bank_name', label: 'اسم البنك', value: b.bank_name || '', required: true },
+      { name: 'account_name', label: 'اسم صاحب الحساب', value: b.bank_account_name || '', required: true },
+      { name: 'account_number', label: 'رقم الحساب', value: b.bank_account_number || '', required: true },
+      { name: 'iban', label: 'IBAN (اختياري)', value: b.bank_iban || '' },
+    ], (v) => api(`/api/admin/provider-payout-account/${id}`, { method: 'PUT', body: v }));
+  },
   'payout-batch': () => {
     const { ready } = bankPayees();
     const total = Math.round(ready.reduce((sum, b) => sum + b.remaining, 0) * 100) / 100;
@@ -3174,6 +3326,7 @@ const handlers = {
   'whatsapp-template-submit': ({ id }) => act(() => post(`/api/admin/whatsapp/templates/${id}/submit`), 'أُرسل القالب إلى Meta. حدّث الحالة بعد اعتماده.'),
   'whatsapp-template-delete': ({ id }) => confirmDialog('حذف القالب؟ (لن يُحذف من حساب Meta)', () => api(`/api/admin/whatsapp/templates/${id}`, { method: 'DELETE', body: {} }), 'حذف'),
   'whatsapp-broadcast': ({ id }) => whatsappBroadcastDialog(id),
+  'push-broadcast': () => pushBroadcastDialog(),
   'whatsapp-disconnect': () => confirmDialog('إلغاء ربط رقم واتساب؟ تتوقف كل رسائل واتساب، وتُرسل طلبات التقييم بالبريد فقط.', () => api('/api/admin/whatsapp', { method: 'DELETE', body: {} }), 'إلغاء الربط'),
   'edit-ad': ({ id }) => adDialog(id),
   'delete-ad': ({ id }) => confirmDialog('حذف هذا الإعلان؟', () => api(`/api/ads/${id}`, { method: 'DELETE', body: {} }), 'حذف'),

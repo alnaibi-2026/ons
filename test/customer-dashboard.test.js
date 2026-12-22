@@ -490,23 +490,57 @@ test('service search sorts prices both ways and filters unavailable providers fo
     return { unavailableProviderIds: ['provider-blocked'] };
   };
   context.testServices = [
-    { id: 'expensive', provider_id: 'provider-1', price: 400 },
-    { id: 'blocked', provider_id: 'provider-blocked', price: 50 },
-    { id: 'cheap', provider_id: 'provider-2', price: 100 },
+    { id: 'expensive', provider_id: 'provider-1', category: 'photography', name: 'Album', price: 400 },
+    { id: 'blocked', provider_id: 'provider-blocked', category: 'photography', name: 'Album', price: 50 },
+    { id: 'cheap', provider_id: 'provider-2', category: 'photography', name: 'Album', price: 100 },
+    { id: 'food', provider_id: 'provider-3', category: 'hospitality', name: 'Dinner', price: 200 },
+  ];
+  context.testProviders = [
+    { id: 'provider-1', name: 'Muscat Studio', governorates: ['محافظة مسقط'], rating: 3, reviews: 2, bookings_count: 9 },
+    { id: 'provider-2', name: 'Salalah Lens', governorates: ['محافظة ظفار'], rating: 5, reviews: 4, bookings_count: 1 },
+    { id: 'provider-3', name: 'Everywhere Food', governorates: [], rating: 4, reviews: 1, bookings_count: 3 },
   ];
   vm.runInContext(`
-    state.data = { providerServices: testServices };
+    state.data = { providerServices: testServices, serviceProviders: testProviders };
     state.user = { id: 'customer-1', role: 'customer' };
     render = () => {};
   `, context);
 
+  const results = () => Array.from(vm.runInContext('state.serviceSearchResultIds', context));
   await vm.runInContext('applyServiceSearch()', context);
-  assert.deepEqual(Array.from(vm.runInContext('state.serviceSearchResultIds', context)), ['cheap', 'expensive']);
+  assert.deepEqual(results(), ['cheap', 'food', 'expensive']);
   assert.equal(context.requestedUrl, '/api/service-availability?from=2099-06-01&to=2099-06-07');
 
   values['service-price-sort'] = 'desc';
   await vm.runInContext('applyServiceSearch()', context);
-  assert.deepEqual(Array.from(vm.runInContext('state.serviceSearchResultIds', context)), ['expensive', 'cheap']);
+  assert.deepEqual(results(), ['expensive', 'food', 'cheap']);
+  values['service-price-sort'] = 'rating';
+  await vm.runInContext('applyServiceSearch()', context);
+  assert.deepEqual(results(), ['cheap', 'food', 'expensive'], 'the best rated provider first');
+  values['service-price-sort'] = 'popular';
+  await vm.runInContext('applyServiceSearch()', context);
+  assert.deepEqual(results(), ['expensive', 'food', 'cheap']);
+
+  values['service-price-sort'] = '';
+  values['service-category'] = 'photography';
+  values['service-governorate'] = 'محافظة ظفار';
+  await vm.runInContext('applyServiceSearch()', context);
+  assert.deepEqual(results(), ['cheap'], 'a provider serving another governorate is left out');
+  values['service-category'] = '';
+  await vm.runInContext('applyServiceSearch()', context);
+  assert.deepEqual(results(), ['cheap', 'food'], 'a provider with no governorates serves all of Oman');
+  values['service-governorate'] = '';
+  values['service-query'] = 'muscat';
+  await vm.runInContext('applyServiceSearch()', context);
+  assert.deepEqual(results(), ['expensive']);
+  values['service-query'] = '';
+  values['service-min-price'] = '150';
+  values['service-max-price'] = '300';
+  await vm.runInContext('applyServiceSearch()', context);
+  assert.deepEqual(results(), ['food']);
+  values['service-min-price'] = '500';
+  await assert.rejects(vm.runInContext('applyServiceSearch()', context), /نطاق سعر/);
+  values['service-min-price'] = '';
   values['service-date-to'] = '';
   await assert.rejects(vm.runInContext('applyServiceSearch()', context), /تاريخ بداية ونهاية/);
 });
