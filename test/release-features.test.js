@@ -47,7 +47,9 @@ async function setup(t, options = {}) {
         const [pair] = cookie.split(';');
         cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
       }
-      const data = await response.json();
+      // Downloads (a database backup) come back as bytes; everything else is JSON.
+      const data = /json/.test(response.headers.get('content-type') || '') ? await response.json()
+        : Object.assign(Buffer.from(await response.arrayBuffer()), { headers: response.headers });
       if (data.csrf) csrf = data.csrf;
       return { status: response.status, body: data };
     };
@@ -1474,4 +1476,29 @@ test('the admin fills the privacy policy, terms, help center and about page with
   assert.equal((await f.admin('/api/admin/about-page', { ...SUGGESTED_ABOUT, title: 'قصتنا' }, 'PUT')).status, 200, 'it passes the about limits');
   assert.equal((await f.admin('/api/admin/suggested-content', { target: 'about' })).status, 200);
   assert.match(await (await fetch(`${f.baseUrl}/about`)).text(), /<h1>من نحن<\/h1>[\s\S]*<h2>قيمنا<\/h2>/);
+});
+
+test('the admin downloads a fresh, checked copy of the whole database, and nobody else can', async (t) => {
+  const f = await setup(t);
+  const customer = await f.register('backup-customer@example.test', 'customer');
+  assert.equal((await customer.request('/api/admin/database-backup', {})).status, 403);
+  assert.equal((await fetch(`${f.baseUrl}/api/admin/database-backup`, { method: 'POST' })).status !== 200, true);
+
+  const download = await f.admin('/api/admin/database-backup', {});
+  assert.equal(download.status, 200);
+  assert.match(download.body.headers.get('content-disposition'), /^attachment; filename="ons-backup-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}\.sqlite3"$/);
+  assert.equal(download.body.headers.get('cache-control'), 'no-store');
+  assert.equal(download.body.subarray(0, 15).toString(), 'SQLite format 3');
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const dir = await mkdtemp(`${tmpdir()}/ons-backup-test-`);
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(`${dir}/copy.sqlite3`, download.body);
+  const copy = new DatabaseSync(`${dir}/copy.sqlite3`, { readOnly: true });
+  const found = copy.prepare('SELECT 1 FROM users WHERE email=?').get('backup-customer@example.test');
+  copy.close();
+  assert.ok(found, 'the copy holds the latest account');
+  assert.ok(f.app.db.prepare("SELECT 1 FROM audit_log WHERE action LIKE '%نسخة احتياطية%'").get(), 'the download is logged');
 });

@@ -1,8 +1,31 @@
-import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const NAME = /^riwaq-\d{4}-\d{2}-\d{2}\.sqlite3$/;
+
+/**
+ * Makes a checked copy of the live database right now and returns its bytes, for the admin to download.
+ * The temporary file is private and removed before returning.
+ */
+export async function databaseSnapshot(db, directory) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const temporary = path.join(directory, `.download-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  try {
+    await (await open(temporary, 'wx', 0o600)).close();
+    db.prepare('VACUUM INTO ?').run(temporary);
+    const copy = new DatabaseSync(temporary, { readOnly: true });
+    try {
+      const result = copy.prepare('PRAGMA quick_check').get();
+      if (Object.values(result)[0] !== 'ok') throw new Error('The backup copy failed its integrity check.');
+    } finally {
+      copy.close();
+    }
+    return await readFile(temporary);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
 
 /**
  * Writes one consistent copy of the live database per day and keeps the latest ones.

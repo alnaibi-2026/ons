@@ -247,6 +247,12 @@ const ENGLISH = {
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
   'تعبئة بالنص المقترح': 'Fill with the suggested text',
+  'النسخ الاحتياطي لقاعدة البيانات': 'Database backup',
+  'ينزّل نسخة كاملة من قاعدة البيانات الآن: الحسابات والقاعات والحجوزات والمدفوعات والمحتوى. احفظها على جهازك أو في تخزين سحابي خاص، لأن النسخ اليومية التلقائية محفوظة على نفس الخادم. الصور المرفوعة غير مشمولة.': 'Downloads a full copy of the database now: accounts, venues, bookings, payments and content. Keep it on your device or in private cloud storage, because the automatic daily copies are on the same server. Uploaded pictures are not included.',
+  'الملف فيه بيانات العملاء الشخصية، فلا ترسله لأحد ولا تحفظه في مكان مشترك.': 'The file holds customers\' personal data: do not send it to anyone or keep it in a shared place.',
+  'تنزيل نسخة احتياطية الآن': 'Download a backup now',
+  'نُزّلت النسخة الاحتياطية.': 'The backup was downloaded.',
+  'تعذر تنزيل النسخة الاحتياطية. أعد المحاولة.': 'The backup could not be downloaded. Try again.',
   'إضافة الأسئلة المقترحة': 'Add the suggested questions',
   'استخدام النص المقترح': 'Use the suggested text',
   'تعبئة': 'Fill',
@@ -2314,6 +2320,10 @@ function settings() {
   const settingField = (label, name, value, type = 'text', extra = {}) => field({ name, label, type, value: String(value ?? ''), required: true, ...extra });
   const toggle = (label, name, checked) => `<label class="settings-toggle"><input type="checkbox" name="${h(name)}" ${checked ? 'checked' : ''}/><span><strong>${h(label)}</strong></span></label>`;
   return `${head('إعدادات النظام')}
+    <section class="panel backup-panel"><h2>النسخ الاحتياطي لقاعدة البيانات</h2>
+      <p>ينزّل نسخة كاملة من قاعدة البيانات الآن: الحسابات والقاعات والحجوزات والمدفوعات والمحتوى. احفظها على جهازك أو في تخزين سحابي خاص، لأن النسخ اليومية التلقائية محفوظة على نفس الخادم. الصور المرفوعة غير مشمولة.</p>
+      <p><strong>الملف فيه بيانات العملاء الشخصية، فلا ترسله لأحد ولا تحفظه في مكان مشترك.</strong></p>
+      <button class="btn primary" type="button" data-action="download-backup">تنزيل نسخة احتياطية الآن</button></section>
     <form class="settings-form" data-settings-form novalidate>
       <section class="panel"><h2>إعدادات عامة</h2><p>تعرض هذه الصفحة الإعدادات السارية. راجعها قبل الحفظ؛ لن تُفعّل القيم القديمة غير المطبّقة تلقائيًا.</p>
         <div class="row">
@@ -2939,6 +2949,24 @@ function about() {
 }
 
 const ABOUT_SLOTS = 6;
+
+/** Downloads a fresh copy of the database that the server makes and checks at the moment of the press. */
+async function downloadBackup() {
+  const response = await fetch('/api/admin/database-backup', { method: 'POST', headers: { 'X-Ons-Panel': 'admin', 'X-CSRF-Token': csrfToken() } });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new ApiError(data.error || 'تعذر تنزيل النسخة الاحتياطية. أعد المحاولة.', response.status, data.code);
+  }
+  const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || `ons-backup-${today()}.sqlite3`;
+  const url = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 /** The pages the server can fill with its suggested text (suggested-content.js), and what each confirm says. */
 const SUGGESTED_LEGAL_KEYS = ['privacy-policy', 'terms'];
@@ -3906,6 +3934,7 @@ const handlers = {
     return act(() => api('/api/admin/contact-info', { method: 'PUT', body: contactBody(c, social) }), 'تم التحديث.');
   },
   'edit-about': () => aboutDialog(),
+  'download-backup': () => act(downloadBackup, 'نُزّلت النسخة الاحتياطية.'),
   'suggest-content': ({ target }) => confirmDialog(SUGGESTED_PROMPTS[target], () => post('/api/admin/suggested-content', { target }), 'تعبئة'),
   'toggle-about': () => {
     const a = state.data.aboutPage || {};

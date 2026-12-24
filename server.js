@@ -3,13 +3,14 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionKey } from './enterprise/thawani.js';
 import { HttpError } from './http-error.js';
 import { sendEmail, sendEmailOtp } from './messaging.js';
-import { backupDatabase } from './database-backup.js';
+import { backupDatabase, databaseSnapshot } from './database-backup.js';
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
 import {
@@ -2858,6 +2859,24 @@ export async function createRiwaqApp({
         return jsonResponse(res, 200, { ok: true });
       }
       throw new HttpError(404, 'المسار غير موجود.', 'not_found');
+    }
+
+    // A fresh copy of the whole database, made and checked at the moment of the press, for the admin to keep
+    // off the server. It holds account data, so it is never cached and every download is logged.
+    if (method === 'POST' && pathname === '/api/admin/database-backup') {
+      requireRole(user, ['admin']);
+      const directory = dbPath === ':memory:' ? path.join(tmpdir(), 'ons-backups') : path.join(path.dirname(dbPath), 'backups');
+      const bytes = await databaseSnapshot(db, directory);
+      saveAudit(db, user.id, 'تنزيل نسخة احتياطية من قاعدة البيانات');
+      const stamp = getNow().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.sqlite3',
+        'Content-Length': bytes.length,
+        'Content-Disposition': `attachment; filename="ons-backup-${stamp}.sqlite3"`,
+        'Cache-Control': 'no-store',
+      });
+      res.end(bytes);
+      return;
     }
 
     const adminSessionMatch = pathname.match(/^\/api\/admin\/sessions\/([A-Za-z0-9_-]+)$/);
