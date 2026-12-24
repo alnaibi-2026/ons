@@ -973,13 +973,50 @@ class _ServicesTabState extends State<ServicesTab> {
                 providers
                   ..clear()
                   ..addAll(ordered);
-                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 8),
-                    child: Row(children: [
-                      Expanded(child: Text(categoryLabel(category), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-                      Text(providers.isEmpty ? '' : '${providers.length} ${tr('مقدم خدمة')}', style: const TextStyle(color: muted)),
+                // With every section on screen each one slides sideways; one chosen section is a list to read down.
+                final strip = _filters.category.isEmpty && providers.isNotEmpty;
+                List<Map<String, dynamic>> optionsOf(String id) => options.where((service) => text(service['provider_id']) == id).toList();
+                if (strip) {
+                  return FadeSlideIn(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      SectionHeader(
+                        title: categoryLabel(category),
+                        detail: '${providers.length} ${tr('مقدم خدمة')}',
+                        onMore: providers.length < 2
+                            ? null
+                            : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => ServiceGroupPage(
+                                      state: state,
+                                      title: categoryLabel(category),
+                                      category: category,
+                                      providers: providers,
+                                      options: options,
+                                      venueBookingId: text(venueBooking?['id']),
+                                    ),
+                                  ),
+                                ),
+                      ),
+                      AutoCarousel(
+                        count: providers.length,
+                        height: 250,
+                        interval: const Duration(milliseconds: 4600),
+                        itemBuilder: (context, index) => ProviderSlide(
+                          state: state,
+                          providerId: providers[index],
+                          category: category,
+                          options: optionsOf(providers[index]),
+                          venueBookingId: text(venueBooking?['id']),
+                        ),
+                      ),
                     ]),
+                  );
+                }
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SectionHeader(
+                    title: categoryLabel(category),
+                    detail: providers.isEmpty ? '' : '${providers.length} ${tr('مقدم خدمة')}',
                   ),
                   if (providers.isEmpty)
                     Text(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Text;
 
@@ -9,6 +11,7 @@ import 'app_state.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'owner_pages.dart' show intlMonth;
+import 'venue_carousel.dart';
 import 'widgets.dart';
 
 const _reviewCriteria = {
@@ -38,7 +41,8 @@ class VenueDetailPage extends StatelessWidget {
         final currency = venue['currency'];
         final images = <String>{
           text(venue['image']),
-          for (final media in listOf(venue['media'])) if (media['kind'] == 'image') text(media['path']),
+          for (final media in listOf(venue['media']))
+            if (media['kind'] == 'image') text(media['path']),
         }.where((path) => path.isNotEmpty).toList();
         final packages = listOf(venue['packages']);
         final features = (venue['features'] as List? ?? const []).map((item) => '$item').toList();
@@ -53,11 +57,14 @@ class VenueDetailPage extends StatelessWidget {
           if (!state.liveCard) ...['محفظة رقمية', 'Apple Pay', 'Samsung Pay'],
           if (deposit <= 0) 'تحويل بنكي',
         ];
-        final policyRows = venuePolicyRows(
-            (state.data['venuePolicyItems'] ?? state.config['venuePolicyItems']) as List? ?? const [], venue);
+        final policyRows = venuePolicyRows((state.data['venuePolicyItems'] ?? state.config['venuePolicyItems']) as List? ?? const [], venue);
         final similar = state.activeVenues.where((item) => item['id'] != venue['id']).toList()
           ..sort((a, b) {
-            int rank(Map<String, dynamic> item) => item['type'] == venue['type'] ? 0 : item['city'] == venue['city'] ? 1 : 2;
+            int rank(Map<String, dynamic> item) => item['type'] == venue['type']
+                ? 0
+                : item['city'] == venue['city']
+                    ? 1
+                    : 2;
             return rank(a).compareTo(rank(b));
           });
         final favorite = state.favorites.contains(venue['id']);
@@ -92,11 +99,23 @@ class VenueDetailPage extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text([venue['type'], venue['city'], venue['governorate']].map(text).where((part) => part.isNotEmpty).join(' · '),
                       style: const TextStyle(color: muted)),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   Row(children: [
-                    const Icon(Icons.star_rounded, color: gold),
-                    Text(' ${numberOf(venue['rating']).toStringAsFixed(1)} ', style: const TextStyle(fontWeight: FontWeight.w800)),
-                    Text('(${venue['reviews'] ?? 0} مراجعة)', style: const TextStyle(color: muted)),
+                    Expanded(child: _Stat(icon: Icons.groups_rounded, value: '${venue['capacity'] ?? 0}', label: 'ضيف كحد أقصى')),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _Stat(
+                        icon: Icons.star_rounded,
+                        value: numberOf(venue['reviews']) > 0 ? numberOf(venue['rating']).toStringAsFixed(1) : '—',
+                        label: '${venue['reviews'] ?? 0} ${tr('مراجعة')}',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: venue['instant_booking'] == true
+                          ? const _Stat(icon: Icons.bolt_rounded, value: 'فوري', label: 'تأكيد الحجز', highlight: true)
+                          : const _Stat(icon: Icons.verified_outlined, value: 'بموافقة', label: 'صاحب القاعة'),
+                    ),
                   ]),
                   const SizedBox(height: 12),
                   _Block(children: [
@@ -122,9 +141,8 @@ class VenueDetailPage extends StatelessWidget {
                         child: Card(
                           child: ListTile(
                             title: Text(text(item['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                            subtitle: Text((item['includes'] as List? ?? const []).isEmpty
-                                ? 'لم تُحدد محتويات الباقة.'
-                                : (item['includes'] as List).join(' · ')),
+                            subtitle:
+                                Text((item['includes'] as List? ?? const []).isEmpty ? 'لم تُحدد محتويات الباقة.' : (item['includes'] as List).join(' · ')),
                             trailing: Text(money(item['price'], currency), style: const TextStyle(color: brand, fontWeight: FontWeight.w800)),
                           ),
                         ),
@@ -135,8 +153,7 @@ class VenueDetailPage extends StatelessWidget {
                   const SectionTitle('خيارات الدفع والتأمين'),
                   _Block(children: [
                     Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final method in payments)
-                        Chip(label: Text(method), backgroundColor: goldSoft, side: BorderSide.none),
+                      for (final method in payments) Chip(label: Text(method), backgroundColor: goldSoft, side: BorderSide.none),
                     ]),
                     const SizedBox(height: 6),
                     InfoRow('مبلغ التأمين', deposit > 0 ? money(deposit, currency) : 'غير مطلوب'),
@@ -170,39 +187,39 @@ class VenueDetailPage extends StatelessWidget {
                   _Reviews(api: state.api, venueId: text(venue['id'])),
                   const SectionTitle('قاعات مشابهة'),
                   if (similar.isEmpty) const Text('لا توجد قاعات مشابهة متاحة حاليًا.', style: TextStyle(color: muted)),
-                  for (final item in similar.take(3))
-                    Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      clipBehavior: Clip.antiAlias,
-                      child: ListTile(
-                        leading: SizedBox(
-                          width: 64,
-                          child: ClipRRect(borderRadius: BorderRadius.circular(8), child: NetImage(state.api, text(item['image']), height: 52)),
-                        ),
-                        title: Text(text(item['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: Text('${item['city']} · ${money(item['price'], item['currency'])}'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.pushReplacement(
-                          context,
-                          MaterialPageRoute(builder: (_) => VenueDetailPage(state: state, venueId: text(item['id']))),
-                        ),
-                      ),
-                    ),
+                  if (similar.isNotEmpty) VenueCarousel(state: state, venues: similar.take(6).toList(), height: 190, fraction: 0.62, compact: true),
                 ]),
               ),
             ],
           ),
           bottomNavigationBar: own
               ? null
-              : SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: FilledButton(
-                      onPressed: () async {
-                        if (!await requireAccount(context, state) || !context.mounted) return;
-                        await Navigator.push(context, MaterialPageRoute(builder: (_) => BookVenuePage(state: state, venue: venue)));
-                      },
-                      child: const Text('احجز الآن'),
+              // The price stays in sight next to the booking button while the page scrolls.
+              : Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    boxShadow: [BoxShadow(color: Color(0x1F350B1B), blurRadius: 18, offset: Offset(0, -4))],
+                  ),
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      child: Row(children: [
+                        Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Text('يبدأ من', style: TextStyle(color: muted, fontSize: 12)),
+                          Text(money(venue['price'], currency), style: const TextStyle(color: brand, fontSize: 18, fontWeight: FontWeight.w900)),
+                        ]),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () async {
+                              if (!await requireAccount(context, state) || !context.mounted) return;
+                              await Navigator.push(context, MaterialPageRoute(builder: (_) => BookVenuePage(state: state, venue: venue)));
+                            },
+                            icon: const Icon(Icons.event_available_rounded),
+                            label: const Text('احجز الآن'),
+                          ),
+                        ),
+                      ]),
                     ),
                   ),
                 ),
@@ -232,8 +249,7 @@ class VenueDetailPage extends StatelessWidget {
             title: const Text('مشاركة عبر واتساب'),
             onTap: () {
               Navigator.pop(sheet);
-              launchUrl(Uri.parse('https://wa.me/?text=${Uri.encodeComponent('${venue['name']}\n$url')}'),
-                  mode: LaunchMode.externalApplication);
+              launchUrl(Uri.parse('https://wa.me/?text=${Uri.encodeComponent('${venue['name']}\n$url')}'), mode: LaunchMode.externalApplication);
             },
           ),
         ]),
@@ -256,6 +272,33 @@ class _Block extends StatelessWidget {
       );
 }
 
+/// One quick fact at the top of the venue page.
+class _Stat extends StatelessWidget {
+  const _Stat({required this.icon, required this.value, required this.label, this.highlight = false});
+
+  final IconData icon;
+  final String value;
+  final String label;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        decoration: BoxDecoration(
+          color: highlight ? const Color(0xFFE8F6EE) : Colors.white,
+          border: Border.all(color: highlight ? const Color(0xFFBFE3CC) : line),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(children: [
+          Icon(icon, color: highlight ? const Color(0xFF17623A) : gold, size: 22),
+          const SizedBox(height: 4),
+          Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: highlight ? const Color(0xFF17623A) : ink)),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: muted, fontSize: 11.5)),
+        ]),
+      );
+}
+
+/// Photos that slide on by themselves; a tap opens them full screen, where they can be zoomed.
 class PhotoGallery extends StatefulWidget {
   const PhotoGallery({super.key, required this.api, required this.images, this.emptyText = 'لم يضف المالك صورًا بعد.'});
 
@@ -270,9 +313,44 @@ class PhotoGallery extends StatefulWidget {
 class _GalleryState extends State<PhotoGallery> {
   final _pages = PageController();
   int _index = 0;
+  Timer? _timer;
+  DateTime _pausedUntil = DateTime(0);
+
+  String _tag(int index) => 'gallery-${identityHashCode(this)}-$index';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.images.length > 1) _timer = Timer.periodic(const Duration(seconds: 5), (_) => _advance());
+  }
+
+  void _advance() {
+    if (!mounted || !_pages.hasClients) return;
+    if (!TickerMode.valuesOf(context).enabled || MediaQuery.of(context).disableAnimations) return;
+    if (DateTime.now().isBefore(_pausedUntil) || _pages.position.isScrollingNotifier.value) return;
+    final next = (_index + 1) % widget.images.length;
+    _pages.animateToPage(next, duration: Duration(milliseconds: next == 0 ? 900 : 600), curve: Curves.easeInOutCubic);
+  }
+
+  Future<void> _open(int index) async {
+    _pausedUntil = DateTime.now().add(const Duration(days: 1));
+    final shown = await Navigator.push<int>(
+      context,
+      PageRouteBuilder(
+        opaque: false,
+        barrierColor: Colors.black,
+        pageBuilder: (_, __, ___) => _PhotoViewer(api: widget.api, images: widget.images, initial: index, tag: _tag),
+        transitionsBuilder: (_, animation, __, child) => FadeTransition(opacity: animation, child: child),
+      ),
+    );
+    if (!mounted) return;
+    _pausedUntil = DateTime.now().add(const Duration(seconds: 6));
+    if (shown != null && shown != _index && _pages.hasClients) _pages.jumpToPage(shown);
+  }
 
   @override
   void dispose() {
+    _timer?.cancel();
     _pages.dispose();
     super.dispose();
   }
@@ -287,22 +365,65 @@ class _GalleryState extends State<PhotoGallery> {
     }
     return Column(children: [
       SizedBox(
-        height: 240,
+        height: 280,
         child: Stack(children: [
-          PageView(
-            controller: _pages,
-            onPageChanged: (index) => setState(() => _index = index),
-            children: [for (final image in widget.images) NetImage(widget.api, image, height: 240)],
-          ),
-          Positioned(
-            bottom: 10,
-            left: 12,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
-              child: Text('${_index + 1} / ${widget.images.length}', style: const TextStyle(color: Colors.white, fontSize: 12)),
+          NotificationListener<ScrollStartNotification>(
+            onNotification: (notification) {
+              if (notification.dragDetails != null) _pausedUntil = DateTime.now().add(const Duration(seconds: 8));
+              return false;
+            },
+            child: PageView(
+              controller: _pages,
+              onPageChanged: (index) => setState(() => _index = index),
+              children: [
+                for (var index = 0; index < widget.images.length; index++)
+                  GestureDetector(
+                    onTap: () => _open(index),
+                    child: Hero(tag: _tag(index), child: NetImage(widget.api, widget.images[index], height: 280)),
+                  ),
+              ],
             ),
           ),
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient:
+                    LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0.6, 1], colors: [Colors.transparent, Color(0x80230712)]),
+              ),
+              child: SizedBox.expand(),
+            ),
+          ),
+          Positioned(
+            bottom: 12,
+            left: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.zoom_out_map_rounded, color: Colors.white, size: 14),
+                const SizedBox(width: 5),
+                Text('${_index + 1} / ${widget.images.length}', style: const TextStyle(color: Colors.white, fontSize: 12)),
+              ]),
+            ),
+          ),
+          if (widget.images.length > 1)
+            Positioned(
+              bottom: 16,
+              right: 0,
+              left: 0,
+              child: IgnorePointer(
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  for (var dot = 0; dot < widget.images.length && dot < 10; dot++)
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 300),
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      width: dot == _index ? 18 : 6,
+                      height: 6,
+                      decoration: BoxDecoration(color: dot == _index ? Colors.white : Colors.white54, borderRadius: BorderRadius.circular(6)),
+                    ),
+                ]),
+              ),
+            ),
         ]),
       ),
       if (widget.images.length > 1)
@@ -329,6 +450,75 @@ class _GalleryState extends State<PhotoGallery> {
         ),
     ]);
   }
+}
+
+/// The photos full screen: swipe between them, pinch or double-tap to zoom.
+class _PhotoViewer extends StatefulWidget {
+  const _PhotoViewer({required this.api, required this.images, required this.initial, required this.tag});
+
+  final OnsApi api;
+  final List<String> images;
+  final int initial;
+  final String Function(int) tag;
+
+  @override
+  State<_PhotoViewer> createState() => _PhotoViewerState();
+}
+
+class _PhotoViewerState extends State<_PhotoViewer> {
+  late final PageController _pages = PageController(initialPage: widget.initial);
+  late int _index = widget.initial;
+  final _zoom = TransformationController();
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    _zoom.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          leading: IconButton(tooltip: tr('إغلاق'), icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context, _index)),
+          title: Text('${_index + 1} / ${widget.images.length}', style: const TextStyle(color: Colors.white, fontSize: 15)),
+        ),
+        body: PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) Navigator.pop(context, _index);
+          },
+          child: PageView.builder(
+            controller: _pages,
+            itemCount: widget.images.length,
+            onPageChanged: (index) => setState(() {
+              _index = index;
+              _zoom.value = Matrix4.identity();
+            }),
+            itemBuilder: (context, index) => GestureDetector(
+              onDoubleTap: () => _zoom.value = _zoom.value.getMaxScaleOnAxis() > 1.1 ? Matrix4.identity() : (Matrix4.identity()..scaleByDouble(2.5, 2.5, 1.0, 1.0)),
+              child: InteractiveViewer(
+                transformationController: index == _index ? _zoom : null,
+                minScale: 1,
+                maxScale: 4,
+                child: Center(
+                  child: Hero(
+                    tag: widget.tag(index),
+                    child: Image.network(
+                      widget.api.mediaUrl(widget.images[index]),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 /// The venue's availability for a month: booked or closed days in red, open days in green.
@@ -415,14 +605,28 @@ class _AvailabilityCalendarState extends State<_AvailabilityCalendar> {
                     final date = isoDate(DateTime(_month.year, _month.month, day));
                     final booked = _unavailable.contains(date);
                     final past = date.compareTo(tomorrow) < 0;
-                    final color = booked ? const Color(0xFFF7E3E1) : past ? const Color(0xFFF2EFEF) : const Color(0xFFE3F2EC);
-                    final ink = booked ? bad : past ? muted : good;
+                    final color = booked
+                        ? const Color(0xFFF7E3E1)
+                        : past
+                            ? const Color(0xFFF2EFEF)
+                            : const Color(0xFFE3F2EC);
+                    final ink = booked
+                        ? bad
+                        : past
+                            ? muted
+                            : good;
                     return Container(
                       margin: const EdgeInsets.all(2),
                       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(8)),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Text('$day', style: TextStyle(color: ink, fontWeight: FontWeight.w700)),
-                        Text(booked ? 'محجوز' : past ? '—' : 'متاح', style: TextStyle(color: ink, fontSize: 9)),
+                        Text(
+                            booked
+                                ? 'محجوز'
+                                : past
+                                    ? '—'
+                                    : 'متاح',
+                            style: TextStyle(color: ink, fontSize: 9)),
                       ]),
                     );
                   }),

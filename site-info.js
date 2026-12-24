@@ -36,7 +36,60 @@ const DEFAULT_HELP = [
   ['services', ['visitor', 'provider'], 'كيف أفعّل خدمتي بعد الموافقة؟', 'من «خدماتي» افتح الخدمة وأكمل السعر والصور ثم فعّلها. تظهر الخدمة للعملاء بعد تفعيلها.'],
 ];
 
-const DEFAULT_CONTACT = { emails: [], phones: [], whatsapp: '', address: '', hours: '', form: true };
+const DEFAULT_CONTACT = { emails: [], phones: [], whatsapp: '', address: '', hours: '', form: true, social: [] };
+
+/**
+ * The social accounts the admin can link from the contact page: the hosts a link may point to,
+ * the brand colour, and a 24×24 icon drawn in currentColor (the app ships the same icons as pictures).
+ */
+export const SOCIAL_PLATFORMS = [
+  { key: 'instagram', label: 'إنستغرام', label_en: 'Instagram', hosts: ['instagram.com'], color: '#D6336C', ink: '#fff',
+    icon: '<rect x="3.5" y="3.5" width="17" height="17" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.2" cy="6.8" r="1.3" fill="currentColor"/>' },
+  { key: 'x', label: 'إكس (تويتر)', label_en: 'X (Twitter)', hosts: ['x.com', 'twitter.com'], color: '#111111', ink: '#fff',
+    icon: '<path d="M4.5 4h4.2l10.8 16h-4.2z" fill="currentColor"/><path d="M19 4.2 5 19.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>' },
+  { key: 'tiktok', label: 'تيك توك', label_en: 'TikTok', hosts: ['tiktok.com'], color: '#111111', ink: '#fff',
+    icon: '<path d="M14 3.5v11a3.7 3.7 0 1 1-3.7-3.7" fill="none" stroke="#25F4EE" stroke-width="2.6" stroke-linecap="round" transform="translate(-0.8 0.6)"/><path d="M14 3.5v11a3.7 3.7 0 1 1-3.7-3.7M14 3.5c.4 2.7 2.3 4.4 5 4.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>' },
+  { key: 'snapchat', label: 'سناب شات', label_en: 'Snapchat', hosts: ['snapchat.com'], color: '#FFFC00', ink: '#111',
+    icon: '<path d="M12 3.2c3.2 0 5.3 2.4 5.3 5.5v2.1l1.7-.6c.7 0 1 .8.4 1.2-.8.6-2 .9-2.1 1.4.6 1.8 2 3 3.7 3.4-.3.8-1.6 1-2.5 1.2-.3.6-.2 1.3-.9 1.3-1 0-1.7-.3-2.7.2-.9.5-1.7 1.4-2.9 1.4s-2-.9-2.9-1.4c-1-.5-1.7-.2-2.7-.2-.7 0-.6-.7-.9-1.3-.9-.2-2.2-.4-2.5-1.2 1.7-.4 3.1-1.6 3.7-3.4-.1-.5-1.3-.8-2.1-1.4-.6-.4-.3-1.2.4-1.2l1.7.6V8.7c0-3.1 2.1-5.5 5.3-5.5z" fill="#fff" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>' },
+  { key: 'facebook', label: 'فيسبوك', label_en: 'Facebook', hosts: ['facebook.com', 'fb.com'], color: '#1877F2', ink: '#fff',
+    icon: '<path d="M13.4 21v-7.6h2.6l.4-3h-3V8.6c0-.9.3-1.5 1.6-1.5h1.6V4.4c-.3 0-1.2-.1-2.3-.1-2.3 0-3.9 1.4-3.9 4v2.1H8v3h2.4V21z" fill="currentColor"/>' },
+  { key: 'youtube', label: 'يوتيوب', label_en: 'YouTube', hosts: ['youtube.com', 'youtu.be'], color: '#FF0000', ink: '#fff',
+    icon: '<rect x="2.5" y="5.5" width="19" height="13" rx="4" fill="currentColor"/><path d="M10 9v6l5.2-3z" fill="#FF0000"/>' },
+  { key: 'linkedin', label: 'لينكدإن', label_en: 'LinkedIn', hosts: ['linkedin.com'], color: '#0A66C2', ink: '#fff',
+    icon: '<circle cx="6.5" cy="6.3" r="1.8" fill="currentColor"/><rect x="4.9" y="9.4" width="3.2" height="9.8" fill="currentColor"/><path d="M10.4 9.4h3v1.4c.5-.9 1.6-1.7 3.2-1.7 3.1 0 3.5 2 3.5 4.5v5.6h-3.1v-4.9c0-1.2 0-2.6-1.6-2.6s-1.9 1.2-1.9 2.5v5h-3.1z" fill="currentColor"/>' },
+  { key: 'telegram', label: 'تيليجرام', label_en: 'Telegram', hosts: ['t.me', 'telegram.me'], color: '#229ED9', ink: '#fff',
+    icon: '<path d="M3.2 11.4 19.9 4.6c.8-.3 1.5.2 1.3 1.3l-2.8 13.4c-.2 1-.8 1.2-1.6.8l-4.4-3.2-2.1 2c-.2.2-.5.4-.9.4l.3-4.5 8.2-7.4c.4-.3-.1-.5-.6-.2L7.2 13.6 2.9 12.3c-.9-.3-.9-.9.3-.9z" fill="currentColor"/>' },
+];
+
+/** A social account's icon in its brand circle, for the server-built pages and the website. */
+export function socialBadge(platform, size = 44) {
+  return `<span class="social-badge" style="background:${platform.color};color:${platform.ink};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${Math.round(size * 0.55)}" height="${Math.round(size * 0.55)}" aria-hidden="true">${platform.icon}</svg></span>`;
+}
+
+/** The visible accounts with a link, in the platforms' order, with what is needed to draw them. */
+export function shownSocialLinks(contact) {
+  const saved = new Map((contact.social || []).filter((item) => item.visible && item.url).map((item) => [item.key, item.url]));
+  return SOCIAL_PLATFORMS.filter((platform) => saved.has(platform.key)).map((platform) => ({ ...platform, url: saved.get(platform.key) }));
+}
+
+/** The "about us" page. The admin rewrites it, adds or removes sections, or hides the page. */
+const DEFAULT_ABOUT = {
+  active: true,
+  title: 'من نحن',
+  title_en: 'About us',
+  intro: 'أنس منصة عُمانية تجمع قاعات المناسبات ومقدمي خدماتها في مكان واحد، لتختار وتحجز بثقة ووضوح من البحث حتى يوم المناسبة.',
+  intro_en: '',
+  sections: [
+    { title: 'رسالتنا', body: 'أن يكون حجز مكان المناسبة في عُمان سهلًا وواضحًا: أسعار ظاهرة قبل الطلب، وتوفر محدَّث من صاحب القاعة، ودفع آمن.', title_en: '', body_en: '' },
+    { title: 'ماذا نقدّم', body: 'قاعات وقصور واستراحات في محافظات السلطنة، وخدمات المناسبات من تصوير وضيافة وتزيين السيارات، مع مقارنة بين القاعات وتقييمات من عملاء حجزوا فعلًا.', title_en: '', body_en: '' },
+    { title: 'لأصحاب القاعات ومقدمي الخدمات', body: 'نوفّر لوحة لإدارة الحجوزات والتقويم والأسعار والمدفوعات، ونصلكم بعملاء يبحثون عن مكان مناسبتهم الآن.', title_en: '', body_en: '' },
+  ],
+};
+
+export function loadAboutPage(db) {
+  const row = db.prepare("SELECT value FROM site_info WHERE key='about'").get();
+  return { ...DEFAULT_ABOUT, ...(row ? parse(row.value, {}) : {}) };
+}
 
 /**
  * The home page sections in their default order: key, title, description, and how many items it
@@ -172,9 +225,10 @@ export function legalDocumentsFor(db, user, masculinize = (value) => value) {
 
 /** Footer links for the public pages: active documents for visitors placed in the footer. */
 export function legalFooterLinks(db) {
-  return db.prepare("SELECT document_key,title,audience,placements FROM legal_documents WHERE active=1 ORDER BY position,created_at").all()
+  const about = loadAboutPage(db).active ? [['/about', 'من نحن']] : [];
+  return [...about, ...db.prepare("SELECT document_key,title,audience,placements FROM legal_documents WHERE active=1 ORDER BY position,created_at").all()
     .filter((row) => shownTo(row.audience, 'visitor') && list(row.placements).includes('footer'))
-    .map((row) => [`/legal/${row.document_key}`, row.title || row.document_key]);
+    .map((row) => [`/legal/${row.document_key}`, row.title || row.document_key])];
 }
 
 export function loadContactInfo(db) {
@@ -190,6 +244,9 @@ summary{cursor:pointer;font-weight:700;padding:14px 0;list-style-position:inside
 .contact-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:18px}
 .contact-card{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:16px}.contact-card h2{font-size:1rem;color:#59172e;margin:0 0 8px}
 .contact-card p{margin:4px 0;white-space:pre-line}.contact-card a{color:#59172e;font-weight:700}
+.social-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}.social-row a{display:flex;flex-direction:column;align-items:center;gap:6px;color:#38252d;font-size:.8rem;text-decoration:none;font-weight:600}
+.social-badge{display:inline-grid;place-items:center;border-radius:50%;box-shadow:0 4px 12px #350b1b22;transition:transform .2s}.social-row a:hover .social-badge{transform:translateY(-3px) scale(1.05)}
+.about-section{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:18px;margin-top:14px}.about-section h2{color:#59172e;font-size:1.1rem;margin:0 0 6px}.about-section p{margin:0;white-space:pre-line;line-height:1.9}
 .cta-box{margin-top:32px;background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 `;
 
@@ -217,7 +274,60 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
   };
 
   function bootstrap(user) {
-    return { helpArticles: helpArticles(user), contactInfo: loadContactInfo(db), homeLayout: loadHomeLayout(db) };
+    const admin = user?.role === 'admin';
+    const contact = loadContactInfo(db);
+    const about = loadAboutPage(db);
+    return {
+      helpArticles: helpArticles(user),
+      // Hidden accounts stay with the admin; everyone else gets only the ones to show.
+      contactInfo: admin ? contact : { ...contact, social: shownSocialLinks(contact).map(({ key, url }) => ({ key, url, visible: true })) },
+      socialPlatforms: SOCIAL_PLATFORMS,
+      aboutPage: admin || about.active ? about : null,
+      homeLayout: loadHomeLayout(db),
+    };
+  }
+
+  // A link must be https and point at the platform it is saved under, so a hidden link cannot lead elsewhere.
+  function readSocial(value) {
+    failIf(value !== undefined && !Array.isArray(value), 400, 'حسابات التواصل الاجتماعي غير صالحة.', 'invalid_social');
+    const seen = new Set();
+    return (value || []).flatMap((item) => {
+      failIf(!item || typeof item !== 'object', 400, 'حسابات التواصل الاجتماعي غير صالحة.', 'invalid_social');
+      const platform = SOCIAL_PLATFORMS.find((entry) => entry.key === item.key);
+      failIf(!platform || seen.has(item.key), 400, 'حساب تواصل اجتماعي غير معروف.', 'invalid_social');
+      seen.add(item.key);
+      let raw = text(item.url ?? '', `رابط ${platform.label}`, { min: 0, max: 300 });
+      if (!raw) return [];
+      if (!/^[a-z]+:\/\//i.test(raw)) raw = `https://${raw}`;
+      let url;
+      try { url = new URL(raw); } catch { url = null; }
+      const host = url?.hostname.toLowerCase().replace(/^www\./, '');
+      failIf(!url || url.protocol !== 'https:' || url.username || url.password
+        || !platform.hosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`)),
+      400, `رابط ${platform.label} يجب أن يبدأ بـ https://${platform.hosts[0]}/`, 'invalid_social');
+      return [{ key: platform.key, url: url.href, visible: item.visible !== false }];
+    });
+  }
+
+  function readAbout(body) {
+    failIf(!body || typeof body !== 'object', 400, 'بيانات صفحة «من نحن» غير صالحة.', 'invalid_about');
+    failIf(!Array.isArray(body.sections) || body.sections.length > 8, 400, 'أضف ٨ أقسام كحد أقصى.', 'invalid_about');
+    return {
+      active: body.active !== false,
+      title: text(body.title, 'عنوان الصفحة', { min: 2, max: 80 }),
+      title_en: text(body.title_en ?? '', 'العنوان بالإنجليزية', { min: 0, max: 80 }),
+      intro: text(body.intro ?? '', 'المقدمة', { min: 0, max: 1500 }),
+      intro_en: text(body.intro_en ?? '', 'المقدمة بالإنجليزية', { min: 0, max: 1500 }),
+      sections: body.sections.map((section) => {
+        failIf(!section || typeof section !== 'object', 400, 'قسم غير صالح.', 'invalid_about');
+        return {
+          title: text(section.title, 'عنوان القسم', { min: 2, max: 80 }),
+          body: text(section.body, 'نص القسم', { min: 2, max: 2000 }),
+          title_en: text(section.title_en ?? '', 'عنوان القسم بالإنجليزية', { min: 0, max: 80 }),
+          body_en: text(section.body_en ?? '', 'نص القسم بالإنجليزية', { min: 0, max: 2000 }),
+        };
+      }),
+    };
   }
 
   function readLegalMeta(body) {
@@ -263,6 +373,7 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       address: text(body.address ?? '', 'العنوان', { min: 0, max: 300 }),
       hours: text(body.hours ?? '', 'أوقات العمل', { min: 0, max: 300 }),
       form: body.form !== false,
+      social: readSocial(body.social),
     };
   }
 
@@ -302,7 +413,7 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
   /** Handles the admin routes for these pages; returns the response, or undefined when the route is not ours. */
   async function handle({ method, pathname, user, readBody }) {
     if (!pathname.startsWith('/api/admin/legal-documents') && !pathname.startsWith('/api/admin/help-articles')
-      && pathname !== '/api/admin/contact-info' && pathname !== '/api/admin/home-layout') return undefined;
+      && pathname !== '/api/admin/contact-info' && pathname !== '/api/admin/home-layout' && pathname !== '/api/admin/about-page') return undefined;
     failIf(user.role !== 'admin', 403, 'هذا الإجراء للإدارة فقط.', 'forbidden');
 
     if (method === 'POST' && pathname === '/api/admin/legal-documents') {
@@ -376,6 +487,14 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       audit(db, user.id, 'تحديث ترتيب أقسام الصفحة الرئيسية');
       return { status: 200, body: { homeLayout: loadHomeLayout(db) } };
     }
+    if (method === 'PUT' && pathname === '/api/admin/about-page') {
+      const about = readAbout(await readBody());
+      db.prepare(`INSERT INTO site_info(key,value,updated_at) VALUES('about',?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(JSON.stringify(about), now());
+      audit(db, user.id, about.active ? 'تحديث صفحة «من نحن»' : 'إخفاء صفحة «من نحن»');
+      return { status: 200, body: { aboutPage: about } };
+    }
+
     if (method === 'PUT' && pathname === '/api/admin/contact-info') {
       const contact = readContact(await readBody());
       db.prepare(`INSERT INTO site_info(key,value,updated_at) VALUES('contact',?,?)
@@ -416,6 +535,10 @@ ${groups.length ? groups.map(([label, items]) => `<section class="faq-group"><h2
         contact.address ? `<div class="contact-card"><h2>العنوان</h2><p>${escapeHtml(contact.address)}</p></div>` : '',
         contact.hours ? `<div class="contact-card"><h2>أوقات العمل</h2><p>${escapeHtml(contact.hours)}</p></div>` : '',
       ].filter(Boolean);
+      const social = shownSocialLinks(contact);
+      if (social.length) {
+        cards.push(`<div class="contact-card" style="grid-column:1/-1"><h2>تابعنا</h2><div class="social-row">${social.map((platform) => `<a href="${escapeHtml(platform.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(platform.label)}">${socialBadge(platform)}<span>${escapeHtml(platform.label)}</span></a>`).join('')}</div></div>`);
+      }
       const body = `<h1>اتصل بنا</h1><p class="lead">يسعد فريق ${escapeHtml(platformName)} بالرد على أسئلتك واقتراحاتك.</p>
 ${cards.length ? `<div class="contact-grid">${cards.join('')}</div>` : ''}
 ${contact.form ? `<div class="cta-box"><span>يمكنك أيضًا إرسال رسالة من حسابك، ويصلك الرد في الإشعارات وعلى بريدك.</span><a class="cta" href="/">افتح الموقع وأرسل رسالة</a></div>` : ''}
@@ -429,10 +552,25 @@ ${!cards.length && !contact.form ? '<p class="empty">لم تُضف بيانات 
         }),
       };
     }
+    if (pathname === '/about' || pathname === '/about/') {
+      const about = loadAboutPage(db);
+      if (!about.active) return null;
+      const body = `<h1>${escapeHtml(about.title)}</h1>${about.intro ? `<p class="lead" style="white-space:pre-line">${escapeHtml(about.intro)}</p>` : ''}
+${about.sections.map((section) => `<section class="about-section"><h2>${escapeHtml(section.title)}</h2><p>${escapeHtml(section.body)}</p></section>`).join('')}
+<div class="cta-box"><span>لديك سؤال أو اقتراح؟</span><a class="cta" href="/contact">اتصل بنا</a></div>`;
+      return {
+        status: 200,
+        html: publicPageShell({
+          origin, platformName, footerLinks, title: about.title, url: `${origin}/about`, body, extraCss: PAGE_CSS,
+          description: (about.intro || `تعرّف على ${platformName}.`).slice(0, 160),
+          crumbs: [['الرئيسية', `${origin}/`], [about.title, `${origin}/about`]],
+        }),
+      };
+    }
     return null;
   }
 
-  const sitemapPaths = () => ['/contact', ...(helpArticles(null).some((row) => row.active && row.audience.includes('visitor')) ? ['/help'] : [])];
+  const sitemapPaths = () => [...(loadAboutPage(db).active ? ['/about'] : []), '/contact', ...(helpArticles(null).some((row) => row.active && row.audience.includes('visitor')) ? ['/help'] : [])];
 
   return { handle, bootstrap, renderPage, sitemapPaths };
 }

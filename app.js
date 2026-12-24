@@ -170,6 +170,7 @@ const allPages = {
   settings: renderCustomerSettings,
   help: renderHelpCenter,
   contact: renderContactPage,
+  about: renderAboutPage,
 };
 
 let activeDialog = null;
@@ -586,7 +587,7 @@ function renderHeader() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date());
   document.getElementById('breadcrumb-current').textContent =
-    role.links.find(([id]) => id === state.page)?.[1] || ({ 'customer-event': 'تفاصيل المناسبة', help: 'مركز المساعدة', contact: 'اتصل بنا' }[state.page] || 'نظرة عامة');
+    role.links.find(([id]) => id === state.page)?.[1] || ({ 'customer-event': 'تفاصيل المناسبة', help: 'مركز المساعدة', contact: 'اتصل بنا', about: 'من نحن' }[state.page] || 'نظرة عامة');
 
   const market = state.data.markets.find((item) => item.active) || state.data.markets[0];
   document.querySelector('.market-card > strong').textContent = market?.name || 'لا يوجد سوق مفعّل';
@@ -1861,8 +1862,16 @@ function customerVenueSections(venues, advertisedVenueIds, sortPrice = '') {
   return [featured, luxury, offers, newest].filter((section) => section.venues.length);
 }
 
-function renderCustomerVenueSection({ title, description, venues }) {
-  return `<section class="customer-venue-section"><div class="section-heading"><div><h2>${h(title)}</h2><p>${h(description)}</p></div></div><div class="customer-discovery-grid" tabindex="0" aria-label="${h(title)}">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</div></section>`;
+// Home groups are strips that slide on by themselves (app-strips.js); sorted results stay a grid to read down.
+function renderCustomerVenueSection({ key, title, description, venues }) {
+  const strip = key !== 'results' && venues.length > 1;
+  const controls = strip
+    ? `<div class="strip-controls"><button class="strip-arrow" type="button" data-strip-move="prev" aria-label="السابق">›</button><button class="strip-arrow" type="button" data-strip-move="next" aria-label="التالي">‹</button><button class="panel-link" type="button" data-strip-toggle aria-expanded="false">عرض الكل</button></div>`
+    : '';
+  const dots = strip && venues.length <= 12
+    ? `<div class="strip-dots" aria-hidden="true">${venues.map((_, index) => `<span class="${index ? '' : 'active'}"></span>`).join('')}</div>`
+    : '';
+  return `<section class="customer-venue-section${strip ? ' is-strip' : ' is-grid'}"${strip ? ' data-strip-section' : ''}><div class="section-heading"><div><h2>${h(title)}</h2><p>${h(description)}</p></div>${controls}</div><div class="customer-discovery-grid"${strip ? ' data-strip' : ''} tabindex="0" aria-label="${h(title)}">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</div>${dots}</section>`;
 }
 
 function renderCustomerOverview() {
@@ -2128,6 +2137,7 @@ function renderCustomerSettings() {
       <button class="settings-row" data-action="saved-cards"><span><strong>طرق الدفع</strong><small>${paymentText('اختيار البطاقة أو المحفظة أو التحويل التجريبي', 'البطاقة أو التحويل البنكي')}</small></span><b>←</b></button>
       <button class="settings-row" data-page="help"><span><strong>مركز المساعدة</strong><small>شروحات الحجز والدفع والإلغاء</small></span><b>←</b></button>
       <button class="settings-row" data-page="contact"><span><strong>اتصل بنا</strong><small>البريد والهاتف ورسالة إلى فريق الدعم</small></span><b>←</b></button>
+      ${state.data?.aboutPage ? '<button class="settings-row" data-page="about"><span><strong>من نحن</strong><small>تعرّف على أنس ورسالتها</small></span><b>←</b></button>' : ''}
       ${legalSettingsRows()}
       <button class="settings-row danger-row" data-action="delete-account"><span><strong>حذف حسابي</strong><small>تعطيل الدخول وإخفاء بيانات الملف</small></span><b>←</b></button>
     </article><article class="panel settings-panel"><h2>التطبيق</h2>

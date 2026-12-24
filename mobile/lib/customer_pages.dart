@@ -735,6 +735,9 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
               icon: Icons.support_outlined, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HelpCenterPage(state: state)))),
           _SettingsRow('اتصل بنا', 'البريد والهاتف ورسالة إلى فريق الدعم',
               icon: Icons.support_agent, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ContactPage(state: state)))),
+          if (state.data['aboutPage'] is Map)
+            _SettingsRow('من نحن', 'تعرّف على أنس ورسالتها',
+                icon: Icons.info_outline, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AboutPage(state: state)))),
           // The documents the admin placed in the settings, for this account's group.
           for (final entry in legalEntries(state.data['legalDocuments'] is Map ? state.data['legalDocuments'] as Map : const {}, placement: 'settings'))
             _SettingsRow(legalTitle(entry.key, entry.value, false), 'اقرأ المستند',

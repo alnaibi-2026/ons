@@ -1358,3 +1358,90 @@ test('the admin arranges the home page sections and banner', async (t) => {
   const customer = await f.register('home-customer@example.test', 'customer');
   assert.equal((await customer.request('/api/admin/home-layout', { banner: layout.banner, sections }, 'PUT')).status, 403);
 });
+
+test('pages link scripts and styles by their content, so browsers keep them until a file changes', async (t) => {
+  const f = await setup(t);
+  const html = await (await fetch(`${f.baseUrl}/`)).text();
+  const links = [...html.matchAll(/(?:src|href)="(\/[^"?]+\.(?:js|css))\?v=([^"]*)"/g)];
+  assert.ok(links.some(([, link]) => link === '/app-strips.js'), 'the home strips script is linked');
+  for (const [, link, version] of links) assert.match(version, /^[0-9a-f]{10}$/, link);
+  const [, script, version] = links.find(([, link]) => link === '/app.js');
+  const kept = await fetch(`${f.baseUrl}${script}?v=${version}`);
+  assert.equal(kept.status, 200);
+  assert.equal(kept.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal((await fetch(`${f.baseUrl}${script}`)).headers.get('cache-control'), 'no-cache');
+  assert.equal((await fetch(`${f.baseUrl}/`)).headers.get('cache-control'), 'no-cache', 'the page itself is always asked for again');
+  const panel = await (await fetch(`${f.baseUrl}/admin/`)).text();
+  assert.match(panel, /\/admin\/admin\.js\?v=[0-9a-f]{10}"/);
+});
+
+test('home venue groups are sliding strips with arrows and dots, and sorted results stay a grid', async () => {
+  const context = vm.createContext({ URLSearchParams, window: { onsI18n: { getLocale: () => 'en-US', getLanguage: () => 'ar' }, setTimeout, clearTimeout }, document: { addEventListener() {}, getElementById: () => ({ addEventListener() {} }) } });
+  const read = (name) => readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+  for (const name of ['app-venues.js', 'app-content.js', 'app-account.js', 'app-map-picker.js', 'app-legal.js']) vm.runInContext(await read(name), context);
+  const source = await read('app.js');
+  vm.runInContext(source.slice(0, source.lastIndexOf('updateClientPages();')), context);
+  context.venueCard = (venue) => `<article class="venue-card">${venue.id}</article>`;
+  vm.runInContext('venueCard = globalThis.venueCard;', context);
+  const run = (code) => vm.runInContext(code, context);
+  const group = run("renderCustomerVenueSection({ key: 'luxury', title: 'قاعات فاخرة', description: 'قصور', venues: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] })");
+  assert.match(group, /class="customer-venue-section is-strip" data-strip-section/);
+  assert.match(group, /data-strip-move="prev"[\s\S]*data-strip-move="next"[\s\S]*data-strip-toggle/);
+  assert.equal((group.match(/<span class="(?:active)?"><\/span>/g) || []).length, 3, 'one dot for each venue');
+  assert.match(group, /<div class="customer-discovery-grid" data-strip/);
+  const single = run("renderCustomerVenueSection({ key: 'featured', title: 'مميزة', description: '', venues: [{ id: 'a' }] })");
+  assert.doesNotMatch(single, /data-strip|strip-dots/);
+  const results = run("renderCustomerVenueSection({ key: 'results', title: 'نتائج القاعات', description: '', venues: [{ id: 'a' }, { id: 'b' }] })");
+  assert.match(results, /is-grid/);
+  assert.doesNotMatch(results, /data-strip/);
+});
+
+test('the admin links social accounts and shows or hides each one, and edits or hides the about page', async (t) => {
+  const f = await setup(t);
+  const contact = { emails: [], phones: [], whatsapp: '', address: '', hours: '', form: true };
+  const save = (social) => f.admin('/api/admin/contact-info', { ...contact, social }, 'PUT');
+  // A link must be https and on the platform it is saved under.
+  for (const url of ['http://instagram.com/ons', 'https://evil.example/instagram.com', 'javascript:alert(1)', 'https://user:pass@instagram.com/ons', 'https://instagram.com.evil.example/ons']) {
+    assert.equal((await save([{ key: 'instagram', url, visible: true }])).status, 400, url);
+  }
+  assert.equal((await save([{ key: 'myspace', url: 'https://myspace.com/ons' }])).status, 400);
+  assert.equal((await save([{ key: 'x', url: 'https://x.com/a' }, { key: 'x', url: 'https://x.com/b' }])).status, 400, 'one link per platform');
+  const saved = await save([
+    { key: 'instagram', url: 'www.instagram.com/ons.oman', visible: true },
+    { key: 'tiktok', url: 'https://www.tiktok.com/@ons', visible: false },
+    { key: 'x', url: 'https://twitter.com/ons', visible: true },
+    { key: 'youtube', url: '', visible: true },
+  ]);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.contactInfo.social.map((item) => [item.key, item.url, item.visible]), [
+    ['instagram', 'https://www.instagram.com/ons.oman', true], ['tiktok', 'https://www.tiktok.com/@ons', false], ['x', 'https://twitter.com/ons', true],
+  ]);
+
+  const customer = await f.register('social-customer@example.test', 'customer');
+  const data = (await customer.request('/api/bootstrap')).body;
+  assert.deepEqual(data.contactInfo.social.map((item) => item.key), ['instagram', 'x'], 'the hidden account is not sent');
+  assert.ok(data.socialPlatforms.find((item) => item.key === 'instagram').icon.includes('<rect'));
+  const page = await (await fetch(`${f.baseUrl}/contact`)).text();
+  assert.match(page, /<h2>تابعنا<\/h2>/);
+  assert.match(page, /href="https:\/\/www\.instagram\.com\/ons\.oman" target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(page, /tiktok\.com/);
+
+  // The about page: shown by default, edited, then hidden everywhere.
+  assert.equal(data.aboutPage.title, 'من نحن');
+  let about = await (await fetch(`${f.baseUrl}/about`)).text();
+  assert.match(about, /<h1>من نحن<\/h1>/);
+  assert.match(await (await fetch(`${f.baseUrl}/contact`)).text(), /href="\/about">من نحن</);
+  assert.match(await (await fetch(`${f.baseUrl}/sitemap.xml`)).text(), /\/about<\/loc>/);
+  const edited = { active: true, title: 'قصتنا', intro: 'بدأنا من مسقط.', sections: [{ title: 'رؤيتنا', body: 'مناسبات أسهل <للجميع>' }] };
+  assert.equal((await f.admin('/api/admin/about-page', { ...edited, sections: [{ title: 'رؤيتنا', body: '' }] }, 'PUT')).status, 400);
+  assert.equal((await customer.request('/api/admin/about-page', edited, 'PUT')).status, 403);
+  assert.equal((await f.admin('/api/admin/about-page', edited, 'PUT')).status, 200);
+  about = await (await fetch(`${f.baseUrl}/about`)).text();
+  assert.match(about, /<h1>قصتنا<\/h1>[\s\S]*بدأنا من مسقط[\s\S]*<h2>رؤيتنا<\/h2><p>مناسبات أسهل &lt;للجميع&gt;<\/p>/);
+  assert.equal((await f.admin('/api/admin/about-page', { ...edited, active: false }, 'PUT')).status, 200);
+  assert.equal((await fetch(`${f.baseUrl}/about`)).status, 404);
+  assert.equal((await customer.request('/api/bootstrap')).body.aboutPage, null);
+  assert.doesNotMatch(await (await fetch(`${f.baseUrl}/contact`)).text(), /href="\/about"/);
+  assert.doesNotMatch(await (await fetch(`${f.baseUrl}/sitemap.xml`)).text(), /\/about<\/loc>/);
+  assert.equal((await f.admin('/api/bootstrap')).body.aboutPage.active, false, 'the admin still sees the hidden page');
+});

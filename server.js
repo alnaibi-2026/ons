@@ -1823,7 +1823,27 @@ const PANEL_FILES = {
   '/admin/write-excel-file.min.js': ['node_modules/write-excel-file/bundle/write-excel-file.min.js', 'text/javascript; charset=utf-8'],
 };
 
-function renderStaticFile(res, pathname, host = '') {
+// Pages link their scripts and styles with ?v=<hash of the file>, worked out once per file per start,
+// so a changed file always gets a new address and browsers can keep the rest without asking again.
+const assetVersions = new Map();
+function assetVersion(link) {
+  if (!assetVersions.has(link)) {
+    assetVersions.set(link, readFile(path.join(ROOT, link.slice(1)))
+      .then((bytes) => createHash('sha256').update(bytes).digest('hex').slice(0, 10))
+      .catch(() => ''));
+  }
+  return assetVersions.get(link);
+}
+
+const VERSIONED_LINK = /((?:src|href)=")(\/[a-z0-9/._-]+\.(?:js|css))\?v=[^"]*"/gi;
+async function withAssetVersions(contents) {
+  const html = contents.toString('utf8');
+  const links = [...new Set([...html.matchAll(VERSIONED_LINK)].map((match) => match[2]))];
+  const versions = new Map(await Promise.all(links.map(async (link) => [link, await assetVersion(link)])));
+  return Buffer.from(html.replace(VERSIONED_LINK, (whole, start, link) => (versions.get(link) ? `${start}${link}?v=${versions.get(link)}"` : whole)));
+}
+
+function renderStaticFile(res, pathname, host = '', versioned = false) {
   const adminHost = (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase();
   const onAdminHost = Boolean(adminHost) && host.toLowerCase() === adminHost;
   const files = {
@@ -1837,6 +1857,7 @@ function renderStaticFile(res, pathname, host = '') {
     '/app-account.js': ['app-account.js', 'text/javascript; charset=utf-8'],
     '/app-map-picker.js': ['app-map-picker.js', 'text/javascript; charset=utf-8'],
     '/app-legal.js': ['app-legal.js', 'text/javascript; charset=utf-8'],
+    '/app-strips.js': ['app-strips.js', 'text/javascript; charset=utf-8'],
     ...Object.fromEntries(['arabic-400', 'arabic-600', 'latin-400', 'latin-600'].map((name) => [`/fonts/plex-${name}.woff2`, [`fonts/plex-${name}.woff2`, 'font/woff2']])),
     '/hall-hero.svg': ['hall-hero.svg', 'image/svg+xml; charset=utf-8'],
     '/ons-logo.jpg': ['ons-logo.jpg', 'image/jpeg'],
@@ -1851,7 +1872,7 @@ function renderStaticFile(res, pathname, host = '') {
   else if (!adminHost) file = PANEL_FILES[pathname] || files[pathname];
   else file = files[pathname];
   if (!file) return false;
-  readFile(path.join(ROOT, file[0])).then((contents) => {
+  readFile(path.join(ROOT, file[0])).then((contents) => (file[1].startsWith('text/html') ? withAssetVersions(contents) : contents)).then((contents) => {
     const headers = {
       'Content-Type': file[1],
       'Content-Length': contents.length,
@@ -1859,6 +1880,10 @@ function renderStaticFile(res, pathname, host = '') {
       'X-Content-Type-Options': 'nosniff',
     };
     if (file[1] === 'font/woff2') headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    // Scripts and styles are linked with ?v=<release>, so a new release gets a new address:
+    // browsers may keep a versioned copy for good instead of asking again on every page.
+    if (versioned && /^text\/(javascript|css)/.test(file[1])) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    if (file[1].startsWith('image/')) headers['Cache-Control'] = 'public, max-age=86400';
     if (pathname === '/OneSignalSDKWorker.js') headers['Service-Worker-Allowed'] = '/';
     res.writeHead(200, headers);
     res.end(contents);
@@ -5817,7 +5842,7 @@ export async function createRiwaqApp({
         : /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(host);
       httpErrorIf(!hostAllowed, 403, 'اسم المضيف غير مسموح.', 'invalid_host');
       const url = new URL(req.url || '/', `http://${host}`);
-      if (renderStaticFile(res, url.pathname, host)) return;
+      if (renderStaticFile(res, url.pathname, host, url.searchParams.has('v'))) return;
       const isAdminHost = host.toLowerCase() === (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase();
       if (req.method === 'GET' && !isAdminHost && await renderPublicPage(res, url.pathname, host, url.searchParams)) return;
       if (url.pathname.startsWith('/media/')) {

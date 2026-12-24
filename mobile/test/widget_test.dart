@@ -14,6 +14,7 @@ import 'package:ons_mobile/business_screens.dart';
 import 'package:ons_mobile/customer_event.dart';
 import 'package:ons_mobile/customer_screens.dart' show ServicesTab;
 import 'package:ons_mobile/format.dart';
+import 'package:ons_mobile/help_pages.dart';
 import 'package:ons_mobile/legal_screen.dart';
 import 'package:ons_mobile/main.dart';
 import 'package:ons_mobile/partner_packages.dart';
@@ -29,7 +30,13 @@ http.Response json(Object body, {int status = 200, Map<String, String> headers =
     );
 
 Map<String, dynamic> bootstrap(String role) => {
-      'user': {'id': 'u1', 'name': 'سالم', 'email': 'salem@example.com', 'role': role, 'roles': ['customer', 'owner']},
+      'user': {
+        'id': 'u1',
+        'name': 'سالم',
+        'email': 'salem@example.com',
+        'role': role,
+        'roles': ['customer', 'owner']
+      },
       'version': 'v1',
       'paymentMode': 'sandbox',
       'homeHighlights': [
@@ -43,18 +50,43 @@ Map<String, dynamic> bootstrap(String role) => {
       ],
       'venues': [
         {
-          'id': 'v1', 'name': 'قاعة اللؤلؤة', 'city': 'مسقط', 'capacity': 200, 'price': 300, 'deposit': 50, 'status': 'active',
-          'owner_id': 'u1', 'booking_start': '17:00', 'booking_end': '23:00', 'market_code': 'OM', 'blocked_dates': <String>[],
+          'id': 'v1',
+          'name': 'قاعة اللؤلؤة',
+          'city': 'مسقط',
+          'capacity': 200,
+          'price': 300,
+          'deposit': 50,
+          'status': 'active',
+          'owner_id': 'u1',
+          'booking_start': '17:00',
+          'booking_end': '23:00',
+          'market_code': 'OM',
+          'blocked_dates': <String>[],
           'instant_booking': true,
           'packages': [
-            {'name': 'الأساسية', 'price': 300, 'includes': ['القاعة']}
+            {
+              'name': 'الأساسية',
+              'price': 300,
+              'includes': ['القاعة']
+            }
           ],
         },
       ],
       'bookings': [
         {
-          'id': 'RW-0001', 'venue': 'قاعة اللؤلؤة', 'venue_id': 'v1', 'owner_id': 'u1', 'customer_id': 'u2', 'customer': 'منى',
-          'status': 'pending', 'date': '2027-01-10', 'start': '17:00', 'end': '23:00', 'guests': 100, 'total': 345, 'currency': 'OMR',
+          'id': 'RW-0001',
+          'venue': 'قاعة اللؤلؤة',
+          'venue_id': 'v1',
+          'owner_id': 'u1',
+          'customer_id': 'u2',
+          'customer': 'منى',
+          'status': 'pending',
+          'date': '2027-01-10',
+          'start': '17:00',
+          'end': '23:00',
+          'guests': 100,
+          'total': 345,
+          'currency': 'OMR',
           'deposit': 50,
         },
       ],
@@ -81,13 +113,18 @@ void main() {
       client: MockClient((request) async {
         seen.add(request);
         if (request.url.path == '/api/auth/login') {
-          return json({'user': {'id': 'u1'}, 'csrf': 'token-1'}, headers: {
+          return json({
+            'user': {'id': 'u1'},
+            'csrf': 'token-1'
+          }, headers: {
             'set-cookie': 'riwaq_session=abc%2F1; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800; Secure,'
                 'riwaq_csrf=token-1; SameSite=Strict; Path=/; Max-Age=604800; Secure',
           });
         }
         if (request.url.path == '/api/auth/logout') {
-          return json({'ok': true}, headers: {
+          return json({
+            'ok': true
+          }, headers: {
             'set-cookie': 'riwaq_session=; HttpOnly; Path=/; Max-Age=0,riwaq_csrf=; Path=/; Max-Age=0',
           });
         }
@@ -343,12 +380,33 @@ void main() {
   testWidgets('an owner sees the paid packages, their orders and the registration fee', (tester) async {
     final data = bootstrap('owner')
       ..['ownerPackages'] = [
-        {'id': 'PKG-1', 'kind': 'ad', 'name': 'أعلى البحث أسبوع', 'description': '', 'placement': 'search_top', 'duration_days': 7, 'price': 12.5, 'active': true},
+        {
+          'id': 'PKG-1',
+          'kind': 'ad',
+          'name': 'أعلى البحث أسبوع',
+          'description': '',
+          'placement': 'search_top',
+          'duration_days': 7,
+          'price': 12.5,
+          'active': true
+        },
         {'id': 'PKG-2', 'kind': 'subscription', 'name': 'اشتراك شهري', 'description': '', 'placement': '', 'duration_days': 30, 'price': 20, 'active': true},
       ]
       ..['packageOrders'] = [
-        {'id': 'PO-1', 'kind': 'ad', 'package_name': 'أعلى البحث أسبوع', 'venue_name': 'قاعة اللؤلؤة', 'price': 12.5, 'currency': 'OMR',
-          'starts_on': '2026-12-20', 'ends_on': '2026-12-26', 'status': 'active', 'payment_status': 'paid', 'review_reason': '', 'can_renew': true},
+        {
+          'id': 'PO-1',
+          'kind': 'ad',
+          'package_name': 'أعلى البحث أسبوع',
+          'venue_name': 'قاعة اللؤلؤة',
+          'price': 12.5,
+          'currency': 'OMR',
+          'starts_on': '2026-12-20',
+          'ends_on': '2026-12-26',
+          'status': 'active',
+          'payment_status': 'paid',
+          'review_reason': '',
+          'can_renew': true
+        },
       ]
       ..['packageSettings'] = {'registration_due': true, 'registration_fee': 15, 'card_payments': true, 'today': '2026-12-21'};
     final state = AppState(OnsApi(
@@ -363,14 +421,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.descendant(of: find.byType(Drawer), matching: find.text('الباقات والإعلانات')), 200, scrollable: find.descendant(of: find.byType(Drawer), matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(find.descendant(of: find.byType(Drawer), matching: find.text('الباقات والإعلانات')), 200,
+        scrollable: find.descendant(of: find.byType(Drawer), matching: find.byType(Scrollable)).first);
     await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('الباقات والإعلانات')));
     await tester.pumpAndSettle();
     expect(find.text('رسوم التسجيل'), findsOneWidget);
     expect(find.text('أعلى البحث أسبوع'), findsWidgets);
     expect(find.text('اشتراك شهري'), findsOneWidget);
     expect(find.text('اطلب'), findsNWidgets(2));
-    await tester.scrollUntilVisible(find.textContaining('تعمل الآن'), 300, scrollable: find.descendant(of: find.byType(PartnerPackagesTab), matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(find.textContaining('تعمل الآن'), 300,
+        scrollable: find.descendant(of: find.byType(PartnerPackagesTab), matching: find.byType(Scrollable)).first);
     expect(find.textContaining('تعمل الآن'), findsOneWidget);
     expect(find.text('جدّد'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('استلام العروض عبر واتساب'), 300,
@@ -390,7 +450,9 @@ void main() {
       client: MockClient((request) async {
         if (request.url.path == '/api/customer/provider-application' && request.method == 'POST') {
           sent = jsonDecode(request.body) as Map<String, dynamic>;
-          return json({'application': {'id': 'PA-1', 'status': 'pending'}}, status: 201);
+          return json({
+            'application': {'id': 'PA-1', 'status': 'pending'}
+          }, status: 201);
         }
         return request.url.path == '/api/bootstrap' ? json(data) : json({});
       }),
@@ -446,7 +508,16 @@ void main() {
   testWidgets('a customer owed a refund is asked for a bank account, and a wrong one is refused', (tester) async {
     final data = bootstrap('customer')
       ..['bookings'] = [
-        {'id': 'B-1', 'customer_id': 'u-customer', 'venue': 'قاعة', 'date': '2030-01-01', 'status': 'cancelled', 'payment_status': 'paid', 'refund_status': 'due', 'refund_due': 41},
+        {
+          'id': 'B-1',
+          'customer_id': 'u-customer',
+          'venue': 'قاعة',
+          'date': '2030-01-01',
+          'status': 'cancelled',
+          'payment_status': 'paid',
+          'refund_status': 'due',
+          'refund_due': 41
+        },
       ]
       ..['refundAccount'] = null;
     final sent = <Map<String, dynamic>>[];
@@ -508,7 +579,16 @@ void main() {
   testWidgets('the owner application asks for the location and policy answers before sending', (tester) async {
     final data = bootstrap('customer')
       ..['markets'] = [
-        {'code': 'OM', 'name': 'سلطنة عُمان', 'active': true, 'tax': 5, 'currency_code': 'OMR', 'governorates': {'محافظة مسقط': ['بوشر', 'السيب']}},
+        {
+          'code': 'OM',
+          'name': 'سلطنة عُمان',
+          'active': true,
+          'tax': 5,
+          'currency_code': 'OMR',
+          'governorates': {
+            'محافظة مسقط': ['بوشر', 'السيب']
+          }
+        },
       ]
       ..['venuePolicyItems'] = [
         {'id': 'pets', 'label_ar': 'الحيوانات الأليفة', 'kind': 'yes_no', 'active': true},
@@ -519,7 +599,9 @@ void main() {
       client: MockClient((request) async {
         if (request.method == 'POST' && request.url.path.startsWith('/api/customer/owner-application')) {
           posts[request.url.path] = jsonDecode(request.body) as Map<String, dynamic>;
-          return json({'application': {'id': 'OA-1', 'status': 'pending'}}, status: 201);
+          return json({
+            'application': {'id': 'OA-1', 'status': 'pending'}
+          }, status: 201);
         }
         return request.url.path == '/api/bootstrap' ? json(data) : json({});
       }),
@@ -601,7 +683,9 @@ void main() {
     expect(application['city'], 'السيب');
     expect(application['latitude'], closeTo(23.588, 0.001));
     expect(application['rooms'], 2);
-    expect(application['policy_answers'], {'pets': {'allowed': false}});
+    expect(application['policy_answers'], {
+      'pets': {'allowed': false}
+    });
     expect(messages.last, contains('أُرسل طلب صاحب القاعة'));
     state.dispose();
   });
@@ -639,7 +723,9 @@ void main() {
     await tester.tap(find.text('حفظ'));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
-    expect(saved, {'categories': [providerCategories.keys.first]});
+    expect(saved, {
+      'categories': [providerCategories.keys.first]
+    });
     await tester.scrollUntilVisible(find.text('صور أعمالي'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('بانتظار اعتماد الإدارة'), findsOneWidget);
     expect(find.textContaining('غير واضحة'), findsOneWidget);
@@ -656,10 +742,24 @@ void main() {
           asked = request.url;
           return json({
             'bookings': [
-              {'id': 'RW-0099', 'venue': 'قاعة اللؤلؤة', 'venue_id': 'v1', 'owner_id': 'u1', 'customer': 'خالد', 'status': 'confirmed',
-                'date': '2025-05-01', 'start': '17:00', 'end': '23:00', 'guests': 80, 'total': 300, 'currency': 'OMR'},
+              {
+                'id': 'RW-0099',
+                'venue': 'قاعة اللؤلؤة',
+                'venue_id': 'v1',
+                'owner_id': 'u1',
+                'customer': 'خالد',
+                'status': 'confirmed',
+                'date': '2025-05-01',
+                'start': '17:00',
+                'end': '23:00',
+                'guests': 80,
+                'total': 300,
+                'currency': 'OMR'
+              },
             ],
-            'total': 1, 'page': 1, 'pageSize': 50,
+            'total': 1,
+            'page': 1,
+            'pageSize': 50,
           });
         }
         return request.url.path == '/api/bootstrap' ? json(data) : json({});
@@ -688,9 +788,27 @@ void main() {
       client: MockClient((request) async {
         if (request.url.path == '/api/customer/events/RW-0001') {
           return json({
-            'booking': {'id': 'RW-0001', 'venue': 'قاعة اللؤلؤة', 'date': '2027-01-10', 'start': '17:00', 'end': '23:00', 'status': 'confirmed', 'total': 345, 'currency': 'OMR'},
+            'booking': {
+              'id': 'RW-0001',
+              'venue': 'قاعة اللؤلؤة',
+              'date': '2027-01-10',
+              'start': '17:00',
+              'end': '23:00',
+              'status': 'confirmed',
+              'total': 345,
+              'currency': 'OMR'
+            },
             'services': [
-              {'id': 'SB-1', 'service_name': 'تصوير الحفل', 'provider_name': 'استوديو', 'date': '2027-01-10', 'start': '18:00', 'end': '22:00', 'price': 120, 'status': 'pending'},
+              {
+                'id': 'SB-1',
+                'service_name': 'تصوير الحفل',
+                'provider_name': 'استوديو',
+                'date': '2027-01-10',
+                'start': '18:00',
+                'end': '22:00',
+                'price': 120,
+                'status': 'pending'
+              },
             ],
           });
         }
@@ -735,7 +853,11 @@ void main() {
     });
     state.onMessage = (message, {error = false}) => messages.add(message);
     expect(payoutAccountSummary(state), 'بنك ظفار · 222222222');
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(key: const Key('open-payout'), onPressed: () => openPayoutAccount(context, state), child: const Text('open'))))));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) =>
+                    TextButton(key: const Key('open-payout'), onPressed: () => openPayoutAccount(context, state), child: const Text('open'))))));
     await tester.tap(find.byKey(const Key('open-payout')));
     await tester.pumpAndSettle();
     expect(find.text('الحساب المعتمد حاليًا'), findsOneWidget);
@@ -796,7 +918,9 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
     await tester.pumpAndSettle();
-    expect(sent, [{'enabled': false}]);
+    expect(sent, [
+      {'enabled': false}
+    ]);
     expect(state.pushEnabled, isFalse);
     expect(messages, contains('أُوقفت إشعارات الهاتف. تبقى ظاهرة في صفحة الإشعارات.'));
     await tester.runAsync(() async {
@@ -812,16 +936,71 @@ void main() {
   testWidgets('services are grouped by provider like venues, filtered, and a provider page lists every option with reviews', (tester) async {
     final data = bootstrap('customer')
       ..['markets'] = [
-        {'code': 'OM', 'governorates': {'محافظة مسقط': ['مسقط'], 'محافظة ظفار': ['صلالة']}},
+        {
+          'code': 'OM',
+          'governorates': {
+            'محافظة مسقط': ['مسقط'],
+            'محافظة ظفار': ['صلالة']
+          }
+        },
       ]
       ..['providerServices'] = [
-        {'id': 's1', 'provider_id': 'p1', 'provider_name': 'استوديو مسقط', 'category': 'photography', 'name': 'تصوير ساعتين', 'price': 60, 'start': '18:00', 'end': '20:00', 'cancellation_policy': 'deadline', 'cancellation_days': 3},
-        {'id': 's2', 'provider_id': 'p1', 'provider_name': 'استوديو مسقط', 'category': 'photography', 'name': 'ألبوم كامل', 'price': 120, 'start': '18:00', 'end': '23:00', 'cancellation_policy': 'non_refundable', 'cancellation_days': 1},
-        {'id': 's3', 'provider_id': 'p2', 'provider_name': 'عدسة صلالة', 'category': 'photography', 'name': 'تصوير', 'price': 40, 'start': '18:00', 'end': '20:00', 'cancellation_policy': 'non_refundable', 'cancellation_days': 1},
+        {
+          'id': 's1',
+          'provider_id': 'p1',
+          'provider_name': 'استوديو مسقط',
+          'category': 'photography',
+          'name': 'تصوير ساعتين',
+          'price': 60,
+          'start': '18:00',
+          'end': '20:00',
+          'cancellation_policy': 'deadline',
+          'cancellation_days': 3
+        },
+        {
+          'id': 's2',
+          'provider_id': 'p1',
+          'provider_name': 'استوديو مسقط',
+          'category': 'photography',
+          'name': 'ألبوم كامل',
+          'price': 120,
+          'start': '18:00',
+          'end': '23:00',
+          'cancellation_policy': 'non_refundable',
+          'cancellation_days': 1
+        },
+        {
+          'id': 's3',
+          'provider_id': 'p2',
+          'provider_name': 'عدسة صلالة',
+          'category': 'photography',
+          'name': 'تصوير',
+          'price': 40,
+          'start': '18:00',
+          'end': '20:00',
+          'cancellation_policy': 'non_refundable',
+          'cancellation_days': 1
+        },
       ]
       ..['serviceProviders'] = [
-        {'id': 'p1', 'name': 'استوديو مسقط', 'bio': 'مصورون منذ عشر سنوات', 'governorates': ['محافظة مسقط'], 'rating': 4.5, 'reviews': 1, 'bookings_count': 7},
-        {'id': 'p2', 'name': 'عدسة صلالة', 'bio': '', 'governorates': ['محافظة ظفار'], 'rating': 0, 'reviews': 0, 'bookings_count': 0},
+        {
+          'id': 'p1',
+          'name': 'استوديو مسقط',
+          'bio': 'مصورون منذ عشر سنوات',
+          'governorates': ['محافظة مسقط'],
+          'rating': 4.5,
+          'reviews': 1,
+          'bookings_count': 7
+        },
+        {
+          'id': 'p2',
+          'name': 'عدسة صلالة',
+          'bio': '',
+          'governorates': ['محافظة ظفار'],
+          'rating': 0,
+          'reviews': 0,
+          'bookings_count': 0
+        },
       ]
       ..['serviceReviews'] = [
         {'id': 'r1', 'provider_id': 'p1', 'service_name': 'ألبوم كامل', 'rating': 5, 'message': 'تصوير رائع', 'customer': 'سارة', 'created_at': '2030-01-02'},
@@ -858,10 +1037,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('مصورون منذ عشر سنوات'), findsOneWidget);
     expect(find.text('محافظة مسقط'), findsOneWidget);
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('book-service-s2')), 200, scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('book-service-s2')), 200,
+        scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
     expect(find.byKey(const ValueKey('book-service-s1')), findsOneWidget);
     expect(find.textContaining('قبل الموعد بـ3 أيام'), findsOneWidget);
-    await tester.scrollUntilVisible(find.textContaining('تصوير رائع'), 200, scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
+    await tester.scrollUntilVisible(find.textContaining('تصوير رائع'), 200,
+        scrollable: find.descendant(of: find.byType(ServiceProviderPage), matching: find.byType(Scrollable)).first);
     expect(find.textContaining('سارة'), findsOneWidget);
     state.dispose();
   });
@@ -914,7 +1095,12 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(calls['/api/auth/otp/register'], {
-      'channel': 'phone', 'identifier': '+96891234567', 'code': '123456', 'name': 'سالم', 'role': 'customer', 'password': 'secret-pass-2026',
+      'channel': 'phone',
+      'identifier': '+96891234567',
+      'code': '123456',
+      'name': 'سالم',
+      'role': 'customer',
+      'password': 'secret-pass-2026',
     });
     expect(state.user, isNotNull);
     state.dispose();
@@ -930,7 +1116,9 @@ void main() {
         if (path == '/api/public-config') return json({'whatsappCodes': true});
         if (path == '/api/auth/otp/request' || path == '/api/account/phone') calls.add('${request.method} $path ${request.body}');
         if (path == '/api/account/phone') {
-          (data['user'] as Map)..['phone'] = '+96891234567'..['phone_verified'] = true;
+          (data['user'] as Map)
+            ..['phone'] = '+96891234567'
+            ..['phone_verified'] = true;
           return json({'user': data['user']});
         }
         return path == '/api/bootstrap' ? json(data) : json({'sent': true});
@@ -968,4 +1156,56 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('the contact page shows the visible social accounts as icons, and the about page shows the admin text', (tester) async {
+    final data = bootstrap('customer')
+      ..['contactInfo'] = {
+        'emails': [],
+        'phones': [],
+        'whatsapp': '',
+        'address': '',
+        'hours': '',
+        'form': false,
+        'social': [
+          {'key': 'instagram', 'url': 'https://instagram.com/ons', 'visible': true},
+          {'key': 'tiktok', 'url': 'https://tiktok.com/@ons', 'visible': false},
+          {'key': 'x', 'url': 'javascript:alert(1)', 'visible': true},
+        ],
+      }
+      ..['socialPlatforms'] = [
+        {'key': 'instagram', 'label': 'إنستغرام', 'label_en': 'Instagram'},
+        {'key': 'x', 'label': 'إكس (تويتر)', 'label_en': 'X (Twitter)'},
+        {'key': 'tiktok', 'label': 'تيك توك', 'label_en': 'TikTok'},
+      ]
+      ..['aboutPage'] = {
+        'active': true,
+        'title': 'قصتنا',
+        'intro': 'بدأنا من مسقط.',
+        'sections': [
+          {'title': 'رؤيتنا', 'body': 'مناسبات أسهل للجميع'}
+        ],
+      };
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async => request.url.path == '/api/bootstrap' ? json(data) : json({})),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    await tester.pumpWidget(MaterialApp(home: ContactPage(state: state)));
+    await tester.pumpAndSettle();
+    expect(find.text('تابعنا'), findsOneWidget);
+    expect(find.byKey(const ValueKey('social-instagram')), findsOneWidget);
+    expect(find.byKey(const ValueKey('social-tiktok')), findsNothing, reason: 'hidden by the admin');
+    expect(find.byKey(const ValueKey('social-x')), findsNothing, reason: 'only https links open');
+
+    await tester.tap(find.text('من نحن'));
+    await tester.pumpAndSettle();
+    expect(find.text('قصتنا'), findsWidgets);
+    expect(find.text('بدأنا من مسقط.'), findsOneWidget);
+    expect(find.text('رؤيتنا'), findsOneWidget);
+    expect(find.text('مناسبات أسهل للجميع'), findsOneWidget);
+    state.dispose();
+  });
 }

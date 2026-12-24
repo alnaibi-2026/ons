@@ -175,6 +175,13 @@ class AccountTab extends StatelessWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ContactPage(state: state))),
             ),
+            if (state.data['aboutPage'] is Map)
+              ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: const Text('من نحن'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AboutPage(state: state))),
+              ),
             ListTile(
               leading: const Icon(Icons.policy_outlined),
               title: const Text('السياسات والشروط'),

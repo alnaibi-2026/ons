@@ -134,10 +134,37 @@ function renderContactPage() {
     contact.address ? `<article class="panel contact-card"><h2>العنوان</h2><p>${h(contact.address)}</p></article>` : '',
     contact.hours ? `<article class="panel contact-card"><h2>أوقات العمل</h2><p>${h(contact.hours)}</p></article>` : '',
   ].filter(Boolean);
+  const social = socialLinks();
+  if (social.length) {
+    cards.push(`<article class="panel contact-card contact-social"><h2>تابعنا</h2><div class="social-row">${social.map((platform) => `<a href="${h(platform.url)}" target="_blank" rel="noopener noreferrer" aria-label="${h(homeText(platform, 'label'))}">${socialBadge(platform)}<span>${h(homeText(platform, 'label'))}</span></a>`).join('')}</div></article>`);
+  }
   const form = contact.form === false ? '' : `<article class="panel contact-card contact-message"><h2>أرسل رسالة</h2><p>يصلك الرد في الإشعارات وعلى بريدك.</p><button class="button button-primary" data-action="contact-us">اكتب رسالتك</button></article>`;
   return `${heading('اتصل بنا', 'نسعد بخدمتك', 'تواصل مع فريق أنس بالطريقة التي تناسبك.')}
     <section class="contact-grid">${cards.join('')}${form}${!cards.length && !form ? '<article class="panel empty-state"><strong>لم تُضف بيانات التواصل بعد</strong></article>' : ''}</section>
-    <p><button class="button button-soft button-small" data-page="help">مركز المساعدة</button></p>`;
+    <p class="contact-more"><button class="button button-soft button-small" data-page="help">مركز المساعدة</button>${state.data?.aboutPage ? '<button class="button button-soft button-small" data-page="about">من نحن</button>' : ''}</p>`;
+}
+
+/** The social accounts the admin chose to show, with their icons, in the platforms' order. */
+function socialLinks() {
+  const saved = new Map((state.data?.contactInfo?.social || []).filter((item) => item.visible !== false && item.url).map((item) => [item.key, item.url]));
+  return (state.data?.socialPlatforms || []).filter((platform) => saved.has(platform.key)).map((platform) => ({ ...platform, url: saved.get(platform.key) }));
+}
+
+// The icons are fixed drawings sent by the server, not anything a user typed.
+function socialBadge(platform, size = 46) {
+  const icon = Math.round(size * 0.55);
+  return `<span class="social-badge" style="background:${h(platform.color)};color:${h(platform.ink)};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${icon}" height="${icon}" aria-hidden="true">${platform.icon}</svg></span>`;
+}
+
+function renderAboutPage() {
+  const about = state.data?.aboutPage;
+  if (!about) return '<article class="panel empty-state"><strong>هذه الصفحة غير متاحة الآن</strong></article>';
+  const social = socialLinks();
+  return `${heading('تعرّف على أنس', homeText(about, 'title'), '')}
+    ${homeText(about, 'intro') ? `<article class="panel about-intro"><p>${h(homeText(about, 'intro'))}</p></article>` : ''}
+    <section class="about-grid">${(about.sections || []).map((section, index) => `<article class="panel about-section"><span class="about-number">${index + 1}</span><h2>${h(homeText(section, 'title'))}</h2><p>${h(homeText(section, 'body'))}</p></article>`).join('')}</section>
+    ${social.length ? `<article class="panel about-social"><h2>تابعنا</h2><div class="social-row">${social.map((platform) => `<a href="${h(platform.url)}" target="_blank" rel="noopener noreferrer" aria-label="${h(homeText(platform, 'label'))}">${socialBadge(platform, 42)}</a>`).join('')}</div></article>` : ''}
+    <p class="contact-more"><button class="button button-primary button-small" data-page="contact">اتصل بنا</button><button class="button button-soft button-small" data-page="help">مركز المساعدة</button></p>`;
 }
 
 /** Filters the help center as the user types, without drawing the page again. */

@@ -122,7 +122,8 @@ List<String> omanGovernorates(AppState state) {
 
 /// A provider in one service section, laid out like a venue card.
 class ServiceProviderCard extends StatelessWidget {
-  const ServiceProviderCard({super.key, required this.state, required this.providerId, required this.category, required this.options, this.venueBookingId = ''});
+  const ServiceProviderCard(
+      {super.key, required this.state, required this.providerId, required this.category, required this.options, this.venueBookingId = ''});
 
   final AppState state;
   final String providerId;
@@ -203,6 +204,146 @@ class ServiceProviderCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A provider in a sliding strip: a full picture with the name, area, options and starting price over it.
+class ProviderSlide extends StatelessWidget {
+  const ProviderSlide({super.key, required this.state, required this.providerId, required this.category, required this.options, this.venueBookingId = ''});
+
+  final AppState state;
+  final String providerId;
+  final String category;
+  final List<Map<String, dynamic>> options;
+  final String venueBookingId;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = ServiceProvider.of(state, providerId);
+    final from = options.map((service) => numberOf(service['price'])).reduce((a, b) => a < b ? a : b);
+    final optionIds = {for (final service in options) text(service['id'])};
+    final picture = listOf(state.data['providerPortfolio'])
+            .where((item) => text(item['provider_id']) == providerId && optionIds.contains(text(item['service_id'])))
+            .map((item) => text(item['path']))
+            .firstOrNull ??
+        provider.images.firstOrNull;
+    return Material(
+      key: ValueKey('service-provider-$providerId-$category'),
+      color: brandDeep,
+      elevation: 3,
+      shadowColor: brand.withValues(alpha: 0.35),
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => ServiceProviderPage(state: state, providerId: providerId, category: category, venueBookingId: venueBookingId)),
+        ),
+        child: Stack(children: [
+          Positioned.fill(child: NetImage(state.api, picture, height: double.infinity)),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0.25, 1],
+                  colors: [Colors.transparent, Color(0xE6230712)],
+                ),
+              ),
+            ),
+          ),
+          if (options.any((service) => service['promoted'] == true))
+            PositionedDirectional(
+              top: 10,
+              start: 10,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(999)),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.workspace_premium_rounded, size: 14, color: brandDeep),
+                  SizedBox(width: 3),
+                  Text('مميز', style: TextStyle(color: brandDeep, fontWeight: FontWeight.w800, fontSize: 11.5)),
+                ]),
+              ),
+            ),
+          PositionedDirectional(
+            start: 14,
+            end: 14,
+            bottom: 14,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                Expanded(
+                  child: Text(provider.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
+                ),
+                if (provider.reviews > 0) ...[
+                  const Icon(Icons.star_rounded, color: gold, size: 18),
+                  Text(provider.rating.toStringAsFixed(1), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                ],
+              ]),
+              const SizedBox(height: 2),
+              Row(children: [
+                const Icon(Icons.place_outlined, color: Colors.white70, size: 15),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: Text(provider.coverage, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final service in options.take(2))
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(999)),
+                    child: Text(text(service['name']), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(999)),
+                  child: Text('${tr('يبدأ من')} ${money(from)}', style: const TextStyle(color: brandDeep, fontWeight: FontWeight.w800, fontSize: 13)),
+                ),
+                const Spacer(),
+                Text('${options.length} ${options.length == 1 ? tr('خيار') : tr('خيارات')}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              ]),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Every provider of one service section, listed one under the other.
+class ServiceGroupPage extends StatelessWidget {
+  const ServiceGroupPage(
+      {super.key, required this.state, required this.title, required this.category, required this.providers, required this.options, this.venueBookingId = ''});
+
+  final AppState state;
+  final String title;
+  final String category;
+  final List<String> providers;
+  final List<Map<String, dynamic>> options;
+  final String venueBookingId;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: ListView.separated(
+          padding: const EdgeInsets.all(16),
+          itemCount: providers.length,
+          separatorBuilder: (context, index) => const SizedBox(height: 10),
+          itemBuilder: (context, index) => ServiceProviderCard(
+            state: state,
+            providerId: providers[index],
+            category: category,
+            options: options.where((service) => text(service['provider_id']) == providers[index]).toList(),
+            venueBookingId: venueBookingId,
+          ),
+        ),
+      );
 }
 
 /// Ads bought by providers, shown at the top of the services page.

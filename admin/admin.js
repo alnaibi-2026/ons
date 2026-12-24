@@ -246,6 +246,34 @@ const ENGLISH = {
   'تعديل السؤال': 'Edit question', 'ظاهر للزوار': 'Visible to visitors', 'تم حفظ السؤال.': 'Question saved.', 'لا توجد أسئلة بعد.': 'No questions yet.',
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
+  'من نحن': 'About us',
+  'حسابات التواصل الاجتماعي': 'Social media accounts',
+  'تظهر الحسابات الظاهرة بأيقوناتها في «اتصل بنا» و«من نحن»، ويفتح الضغط عليها صفحة الحساب مباشرة.': 'Shown accounts appear with their icons on "Contact us" and "About us"; tapping one opens the account directly.',
+  'الصق رابط الحساب كما يظهر في المتصفح. اترك الرابط فارغًا لحذفه، وأزل علامة «يظهر» لإخفائه دون حذفه.': 'Paste the account link as it appears in the browser. Leave it empty to remove it, or untick "Shown" to hide it without removing it.',
+  'المنصة': 'Platform',
+  'الرابط': 'Link',
+  'لا يوجد رابط': 'No link',
+  'غير مضاف': 'Not added',
+  'يظهر': 'Shown',
+  'عرض الصفحة': 'View page',
+  'تعديل الصفحة': 'Edit page',
+  'إظهار الصفحة': 'Show page',
+  'إخفاء الصفحة': 'Hide page',
+  'مخفية': 'Hidden',
+  'ظاهرة': 'Shown',
+  'مضاف': 'Added',
+  'بالإنجليزية': 'In English',
+  'عنوان الصفحة': 'Page title',
+  'المقدمة': 'Introduction',
+  'صفحة «من نحن»': 'The "About us" page',
+  'الصفحة ظاهرة للمستخدمين': 'The page is shown to users',
+  'العنوان والمقدمة بالإنجليزية (اختياري)': 'Title and introduction in English (optional)',
+  'لا توجد أقسام.': 'No sections.',
+  'تم حفظ صفحة «من نحن».': 'The "About us" page was saved.',
+  'الصفحة ظاهرة الآن.': 'The page is shown now.',
+  'أُخفيت الصفحة.': 'The page is hidden.',
+  'اكتب العنوان والنص لكل قسم، أو اتركهما فارغين لحذفه.': 'Write the title and text of each section, or leave both empty to remove it.',
+  'تظهر في الموقع والتطبيق وفي /about، ورابطها في أسفل الصفحات العامة وفي الإعدادات. عند إخفائها يختفي رابطها من كل مكان.': 'Shown on the website, the app and /about, linked at the bottom of the public pages and in Settings. Hiding it removes the link everywhere.',
   'مركز المساعدة': 'Help center',
   'البانر أعلى الصفحة': 'Top banner',
   'البانر أعلى الصفحة الرئيسية': 'Home page top banner',
@@ -549,7 +577,7 @@ const PAGE_GROUPS = [
   ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
-  ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['help', 'مركز المساعدة'], ['contact', 'اتصل بنا'], ['blog', 'المدونة']]],
+  ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['help', 'مركز المساعدة'], ['contact', 'اتصل بنا'], ['about', 'من نحن'], ['blog', 'المدونة']]],
   ['الإعدادات', [['types', 'أنواع القاعات'], ['policies', 'بنود سياسات القاعات'], ['legal', 'المستندات القانونية'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
@@ -578,6 +606,7 @@ const ICONS = {
   blog: '<path d="M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5"/>',
   help: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M5.6 5.6l3.6 3.6M14.8 14.8l3.6 3.6M18.4 5.6l-3.6 3.6M9.2 14.8l-3.6 3.6"/>',
   contact: '<path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/>',
+  about: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -966,7 +995,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -2867,7 +2896,74 @@ function contact() {
     ${panel('بيانات التواصل', `<div class="row"><div><strong>البريد الإلكتروني</strong><ul class="plain-list">${lines(c.emails)}</ul></div>
       <div><strong>الهاتف</strong><ul class="plain-list">${lines(c.phones)}</ul></div></div>
       <ul class="plain-list"><li><strong>واتساب:</strong> <bdi dir="ltr">${h(c.whatsapp || '—')}</bdi></li><li><strong>العنوان:</strong> ${h(c.address || '—')}</li>
-      <li><strong>أوقات العمل:</strong> ${h(c.hours || '—')}</li><li><strong>نموذج المراسلة:</strong> ${c.form === false ? 'مخفي' : 'ظاهر'}</li></ul>`)}`;
+      <li><strong>أوقات العمل:</strong> ${h(c.hours || '—')}</li><li><strong>نموذج المراسلة:</strong> ${c.form === false ? 'مخفي' : 'ظاهر'}</li></ul>`)}
+    ${panel('حسابات التواصل الاجتماعي', `<p class="list-note"><span>تظهر الحسابات الظاهرة بأيقوناتها في «اتصل بنا» و«من نحن»، ويفتح الضغط عليها صفحة الحساب مباشرة.</span></p>
+      ${table(['المنصة', 'الرابط', 'الحالة', ''], socialPlatforms().map((p) => {
+        const saved = (c.social || []).find((item) => item.key === p.key);
+        return `<tr><td><span class="social-cell">${socialBadge(p, 30)} ${h(p.label)}</span></td><td>${saved?.url ? `<a href="${h(saved.url)}" target="_blank" rel="noopener noreferrer" dir="ltr">${h(saved.url)}</a>` : '<small>لا يوجد رابط</small>'}</td>
+          <td>${!saved?.url ? pill('غير مضاف', 'warn') : saved.visible ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
+          <td class="actions">${saved?.url ? btn(saved.visible ? 'إخفاء' : 'إظهار', 'toggle-social', { key: p.key }) : ''}${btn(saved?.url ? 'تعديل' : 'إضافة', 'edit-contact')}</td></tr>`;
+      }), '')}`)}`;
+}
+
+function socialPlatforms() {
+  return state.data.socialPlatforms || [];
+}
+
+// The icons are fixed drawings from the server, not text anyone typed.
+function socialBadge(platform, size = 30) {
+  const icon = Math.round(size * 0.56);
+  return `<span class="social-badge" style="background:${h(platform.color)};color:${h(platform.ink)};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${icon}" height="${icon}" aria-hidden="true">${platform.icon}</svg></span>`;
+}
+
+function contactBody(c, social = c.social || []) {
+  return {
+    emails: c.emails || [], phones: c.phones || [], whatsapp: c.whatsapp || '', address: c.address || '', hours: c.hours || '', form: c.form !== false, social,
+  };
+}
+
+function about() {
+  const a = state.data.aboutPage || {};
+  return `${head('من نحن', `<a class="btn" href="/about" target="_blank" rel="noopener">عرض الصفحة</a>${btn(a.active === false ? 'إظهار الصفحة' : 'إخفاء الصفحة', 'toggle-about')}<button class="btn primary" type="button" data-action="edit-about">تعديل الصفحة</button>`)}
+    <p class="list-note"><span>تظهر في الموقع والتطبيق وفي <bdi>/about</bdi>، ورابطها في أسفل الصفحات العامة وفي الإعدادات. عند إخفائها يختفي رابطها من كل مكان.</span></p>
+    ${panel(`${h(a.title || 'من نحن')} ${a.active === false ? pill('مخفية', 'warn') : pill('ظاهرة', 'ok')}`, `<p style="white-space:pre-line">${h(a.intro || '—')}</p>
+      ${table(['#', 'القسم', 'النص', 'بالإنجليزية'], (a.sections || []).map((s, index) => `<tr><td>${index + 1}</td><td><strong>${h(s.title)}</strong></td><td style="white-space:pre-line">${h(s.body)}</td><td>${s.title_en || s.body_en ? pill('مضاف', 'ok') : '<small>—</small>'}</td></tr>`), 'لا توجد أقسام.')}`)}`;
+}
+
+const ABOUT_SLOTS = 6;
+
+function aboutDialog() {
+  const a = state.data.aboutPage || {};
+  const sections = a.sections || [];
+  const slot = (index) => {
+    const s = sections[index] || {};
+    return `<fieldset class="check-group"><legend>القسم ${index + 1}</legend>
+      ${field({ name: `s_title_${index}`, label: 'العنوان', value: s.title || '', placeholder: index ? '' : 'مثل: رسالتنا' })}
+      ${field({ name: `s_body_${index}`, label: 'النص', type: 'textarea', rows: 3, value: s.body || '' })}
+      <details><summary>بالإنجليزية (اختياري)</summary>${field({ name: `s_title_en_${index}`, label: 'Title', value: s.title_en || '' })}${field({ name: `s_body_en_${index}`, label: 'Text', type: 'textarea', rows: 3, value: s.body_en || '' })}</details></fieldset>`;
+  };
+  openDialog({
+    title: 'صفحة «من نحن»',
+    body: `${field({ name: 'title', label: 'عنوان الصفحة', value: a.title || 'من نحن', required: true })}
+      ${field({ name: 'intro', label: 'المقدمة', type: 'textarea', rows: 4, value: a.intro || '' })}
+      <details><summary>العنوان والمقدمة بالإنجليزية (اختياري)</summary>${field({ name: 'title_en', label: 'Title', value: a.title_en || '' })}${field({ name: 'intro_en', label: 'Introduction', type: 'textarea', rows: 3, value: a.intro_en || '' })}</details>
+      <p class="list-note"><span>حتى ${ABOUT_SLOTS} أقسام. اترك العنوان والنص فارغين لحذف القسم.</span></p>
+      ${Array.from({ length: ABOUT_SLOTS }, (_, index) => slot(index)).join('')}
+      <label class="check"><input type="checkbox" name="active" ${a.active === false ? '' : 'checked'} /> <span>الصفحة ظاهرة للمستخدمين</span></label>`,
+    onOpen: (form) => form.querySelectorAll('input[name$="_en"],textarea[name$="_en"],input[name^="s_title_en"],textarea[name^="s_body_en"]').forEach((input) => input.setAttribute('dir', 'ltr')),
+    onSubmit: async (form) => {
+      const value = (name) => String(form.get(name) || '').trim();
+      const picked = Array.from({ length: ABOUT_SLOTS }, (_, index) => ({
+        title: value(`s_title_${index}`), body: value(`s_body_${index}`), title_en: value(`s_title_en_${index}`), body_en: value(`s_body_en_${index}`),
+      })).filter((s) => s.title || s.body);
+      const half = picked.find((s) => !s.title || !s.body);
+      if (half) throw new Error('اكتب العنوان والنص لكل قسم، أو اتركهما فارغين لحذفه.');
+      await api('/api/admin/about-page', { method: 'PUT', body: {
+        active: form.get('active') === 'on', title: value('title'), title_en: value('title_en'), intro: value('intro'), intro_en: value('intro_en'), sections: picked,
+      } });
+      toast('تم حفظ صفحة «من نحن».');
+    },
+  });
 }
 
 function contactDialog() {
@@ -2883,8 +2979,14 @@ function contactDialog() {
       ${field({ name: 'whatsapp', label: 'رقم واتساب (اختياري)', value: c.whatsapp || '', placeholder: '+968 9xxxxxxx' })}
       ${field({ name: 'address', label: 'العنوان (اختياري)', type: 'textarea', rows: 2, value: c.address || '' })}
       ${field({ name: 'hours', label: 'أوقات العمل (اختياري)', type: 'textarea', rows: 2, value: c.hours || '', placeholder: 'مثل: من الأحد إلى الخميس، ٩ صباحًا – ٥ مساءً' })}
-      <label class="check"><input type="checkbox" name="form" ${c.form === false ? '' : 'checked'} /> <span>إظهار نموذج «أرسل رسالة» للمستخدمين</span></label>`,
-    onOpen: (form) => form.querySelectorAll('input[name^="email_value"],input[name^="phone_value"],input[name="whatsapp"]').forEach((input) => input.setAttribute('dir', 'ltr')),
+      <label class="check"><input type="checkbox" name="form" ${c.form === false ? '' : 'checked'} /> <span>إظهار نموذج «أرسل رسالة» للمستخدمين</span></label>
+      <fieldset class="check-group"><legend>حسابات التواصل الاجتماعي</legend><p class="list-note"><span>الصق رابط الحساب كما يظهر في المتصفح. اترك الرابط فارغًا لحذفه، وأزل علامة «يظهر» لإخفائه دون حذفه.</span></p>
+        ${socialPlatforms().map((p) => {
+          const saved = (c.social || []).find((item) => item.key === p.key);
+          return `<div class="social-edit">${socialBadge(p, 34)}${field({ name: `social_${p.key}`, label: p.label, value: saved?.url || '', placeholder: `https://${p.hosts?.[0] || ''}/…` })}
+            <label class="check"><input type="checkbox" name="social_visible_${p.key}" ${saved && !saved.visible ? '' : 'checked'} /> <span>يظهر</span></label></div>`;
+        }).join('')}</fieldset>`,
+    onOpen: (form) => form.querySelectorAll('input[name^="email_value"],input[name^="phone_value"],input[name="whatsapp"],input[name^="social_"]').forEach((input) => input.setAttribute('dir', 'ltr')),
     onSubmit: async (form) => {
       const pick = (name) => Array.from({ length: 4 }, (_, index) => ({
         label: String(form.get(`${name}_label_${index}`) || '').trim(), value: String(form.get(`${name}_value_${index}`) || '').trim(),
@@ -2892,6 +2994,7 @@ function contactDialog() {
       await api('/api/admin/contact-info', { method: 'PUT', body: {
         emails: pick('email'), phones: pick('phone'), whatsapp: String(form.get('whatsapp') || '').trim(),
         address: String(form.get('address') || '').trim(), hours: String(form.get('hours') || '').trim(), form: form.get('form') === 'on',
+        social: socialPlatforms().map((p) => ({ key: p.key, url: String(form.get(`social_${p.key}`) || '').trim(), visible: form.get(`social_visible_${p.key}`) === 'on' })).filter((item) => item.url),
       } });
       toast('تم حفظ بيانات التواصل.');
     },
@@ -3780,6 +3883,16 @@ const handlers = {
   'move-help': ({ id, direction }) => act(() => post(`/api/admin/help-articles/${id}/move`, { direction }), 'تم الترتيب.'),
   'delete-help': ({ id }) => confirmDialog('حذف هذا السؤال من مركز المساعدة نهائيًا؟', () => api(`/api/admin/help-articles/${id}`, { method: 'DELETE' }), 'حذف'),
   'edit-contact': () => contactDialog(),
+  'toggle-social': ({ key }) => {
+    const c = state.data.contactInfo || {};
+    const social = (c.social || []).map((item) => (item.key === key ? { ...item, visible: !item.visible } : item));
+    return act(() => api('/api/admin/contact-info', { method: 'PUT', body: contactBody(c, social) }), 'تم التحديث.');
+  },
+  'edit-about': () => aboutDialog(),
+  'toggle-about': () => {
+    const a = state.data.aboutPage || {};
+    return act(() => api('/api/admin/about-page', { method: 'PUT', body: { ...a, active: a.active === false } }), a.active === false ? 'الصفحة ظاهرة الآن.' : 'أُخفيت الصفحة.');
+  },
   'edit-home-section': ({ key }) => homeSectionDialog(key),
   'edit-home-banner': () => homeBannerDialog(),
   'toggle-home-section': ({ key }) => {

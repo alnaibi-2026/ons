@@ -66,7 +66,7 @@ class SectionHeader extends StatelessWidget {
 }
 
 /// A horizontal strip of venues that slides on by itself and pauses while the user swipes it.
-class VenueCarousel extends StatefulWidget {
+class VenueCarousel extends StatelessWidget {
   const VenueCarousel({
     super.key,
     required this.state,
@@ -85,34 +85,58 @@ class VenueCarousel extends StatefulWidget {
   final Duration interval;
 
   @override
-  State<VenueCarousel> createState() => _VenueCarouselState();
+  Widget build(BuildContext context) => AutoCarousel(
+        count: venues.length,
+        height: height,
+        fraction: fraction,
+        interval: interval,
+        itemBuilder: (context, index) => VenueSlide(state: state, venue: venues[index], compact: compact),
+      );
 }
 
-class _VenueCarouselState extends State<VenueCarousel> {
-  // The strip loops: it starts far from both ends, so it can keep moving either way.
-  static const _loops = 1000;
+/// Any strip of cards that slides on by itself: one card every [interval], back to the first after the last.
+/// It stays still on a hidden tab, when the phone asks for less motion, and for a while after the user swipes.
+class AutoCarousel extends StatefulWidget {
+  const AutoCarousel({
+    super.key,
+    required this.count,
+    required this.itemBuilder,
+    this.height = 260,
+    this.fraction = 0.84,
+    this.interval = const Duration(seconds: 4),
+  });
+
+  final int count;
+  final IndexedWidgetBuilder itemBuilder;
+  final double height;
+  final double fraction;
+  final Duration interval;
+
+  @override
+  State<AutoCarousel> createState() => _AutoCarouselState();
+}
+
+class _AutoCarouselState extends State<AutoCarousel> {
   late final PageController _controller;
   Timer? _timer;
   DateTime _pausedUntil = DateTime(0);
   int _page = 0;
 
-  int get _count => widget.venues.length;
-  int get _startPage => _count > 1 ? _count * _loops : 0;
+  int get _count => widget.count;
 
   @override
   void initState() {
     super.initState();
-    _page = _startPage;
-    _controller = PageController(viewportFraction: widget.fraction, initialPage: _page);
+    _controller = PageController(viewportFraction: widget.fraction);
     _start();
   }
 
   @override
-  void didUpdateWidget(VenueCarousel oldWidget) {
+  void didUpdateWidget(AutoCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.venues.length == _count) return;
-    _page = _startPage;
-    if (_controller.hasClients) _controller.jumpToPage(_page);
+    if (oldWidget.count == _count) return;
+    _page = 0;
+    if (_controller.hasClients) _controller.jumpToPage(0);
     _start();
   }
 
@@ -123,10 +147,10 @@ class _VenueCarouselState extends State<VenueCarousel> {
 
   void _advance() {
     if (!mounted || !_controller.hasClients) return;
-    // Stay still on a hidden tab, when the phone asks for less motion, or just after the user swiped.
     if (!TickerMode.valuesOf(context).enabled || MediaQuery.of(context).disableAnimations) return;
     if (DateTime.now().isBefore(_pausedUntil) || _controller.position.isScrollingNotifier.value) return;
-    _controller.nextPage(duration: const Duration(milliseconds: 650), curve: Curves.easeInOutCubic);
+    final next = _page + 1 >= _count ? 0 : _page + 1;
+    _controller.animateToPage(next, duration: Duration(milliseconds: next == 0 ? 900 : 650), curve: Curves.easeInOutCubic);
   }
 
   @override
@@ -139,13 +163,8 @@ class _VenueCarouselState extends State<VenueCarousel> {
   @override
   Widget build(BuildContext context) {
     if (_count == 0) return const SizedBox.shrink();
-    if (_count == 1) {
-      return SizedBox(
-        height: widget.height,
-        child: VenueSlide(state: widget.state, venue: widget.venues.first, compact: widget.compact),
-      );
-    }
-    final current = _page % _count;
+    if (_count == 1) return SizedBox(height: widget.height, child: widget.itemBuilder(context, 0));
+    final current = _page.clamp(0, _count - 1);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SizedBox(
         height: widget.height,
@@ -156,6 +175,8 @@ class _VenueCarouselState extends State<VenueCarousel> {
           },
           child: PageView.builder(
             controller: _controller,
+            itemCount: _count,
+            padEnds: false,
             onPageChanged: (page) => setState(() => _page = page),
             itemBuilder: (context, index) => AnimatedBuilder(
               animation: _controller,
@@ -168,10 +189,7 @@ class _VenueCarouselState extends State<VenueCarousel> {
                   child: Opacity(opacity: 1 - distance * 0.3, child: child),
                 );
               },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: VenueSlide(state: widget.state, venue: widget.venues[index % _count], compact: widget.compact),
-              ),
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: widget.itemBuilder(context, index)),
             ),
           ),
         ),

@@ -318,3 +318,12 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .check-group legend { font-weight: 700; padding: 0 6px; font-size: 13px; }
 .check-group .check { margin-bottom: 10px; }
 .check-group .row { flex-basis: 100%; }
+
+/* Social accounts on the contact page settings. */
+.social-badge { display: inline-grid; place-items: center; flex-shrink: 0; border-radius: 50%; vertical-align: middle; }
+.social-cell { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.social-edit { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 10px; margin-bottom: 8px; }
+.social-edit > .social-badge { margin-bottom: 8px; }
+.social-edit .check { margin-bottom: 10px; white-space: nowrap; }
+.check-group > .field, .check-group > details, .check-group > .social-edit, .check-group > .list-note { flex-basis: 100%; }
+.check-group details { margin-bottom: 10px; }
