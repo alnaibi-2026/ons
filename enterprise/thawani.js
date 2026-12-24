@@ -1,10 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-const credentialTable = (live) => (live ? 'thawani_live_credentials' : 'thawani_sandbox_credentials');
+// Each card gateway (Thawani, OMPAY) keeps its keys in its own pair of tables, one per environment.
+const credentialTable = (live, prefix = 'thawani') => `${prefix}_${live ? 'live' : 'sandbox'}_credentials`;
 
 export function ensureThawaniSchema(db) {
-  for (const live of [false, true]) {
-    db.exec(`CREATE TABLE IF NOT EXISTS ${credentialTable(live)} (
+  for (const [live, prefix] of [[false, 'thawani'], [true, 'thawani'], [false, 'ompay'], [true, 'ompay']]) {
+    db.exec(`CREATE TABLE IF NOT EXISTS ${credentialTable(live, prefix)} (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       iv TEXT NOT NULL,
       tag TEXT NOT NULL,
@@ -17,15 +18,16 @@ export function ensureThawaniSchema(db) {
 export const isThawaniEncryptionKey = (value) => typeof value === 'string'
   && /^[A-Za-z0-9+/]{43}=$/.test(value) && Buffer.from(value, 'base64').toString('base64') === value;
 
-export function createThawaniCredentialStore(db, masterKey, HttpError, { live = false } = {}) {
-  const table = credentialTable(live);
+/** Keys are saved as { publicKey, secretKey }; for OMPAY those are its API key and API secret. */
+export function createThawaniCredentialStore(db, masterKey, HttpError, { live = false, prefix = 'thawani', label = 'ثواني' } = {}) {
+  const table = credentialTable(live, prefix);
   function encryptionKey() {
     if (typeof masterKey !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(masterKey)) {
-      throw new HttpError(503, 'يجب إعداد مفتاح تشفير ثواني على الخادم أولاً.', 'thawani_encryption_key_missing');
+      throw new HttpError(503, `يجب إعداد مفتاح تشفير ${label} على الخادم أولاً.`, 'thawani_encryption_key_missing');
     }
     const key = Buffer.from(masterKey, 'base64');
     if (key.length !== 32 || key.toString('base64') !== masterKey) {
-      throw new HttpError(503, 'مفتاح تشفير ثواني غير صالح.', 'thawani_encryption_key_invalid');
+      throw new HttpError(503, `مفتاح تشفير ${label} غير صالح.`, 'thawani_encryption_key_invalid');
     }
     return key;
   }
@@ -40,7 +42,7 @@ export function createThawaniCredentialStore(db, masterKey, HttpError, { live = 
       const plaintext = Buffer.concat([decipher.update(Buffer.from(row.ciphertext, 'base64')), decipher.final()]);
       return { ...JSON.parse(plaintext.toString('utf8')), updated_at: row.updated_at };
     } catch {
-      throw new HttpError(503, 'تعذر فتح إعدادات ثواني؛ تحقق من مفتاح التشفير على الخادم.', 'thawani_credentials_unavailable');
+      throw new HttpError(503, `تعذر فتح إعدادات ${label}؛ تحقق من مفتاح التشفير على الخادم.`, 'thawani_credentials_unavailable');
     }
   }
 

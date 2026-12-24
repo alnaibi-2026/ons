@@ -228,7 +228,7 @@ class PartnerPackagesTab extends StatelessWidget {
           if (card)
             ListTile(
               leading: const Icon(Icons.credit_card, color: brand),
-              title: const Text('بطاقة عبر ثواني'),
+              title: const Text('بطاقة بنكية'),
               subtitle: const Text('تفعيل فوري'),
               onTap: () => Navigator.pop(context, 'card'),
             ),

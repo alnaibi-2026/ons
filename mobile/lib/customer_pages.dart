@@ -525,7 +525,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
 
   Map<String, (String, String, IconData)> get _paymentOptions => state.liveCard
       ? const {
-          'bank_card': ('بطاقة بنكية', 'عبر صفحة ثواني الآمنة', Icons.credit_card),
+          'bank_card': ('بطاقة بنكية', 'عبر صفحة الدفع الآمنة', Icons.credit_card),
           'bank_transfer': ('تحويل بنكي', 'تحويل إلى حساب القاعة مع الإيصال', Icons.account_balance_outlined),
         }
       : const {

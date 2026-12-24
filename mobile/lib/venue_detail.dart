@@ -158,7 +158,7 @@ class VenueDetailPage extends StatelessWidget {
                     const SizedBox(height: 6),
                     InfoRow('مبلغ التأمين', deposit > 0 ? money(deposit, currency) : 'غير مطلوب'),
                     Text(
-                      state.liveCard ? 'الدفع بعد موافقة القاعة، بالبطاقة عبر ثواني أو بالتحويل البنكي.' : 'خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.',
+                      state.liveCard ? 'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.' : 'خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.',
                       style: const TextStyle(color: muted, fontSize: 12),
                     ),
                     const Divider(height: 20),

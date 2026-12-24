@@ -38,8 +38,8 @@ Future<void> payBooking(BuildContext context, AppState state, Map<String, dynami
   final collection = service ? 'service-bookings' : 'bookings';
   final amount = service ? booking['price'] : booking['total'];
   if (state.liveCard) {
-    final ok = await confirmDialog(context, 'الدفع عبر ثواني',
-        'ستنتقل إلى صفحة ثواني الآمنة لدفع ${money(amount, booking['currency'])} بالبطاقة. بعد إتمام الدفع أغلق الصفحة وارجع إلى التطبيق.',
+    final ok = await confirmDialog(context, 'الدفع بالبطاقة',
+        'ستنتقل إلى صفحة الدفع الآمنة لدفع ${money(amount, booking['currency'])} بالبطاقة. بعد إتمام الدفع أغلق الصفحة وارجع إلى التطبيق.',
         action: 'متابعة للدفع');
     if (!ok) return;
     try {

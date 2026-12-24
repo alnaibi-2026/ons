@@ -247,6 +247,29 @@ const ENGLISH = {
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
   'تعبئة بالنص المقترح': 'Fill with the suggested text',
+  'في دفعات OMPAY يعود الإيجار للبطاقة تلقائيًا من صفحة الحجز، ويُحوَّل التأمين وحده يدويًا مع مرجعه.': 'For OMPAY payments the rental goes back to the card automatically from the booking page; only the deposit is transferred by hand with its reference.',
+  'الدفع بالبطاقة': 'Card payments', 'البوابة المستخدمة:': 'Gateway in use:', 'دفع حقيقي': 'Real payments', 'بيئة الاختبار': 'Test environment',
+  'الدفع بالبطاقة مفعّل': 'Card payments enabled', 'الدفع بالبطاقة متوقف': 'Card payments disabled',
+  'تفعيل الدفع بالبطاقة': 'Enable card payments', 'إيقاف الدفع بالبطاقة': 'Disable card payments', 'تم تحديث الدفع بالبطاقة.': 'Card payments updated.',
+  'تبديل البوابة لا يمس الدفعات السابقة: تبقى كل دفعة واستردادها على البوابة التي دُفعت بها.': 'Switching gateways does not touch earlier payments: each payment and its refund stay with the gateway it was paid through.',
+  'التحويل إلى OMPAY': 'Switch to OMPAY', 'التحويل إلى ثواني': 'Switch to Thawani',
+  'للتحويل إلى OMPAY احفظ مفاتيحها أولًا.': 'Save the OMPAY keys first to switch to it.', 'للتحويل إلى ثواني احفظ مفاتيحها أولًا.': 'Save the Thawani keys first to switch to it.',
+  'ثواني لا تعيد الأموال تلقائيًا: كل استرداد تحويل بنكي من حساب المنصة يُسجَّل بمرجعه.': 'Thawani does not return money automatically: each refund is a bank transfer from the platform account, recorded with its reference.',
+  'OMPAY - دفع حقيقي': 'OMPAY - real payments', 'OMPAY - بيئة الاختبار': 'OMPAY - test environment',
+  'تُقسَم كل دفعة عند الدفع: صافي صاحب القاعة أو مقدم الخدمة (الإيجار بعد العمولة، دون التأمين) يذهب إلى حسابه في OMPAY ويصله بعد يوم عمل. العمولة والتأمين يبقيان في حساب المنصة.': 'Each payment is split when it is made: the owner’s or provider’s net share (rental after commission, without the deposit) goes to their OMPAY account and reaches them after one working day. The commission and the deposit stay in the platform account.',
+  'التأمين يُعاد للعميل يدويًا بتحويل بنكي مع مرجعه، أما استرداد الإيجار عند الإلغاء فيعود للبطاقة تلقائيًا ويُخصم من تسويات صاحبه القادمة.': 'The deposit is returned to the customer by hand with a bank transfer and its reference; a rental refund on cancellation goes back to the card automatically and is deducted from its owner’s next settlements.',
+  'من ليس له حساب في OMPAY تبقى مستحقاته في حساب المنصة وتُحوَّل له بملف بنك مسقط كالمعتاد. الحسابات المربوطة:': 'Anyone without an OMPAY account keeps their earnings in the platform account, paid out through the Bank Muscat file as usual. Linked accounts:',
+  'عنوان الإشعارات:': 'Notification address:',
+  'إعداد مفاتيح OMPAY': 'Set up OMPAY keys', 'إعداد مفاتيح OMPAY الحقيقية': 'Set up live OMPAY keys', 'إعداد مفاتيح OMPAY التجريبية': 'Set up test OMPAY keys',
+  'ربط الإشعارات بالموقع': 'Connect notifications to the site', 'نجح الاتصال بـ OMPAY.': 'Connected to OMPAY.', 'رُبطت إشعارات OMPAY بالموقع.': 'OMPAY notifications connected to the site.',
+  'تم حفظ مفاتيح OMPAY.': 'OMPAY keys saved.',
+  'انسخ مفاتيح الإنتاج من لوحة تاجر OMPAY. تُحفظ مشفّرة ولا تُعرض مرة أخرى.': 'Copy the production keys from the OMPAY merchant dashboard. They are stored encrypted and never shown again.',
+  'انسخ المفاتيح من لوحة OMPAY التجريبية (sandbox). بعد الحفظ اختبر الاتصال ثم اربط الإشعارات بالموقع.': 'Copy the keys from the OMPAY sandbox dashboard. After saving, test the connection and then connect the notifications to the site.',
+  'حساب OMPAY': 'OMPAY account', 'حساب OMPAY ✓': 'OMPAY account ✓', 'رقم حساب التسوية': 'Settlement account ID', 'تم حفظ حساب OMPAY.': 'OMPAY account saved.',
+  'بعد الحفظ يذهب صافي نصيبه من كل دفعة جديدة إلى هذا الحساب مباشرة، ولا يدخل في ملف بنك مسقط. اترك الحقل فارغًا لإلغاء الربط والعودة للتحويل اليدوي.': 'After saving, their net share of each new payment goes straight to this account and is left out of the Bank Muscat file. Leave it empty to unlink and go back to manual payouts.',
+  'إرجاع المبلغ للعميل': 'Return the money to the customer', 'تنفيذ الاسترداد': 'Make the refund', 'مرجع تحويل التأمين البنكي': 'Deposit bank transfer reference',
+  'يُبلَّغ العميل فور التنفيذ، ولا يمكن التراجع.': 'The customer is told straight away, and this cannot be undone.',
+  'طُلب الاسترداد من OMPAY وأُبلغ العميل.': 'The refund was requested from OMPAY and the customer was told.',
   'النسخ الاحتياطي لقاعدة البيانات': 'Database backup',
   'ينزّل نسخة كاملة من قاعدة البيانات الآن: الحسابات والقاعات والحجوزات والمدفوعات والمحتوى. احفظها على جهازك أو في تخزين سحابي خاص، لأن النسخ اليومية التلقائية محفوظة على نفس الخادم. الصور المرفوعة غير مشمولة.': 'Downloads a full copy of the database now: accounts, venues, bookings, payments and content. Keep it on your device or in private cloud storage, because the automatic daily copies are on the same server. Uploaded pictures are not included.',
   'الملف فيه بيانات العملاء الشخصية، فلا ترسله لأحد ولا تحفظه في مكان مشترك.': 'The file holds customers\' personal data: do not send it to anyone or keep it in a shared place.',
@@ -672,7 +695,7 @@ const livePayments = () => state.data?.paymentMode === 'live';
 /** The Thawani payment behind a booking, if its money can really be returned. */
 const thawaniPayment = (bookingId) => (state.data?.thawaniPayments || []).find((item) => item.booking_id === bookingId && item.status === 'paid');
 
-const GATEWAYS = { thawani: 'ثواني', custom: 'مخصص' };
+const GATEWAYS = { thawani: 'ثواني', ompay: 'OMPAY', custom: 'مخصص' };
 // ---------- venue policy items ----------
 // The admin writes the items; owners answer yes or no (and days for "yes" when the item asks for them).
 // The cancellation item (system_key "cancellation") is stored as the venue's refund policy, not in policy_answers.
@@ -846,14 +869,16 @@ async function refreshIfChanged() {
 }
 
 async function refresh(stillWanted = () => true) {
-  const [data, reports, thawani] = await Promise.all([
+  const [data, reports, thawani, ompay] = await Promise.all([
     api('/api/bootstrap'), api('/api/reports'),
     state.page === 'payments' ? api('/api/admin/thawani/credentials') : Promise.resolve(null),
+    state.page === 'payments' ? api('/api/admin/ompay/credentials') : Promise.resolve(null),
     state.page === 'overview' ? loadReport() : null,
   ]);
   if (!stillWanted()) return;
   state.data = data;
   state.thawani = thawani;
+  state.ompay = ompay;
   if (Array.isArray(data.providerCategoryTypes)) {
     PROVIDER_CATEGORY_LABELS = Object.fromEntries(data.providerCategoryTypes
       .filter((category) => category.active)
@@ -1141,7 +1166,7 @@ const breakdownValue = (row, type) => (['payment', 'refund', 'payout'].includes(
 /** What a row says about itself: the booking's state, how it was paid, or the account's role. */
 function operationStatus(row) {
   if (['venue_booking', 'service_booking'].includes(row.type)) return BOOKING_STATUS[row.status]?.[0] || row.status;
-  if (['payment', 'simulated_payment', 'refund'].includes(row.type)) return row.status === 'thawani' ? 'ثواني' : PAYMENT_METHODS[row.status] || row.status;
+  if (['payment', 'simulated_payment', 'refund'].includes(row.type)) return row.status === 'thawani' ? 'ثواني' : row.status === 'ompay' ? 'OMPAY' : PAYMENT_METHODS[row.status] || row.status;
   if (row.type === 'account') return ROLES[row.status] || row.status;
   return { open: 'مفتوح', resolved: 'أُغلق' }[row.status] || '';
 }
@@ -1257,7 +1282,7 @@ function venues() {
     return `<tr><td><strong>${h(v.name)}</strong><small>${h(v.city)} · ${h(v.type)}</small></td>
       <td>${h(owner ? owner.name : 'إدارة المنصة')}</td><td>${v.capacity}</td><td>${money(v.price, currencyOf(v))}</td>
       <td>${h(v.commission_rate)}%${v.is_featured ? ' · مميزة' : ''}</td><td>${statusPill(VENUE_STATUS, v.status)}${v.pending_edit ? '<small>تعديلات بانتظار المراجعة</small>' : v.edit_in_progress ? '<small>مسودة غير مرسلة</small>' : ''}</td>
-      <td class="actions">${btn('تعديل', 'edit-venue', { id: v.id })}${v.status === 'review' ? btn('اعتماد', 'publish-venue', { id: v.id }, 'primary') : ''}
+      <td class="actions">${btn('تعديل', 'edit-venue', { id: v.id })}${ompayButton('venue', v.id, v.name)}${v.status === 'review' ? btn('اعتماد', 'publish-venue', { id: v.id }, 'primary') : ''}
       ${v.pending_edit ? btn('مراجعة التعديلات', 'review-venue-edit', { id: v.id }, 'primary') : ''}
       ${v.edit_in_progress ? btn('إلغاء المسودة', 'cancel-venue-edit', { id: v.id, revision: v.edit_in_progress.revision }, 'danger') : ''}
       ${v.upload_in_progress ? btn('إلغاء الرفع المتعثر', 'cancel-venue-upload', { id: v.id }, 'danger') : ''}
@@ -2162,6 +2187,7 @@ function payouts() {
   const payable = payoutStatementRows().length > 0;
   return `${head('التحويلات المالية', payable ? '<button class="btn primary" type="button" data-action="export-payouts">كشف التحويل (Excel)</button>' : '')}
     ${panel('استرداد المبالغ للعملاء', `<p>ثواني لا تُرجع المبالغ تلقائيًا. عندما يصبح للعميل مبلغ مستحق، حوّله من حساب المنصة إلى حسابه البنكي، ثم سجّل مرجع التحويل من صفحة الحجز.</p>
+      <p>في دفعات OMPAY يعود الإيجار للبطاقة تلقائيًا من صفحة الحجز، ويُحوَّل التأمين وحده يدويًا مع مرجعه.</p>
       <p>${pill(`${refundsDue()} بانتظار التحويل`, refundsDue() ? 'warn' : 'ok')}</p>`)}
     ${payoutRequestsPanel()}
     ${bankFilesPanel()}
@@ -2254,7 +2280,7 @@ function providers() {
         <td>${h(p.services_count || 0)} إجمالي${p.active_services_count ? ` · ${h(p.active_services_count)} نشطة` : ''}${hidden.length ? `<small>${h(hidden.length)} لا تظهر للعملاء: ${reasons.map(h).join('، ')}</small>` : !services.length && missingRate ? '<small>لا توجد نسبة عمولة للمقدم</small>' : ''}</td>
         <td>${p.active ? pill('نشط', 'ok') : pill('غير نشط', 'bad')}</td>
         <td class="actions">${missingRate ? btn('اعتماد المقدم', 'approve-provider', { id: p.id }, 'primary') : ''}${btn('تعديل', 'edit-provider', { id: p.id })}${btn(p.active ? 'تعطيل' : 'تفعيل', 'toggle-provider', { id: p.id, active: p.active ? '0' : '1' }, p.active ? 'danger' : 'primary')}
-        ${btn('إضافة وإدارة الخدمات', 'provider-services', { id: p.id })}</td></tr>`;
+        ${btn('إضافة وإدارة الخدمات', 'provider-services', { id: p.id })}${ompayButton('provider', p.id, p.name)}</td></tr>`;
     }), 'لا يوجد مقدمو خدمات مطابقون.'))}
     ${panel(`الخدمات (${d.providerServices.length})`, servicesTable(serviceList.items, 'لا توجد خدمات مطابقة.', true) + serviceList.pager)}
     ${panel(`صور أعمال بانتظار الاعتماد (${pendingPortfolio.length})`, table(['المقدم', 'الصورة', 'الخدمة', ''], pendingPortfolio.map((item) =>
@@ -2265,14 +2291,48 @@ function providers() {
        <td class="actions">${btn('اعتماد', 'approve-service-review', { id: item.booking_id }, 'primary')}${btn('رفض', 'reject-service-review', { id: item.booking_id }, 'danger')}</td></tr>`), 'لا توجد تقييمات بانتظار الاعتماد.'))}`;
 }
 
-function thawaniPanel() {
-  const { configured = false, enabled = false, live = false, simulated_paid: simulated = 0 } = state.thawani || {};
-  return panel(live ? 'ثواني - دفع حقيقي' : 'ثواني - بيئة الاختبار', `<p>${configured ? pill('المفاتيح محفوظة', 'ok') : pill('المفاتيح غير محفوظة', 'warn')}</p>
-      <p>${enabled ? pill('الدفع عبر ثواني مفعّل', 'ok') : pill('الدفع عبر ثواني متوقف', 'warn')}</p>
-      <p>${live ? 'عند التفعيل يدفع العميل حجوزات القاعات والخدمات بالبطاقة في صفحة ثواني، وتُخصم أموال حقيقية.' : 'عند التفعيل ينتقل العميل إلى صفحة ثواني التجريبية لدفع حجوزات القاعات والخدمات. لا تُحصَّل أموال حقيقية.'}</p>
+const CARD_GATEWAYS = { thawani: 'ثواني', ompay: 'OMPAY' };
+
+/** The button that links a venue or a provider to their OMPAY settlement account, marked when linked. */
+function ompayButton(kind, id, name) {
+  const linked = (state.data.ompayPayees || []).some((item) => item.kind === kind && item.subject_id === id);
+  return btn(linked ? 'حساب OMPAY ✓' : 'حساب OMPAY', 'ompay-payee', { kind, id, name });
+}
+
+/** Which gateway customers pay by card through, and whether card payment is on at all. */
+function cardGatewayPanel() {
+  const { enabled = false, live = false, simulated_paid: simulated = 0 } = state.thawani || {};
+  const active = state.data.cardGateway?.key || 'thawani';
+  const other = active === 'ompay' ? 'thawani' : 'ompay';
+  const otherReady = other === 'ompay' ? state.ompay?.configured : state.thawani?.configured;
+  return panel('الدفع بالبطاقة', `<p>البوابة المستخدمة: <b>${h(CARD_GATEWAYS[active])}</b> · ${live ? pill('دفع حقيقي', 'warn') : pill('بيئة الاختبار', 'ok')}</p>
+      <p>${enabled ? pill('الدفع بالبطاقة مفعّل', 'ok') : pill('الدفع بالبطاقة متوقف', 'warn')}</p>
+      <p>${live ? `عند التفعيل يدفع العميل حجوزات القاعات والخدمات بالبطاقة في صفحة ${h(CARD_GATEWAYS[active])}، وتُخصم أموال حقيقية.` : `عند التفعيل ينتقل العميل إلى صفحة ${h(CARD_GATEWAYS[active])} التجريبية للدفع. لا تُحصَّل أموال حقيقية.`}</p>
+      <p>تبديل البوابة لا يمس الدفعات السابقة: تبقى كل دفعة واستردادها على البوابة التي دُفعت بها.</p>
       ${simulated ? `<p>${pill('تنبيه', 'warn')} <span>حجوزات دُفعت بالمحاكاة سابقًا ولم تُحصَّل أموالها، ولا تدخل في المستحقات:</span> <b>${h(simulated)}</b></p>` : ''}
+      <div class="actions">${btn(enabled ? 'إيقاف الدفع بالبطاقة' : 'تفعيل الدفع بالبطاقة', 'toggle-thawani', { enable: enabled ? '0' : '1' }, enabled ? '' : 'primary')}
+      ${otherReady ? btn(`التحويل إلى ${CARD_GATEWAYS[other]}`, 'switch-gateway', { gateway: other }) : `<small>للتحويل إلى ${h(CARD_GATEWAYS[other])} احفظ مفاتيحها أولًا.</small>`}</div>`);
+}
+
+function thawaniPanel() {
+  const { configured = false, live = false } = state.thawani || {};
+  return panel(live ? 'ثواني - دفع حقيقي' : 'ثواني - بيئة الاختبار', `<p>${configured ? pill('المفاتيح محفوظة', 'ok') : pill('المفاتيح غير محفوظة', 'warn')}</p>
+      <p>ثواني لا تعيد الأموال تلقائيًا: كل استرداد تحويل بنكي من حساب المنصة يُسجَّل بمرجعه.</p>
       <button class="btn" type="button" data-action="configure-thawani">إعداد مفاتيح ثواني</button>
-      ${configured ? `${btn('اختبار الاتصال', 'test-thawani', {})}${btn(enabled ? 'إيقاف الدفع عبر ثواني' : 'تفعيل الدفع عبر ثواني', 'toggle-thawani', { enable: enabled ? '0' : '1' })}` : ''}`);
+      ${configured ? btn('اختبار الاتصال', 'test-thawani', {}) : ''}`);
+}
+
+/** OMPAY splits each payment: the owner's or provider's net share goes straight to their OMPAY account. */
+function ompayPanel() {
+  const { configured = false, live = false, webhook_url: hook = '' } = state.ompay || {};
+  const linked = (state.data.ompayPayees || []).length;
+  return panel(live ? 'OMPAY - دفع حقيقي' : 'OMPAY - بيئة الاختبار', `<p>${configured ? pill('المفاتيح محفوظة', 'ok') : pill('المفاتيح غير محفوظة', 'warn')}</p>
+      <p>تُقسَم كل دفعة عند الدفع: صافي صاحب القاعة أو مقدم الخدمة (الإيجار بعد العمولة، دون التأمين) يذهب إلى حسابه في OMPAY ويصله بعد يوم عمل. العمولة والتأمين يبقيان في حساب المنصة.</p>
+      <p>التأمين يُعاد للعميل يدويًا بتحويل بنكي مع مرجعه، أما استرداد الإيجار عند الإلغاء فيعود للبطاقة تلقائيًا ويُخصم من تسويات صاحبه القادمة.</p>
+      <p>من ليس له حساب في OMPAY تبقى مستحقاته في حساب المنصة وتُحوَّل له بملف بنك مسقط كالمعتاد. الحسابات المربوطة: <b>${linked}</b></p>
+      ${hook ? `<p>عنوان الإشعارات: <code dir="ltr">${h(hook)}</code></p>` : ''}
+      <div class="actions"><button class="btn" type="button" data-action="configure-ompay">إعداد مفاتيح OMPAY</button>
+      ${configured ? `${btn('اختبار الاتصال', 'test-ompay', {})}${btn('ربط الإشعارات بالموقع', 'ompay-webhook', {})}` : ''}</div>`);
 }
 
 /** Money Thawani collected without a matching booking: late or different from the amount asked for. */
@@ -2287,7 +2347,9 @@ function unappliedPayments() {
 function payments() {
   const d = state.data;
   return `${head('بوابات وعمليات الدفع', '<button class="btn primary" type="button" data-action="new-gateway">بوابة جديدة</button>')}
+    ${cardGatewayPanel()}
     ${thawaniPanel()}
+    ${ompayPanel()}
     ${unappliedPayments()}
     ${panel('بوابات الدفع', table(['الاسم', 'النوع', 'الحالة', ''], d.paymentGateways.map((g) =>
       `<tr><td>${h(g.name)}</td><td>${h(GATEWAYS[g.provider] || g.provider)}</td><td>${g.active ? pill('مفعّلة', 'ok') : pill('متوقفة', 'warn')}</td>
@@ -2489,10 +2551,10 @@ function bookingDialog(id) {
   if (b.deposit_status === 'disputed') actions.push(btn('مراجعة اعتراض التأمين', 'b-deposit-review', { id }, 'primary'));
   if (b.dispute_status === 'open') actions.push(btn('قرار اعتراض العميل', 'b-dispute', { id }, 'primary'));
   const online = thawaniPayment(id);
-  // Thawani refunds a payment once, so a later amount is returned by hand and recorded here.
+  // A card payment is refunded through the gateway once, so a later amount is returned by hand and recorded here.
   const byHand = online?.refund_status === 'done';
   if (online?.refund_status === 'processing') actions.push(pill('الاسترداد قيد المعالجة', 'warn'));
-  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn('تسجيل تحويل المبلغ للعميل', online && !byHand ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
+  else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn(online?.gateway === 'ompay' && !byHand ? 'إرجاع المبلغ للعميل' : 'تسجيل تحويل المبلغ للعميل', online && !byHand ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
   else if (b.payment_status === 'paid' && !b.refund_status && (!(b.deposit > 0) || (online && b.deposit_status === 'awaiting_owner'))) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
   openDialog({
     title: `الحجز ${b.id}`,
@@ -2544,17 +2606,26 @@ function refundAccountMarkup(customer) {
  * Thawani does not return money, so a refund of a card payment is a bank transfer the administrator
  * makes to the customer's account and then records here with its reference.
  */
-function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true, transfer = false, customer = null }) {
-  const byTransfer = Boolean(online) || transfer;
+function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true, transfer = false, customer = null, deposit = 0 }) {
+  // OMPAY returns money to the card by itself; only the deposit, kept in the platform's account, is transferred by hand.
+  const toCard = online?.gateway === 'ompay';
+  const handPart = toCard ? Math.min(amount, Math.max(0, Number(deposit) || 0)) : amount;
+  const cardPart = toCard ? Math.round((amount - handPart) * 1000) / 1000 : 0;
+  const byTransfer = (Boolean(online) || transfer) && handPart > 0;
+  const explain = toCard
+    ? `<p>يعود <b>${money(cardPart, currency)}</b> إلى بطاقة العميل تلقائيًا عبر OMPAY، ويُخصم نصيب صاحب القاعة أو مقدم الخدمة منه من تسوياته القادمة لدى OMPAY.</p>
+      ${handPart > 0 ? `<p>أما التأمين <b>${money(handPart, currency)}</b> فهو في حساب المنصة: حوّله إلى حساب العميل أدناه ثم اكتب مرجع التحويل.</p>` : ''}
+      <p>يُبلَّغ العميل فور التنفيذ، ولا يمكن التراجع.</p>`
+    : `<p>${byTransfer ? 'حوّل المبلغ من حساب المنصة إلى حساب العميل أدناه، ثم اكتب مرجع التحويل. يُبلَّغ العميل فور التسجيل، ولا يمكن التراجع.'
+      : bank ? 'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.' : 'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.'}</p>`;
   openDialog({
     title,
     body: `<p><span>المبلغ</span>: <b>${money(amount, currency)}</b></p>
-      <p>${byTransfer ? 'حوّل المبلغ من حساب المنصة إلى حساب العميل أدناه، ثم اكتب مرجع التحويل. يُبلَّغ العميل فور التسجيل، ولا يمكن التراجع.'
-        : bank ? 'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.' : 'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.'}</p>
+      ${explain}
       ${byTransfer ? refundAccountMarkup(customer) : ''}
-      ${byTransfer ? field({ name: 'reference', label: 'مرجع التحويل البنكي', required: true, placeholder: 'مثال: FT2412345678' }) : ''}
+      ${byTransfer ? field({ name: 'reference', label: toCard ? 'مرجع تحويل التأمين البنكي' : 'مرجع التحويل البنكي', required: true, placeholder: 'مثال: FT2412345678' }) : ''}
       ${askForReason ? field({ name: 'reason', label: 'سبب الاسترداد (5 أحرف على الأقل)', type: 'textarea', required: true, rows: 3 }) : ''}`,
-    submit: byTransfer ? 'تسجيل التحويل' : 'تأكيد الاسترداد',
+    submit: toCard ? 'تنفيذ الاسترداد' : byTransfer ? 'تسجيل التحويل' : 'تأكيد الاسترداد',
     preventCloseWhileSubmitting: true,
     onSubmit: async (form) => {
       await post(path, {
@@ -2562,7 +2633,7 @@ function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online
         ...(askForReason ? { reason: String(form.get('reason')).trim() } : {}),
         ...(byTransfer ? { reference: String(form.get('reference')).trim() } : {}),
       });
-      toast(byTransfer ? 'سُجل التحويل وأُبلغ العميل.' : 'سُجل الاسترداد.');
+      toast(toCard ? 'طُلب الاسترداد من OMPAY وأُبلغ العميل.' : byTransfer ? 'سُجل التحويل وأُبلغ العميل.' : 'سُجل الاسترداد.');
     },
   });
 }
@@ -3522,11 +3593,13 @@ const handlers = {
     printDocument('بيانات مستخدمي منصة أنس', `تاريخ التصدير: ${new Date().toLocaleDateString('ar-OM')} · عدد السجلات: ${rows.length}`, [{ rows }]);
   },
   nav: async ({ page }) => {
-    const thawani = page === 'payments' ? await api('/api/admin/thawani/credentials') : null;
+    const [thawani, ompay] = page === 'payments'
+      ? await Promise.all([api('/api/admin/thawani/credentials'), api('/api/admin/ompay/credentials')]) : [null, null];
     if (page === 'overview') await loadReport();
     state.page = page;
     state.listPages = {};
     state.thawani = thawani;
+    state.ompay = ompay;
     render();
     scrollTo(0, 0);
   },
@@ -3596,7 +3669,44 @@ const handlers = {
     const { setting, live } = state.thawani;
     const save = () => api('/api/admin/settings', { method: 'PUT', body: { [setting]: enable === '1' } });
     if (live && enable === '1') return confirmDialog('بعد التفعيل تُخصم أموال حقيقية من بطاقات العملاء. هل تريد المتابعة؟', save, 'تفعيل الدفع الحقيقي');
-    return act(save, 'تم تحديث الدفع عبر ثواني.');
+    return act(save, 'تم تحديث الدفع بالبطاقة.');
+  },
+  'switch-gateway': ({ gateway }) => confirmDialog(
+    `سيدفع العملاء من الآن عبر ${CARD_GATEWAYS[gateway]}. الدفعات السابقة واستردادها تبقى على بوابتها. هل تريد المتابعة؟`,
+    () => api('/api/admin/settings', { method: 'PUT', body: { card_gateway: gateway } }), `التحويل إلى ${CARD_GATEWAYS[gateway]}`),
+  'test-ompay': () => act(() => post('/api/admin/ompay/test'), 'نجح الاتصال بـ OMPAY.'),
+  'ompay-webhook': () => act(() => post('/api/admin/ompay/webhook'), 'رُبطت إشعارات OMPAY بالموقع.'),
+  'configure-ompay': async () => {
+    const status = await api('/api/admin/ompay/credentials');
+    openDialog({
+      title: status.live ? 'إعداد مفاتيح OMPAY الحقيقية' : 'إعداد مفاتيح OMPAY التجريبية',
+      body: `<p>${status.configured ? 'المفاتيح محفوظة مسبقًا. أدخل المفتاحين لاستبدالهما.' : 'لم تُحفظ المفاتيح بعد.'}</p>
+        <p>${status.live ? 'انسخ مفاتيح الإنتاج من لوحة تاجر OMPAY. تُحفظ مشفّرة ولا تُعرض مرة أخرى.' : 'انسخ المفاتيح من لوحة OMPAY التجريبية (sandbox). بعد الحفظ اختبر الاتصال ثم اربط الإشعارات بالموقع.'}</p>
+        ${status.encryption_configured ? '' : '<p class="form-error">يجب إعداد مفتاح التشفير على الخادم أولاً.</p>'}
+        <label class="field"><span>API Key *</span><input name="api_key" autocomplete="off" required dir="ltr" /></label>
+        <label class="field"><span>API Secret *</span><input name="api_secret" type="password" autocomplete="new-password" required dir="ltr" /></label>`,
+      successMessage: 'تم حفظ مفاتيح OMPAY.',
+      onSubmit: async (form) => {
+        await api('/api/admin/ompay/credentials', {
+          method: 'PUT',
+          body: { api_key: String(form.get('api_key')).trim(), api_secret: String(form.get('api_secret')).trim() },
+        });
+      },
+    });
+  },
+  'ompay-payee': ({ kind, id, name }) => {
+    const current = (state.data.ompayPayees || []).find((item) => item.kind === kind && item.subject_id === id)?.settlement_id || '';
+    openDialog({
+      title: `حساب OMPAY · ${name}`,
+      body: `<p>اكتب رقم حساب التسوية (Settlement Account) كما يظهر في لوحة OMPAY بعد تسجيل ${kind === 'venue' ? 'صاحب القاعة' : 'مقدم الخدمة'} لديهم. يبدأ بـ <code dir="ltr">sba_</code>.</p>
+        <p>بعد الحفظ يذهب صافي نصيبه من كل دفعة جديدة إلى هذا الحساب مباشرة، ولا يدخل في ملف بنك مسقط. اترك الحقل فارغًا لإلغاء الربط والعودة للتحويل اليدوي.</p>
+        <label class="field"><span>رقم حساب التسوية</span><input name="settlement_id" value="${h(current)}" autocomplete="off" dir="ltr" placeholder="sba_..." pattern="sba_[A-Za-z0-9]{6,80}" /></label>`,
+      submit: 'حفظ',
+      onSubmit: async (form) => {
+        await api(`/api/admin/ompay/payees/${kind}/${encodeURIComponent(id)}`, { method: 'PUT', body: { settlement_id: String(form.get('settlement_id')).trim() } });
+        toast('تم حفظ حساب OMPAY.');
+      },
+    });
   },
   'configure-thawani': async () => {
     const status = await api('/api/admin/thawani/credentials');
@@ -3921,11 +4031,13 @@ const handlers = {
   'b-reject-payment': ({ id }) => askReason('رفض الإيصال', 'سبب رفض الإيصال', `/api/bookings/${id}/reject-payment`),
   'b-refund': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer', customer: b });
+    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer', customer: b, deposit: b.deposit });
   },
   'b-return-due': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    refundDialog({ title: 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online: true, askForReason: false, customer: b });
+    const online = thawaniPayment(id) || true;
+    refundDialog({ title: online.gateway === 'ompay' ? 'إرجاع المبلغ للعميل' : 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online, askForReason: false, customer: b,
+      deposit: Math.max(0, Number(((b.refund_due || 0) - (b.rental_refund || 0)).toFixed(3))) });
   },
   'service-refund': ({ id }) => {
     const b = state.data.serviceBookings.find((item) => item.id === id);
