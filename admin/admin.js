@@ -246,6 +246,14 @@ const ENGLISH = {
   'تعديل السؤال': 'Edit question', 'ظاهر للزوار': 'Visible to visitors', 'تم حفظ السؤال.': 'Question saved.', 'لا توجد أسئلة بعد.': 'No questions yet.',
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
+  'تعبئة بالنص المقترح': 'Fill with the suggested text',
+  'إضافة الأسئلة المقترحة': 'Add the suggested questions',
+  'استخدام النص المقترح': 'Use the suggested text',
+  'تعبئة': 'Fill',
+  'استبدال النص العربي لسياسة الخصوصية بالنص المقترح؟ راجعه بعد التعبئة وعدّل ما يلزم.': 'Replace the Arabic privacy policy with the suggested text? Review it afterwards and change what you need.',
+  'استبدال النص العربي للشروط والأحكام بالنص المقترح؟ راجعه بعد التعبئة وعدّل ما يلزم.': 'Replace the Arabic terms with the suggested text? Review it afterwards and change what you need.',
+  'إضافة الأسئلة المقترحة إلى مركز المساعدة؟ يُضاف فقط ما ليس موجودًا، ويمكنك تعديل أي سؤال أو حذفه بعدها.': 'Add the suggested questions to the help center? Only missing ones are added, and you can edit or delete any of them afterwards.',
+  'استبدال صفحة «من نحن» بالنص المقترح؟ يُستبدل ما كتبته فيها.': 'Replace the about page with the suggested text? What you wrote there will be replaced.',
   'من نحن': 'About us',
   'حسابات التواصل الاجتماعي': 'Social media accounts',
   'تظهر الحسابات الظاهرة بأيقوناتها في «اتصل بنا» و«من نحن»، ويفتح الضغط عليها صفحة الحساب مباشرة.': 'Shown accounts appear with their icons on "Contact us" and "About us"; tapping one opens the account directly.',
@@ -2267,7 +2275,7 @@ function legal() {
     `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(d.title)}</strong>${d.title_en ? `<small dir="ltr">${h(d.title_en)}</small>` : ''}${d.builtin ? '<small>مستند أساسي</small>' : ''}</td>
       <td style="white-space:normal">${h(labelsOf(d.audience, SHOWN_TO_LABELS))}</td><td style="white-space:normal">${h(labelsOf(d.placements, PLACEMENT_LABELS))}</td>
       <td>${d.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
-      <td>${saved(docs[key]?.updated_at)}<br>${btn('تحرير بالعربية', 'edit-legal', { key, lang: 'ar' })}</td>
+      <td>${saved(docs[key]?.updated_at)}<br>${btn('تحرير بالعربية', 'edit-legal', { key, lang: 'ar' })}${SUGGESTED_LEGAL_KEYS.includes(key) ? btn('تعبئة بالنص المقترح', 'suggest-content', { target: key }) : ''}</td>
       <td>${saved(docs[key]?.updated_at_en)}<br>${btn('Edit in English', 'edit-legal', { key, lang: 'en' })}</td>
       <td>${d.active ? `${link(key, false)}<br>${link(key, true)}` : '<small>مخفي</small>'}</td>
       <td class="actions">${index ? btn('↑', 'move-legal', { key, direction: 'up' }) : ''}${index < list.length - 1 ? btn('↓', 'move-legal', { key, direction: 'down' }) : ''}${btn('الإعدادات', 'legal-settings', { key })}${btn(d.active ? 'إخفاء' : 'إظهار', 'toggle-legal', { key })}${d.builtin ? '' : btn('حذف', 'delete-legal', { key }, 'danger')}</td></tr>`), 'لا توجد مستندات.')}`)}`;
@@ -2863,7 +2871,7 @@ function faqDialog(id) {
 
 function help() {
   const items = state.data.helpArticles || [];
-  return `${head('مركز المساعدة', '<a class="btn" href="/help" target="_blank" rel="noopener">عرض الصفحة</a><button class="btn primary" type="button" data-action="new-help">سؤال جديد</button>')}
+  return `${head('مركز المساعدة', `<a class="btn" href="/help" target="_blank" rel="noopener">عرض الصفحة</a>${btn('إضافة الأسئلة المقترحة', 'suggest-content', { target: 'help' })}<button class="btn primary" type="button" data-action="new-help">سؤال جديد</button>`)}
     <p class="list-note"><span>شروحات مقسّمة حسب الموضوع، مع بحث، في صفحة «مركز المساعدة» بالموقع والتطبيق. يظهر كل سؤال مفعّل للفئات المختارة له فقط، وما يظهر للزوار يظهر أيضًا في <bdi>/help</bdi>.</span></p>
     ${panel('', table(['#', 'السؤال', 'القسم', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
       <td>${h(HELP_TOPIC_LABELS[q.topic] || q.topic)}</td><td style="white-space:normal">${h(labelsOf(q.audience, SHOWN_TO_LABELS))}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
@@ -2924,13 +2932,22 @@ function contactBody(c, social = c.social || []) {
 
 function about() {
   const a = state.data.aboutPage || {};
-  return `${head('من نحن', `<a class="btn" href="/about" target="_blank" rel="noopener">عرض الصفحة</a>${btn(a.active === false ? 'إظهار الصفحة' : 'إخفاء الصفحة', 'toggle-about')}<button class="btn primary" type="button" data-action="edit-about">تعديل الصفحة</button>`)}
+  return `${head('من نحن', `<a class="btn" href="/about" target="_blank" rel="noopener">عرض الصفحة</a>${btn('استخدام النص المقترح', 'suggest-content', { target: 'about' })}${btn(a.active === false ? 'إظهار الصفحة' : 'إخفاء الصفحة', 'toggle-about')}<button class="btn primary" type="button" data-action="edit-about">تعديل الصفحة</button>`)}
     <p class="list-note"><span>تظهر في الموقع والتطبيق وفي <bdi>/about</bdi>، ورابطها في أسفل الصفحات العامة وفي الإعدادات. عند إخفائها يختفي رابطها من كل مكان.</span></p>
     ${panel(`${h(a.title || 'من نحن')} ${a.active === false ? pill('مخفية', 'warn') : pill('ظاهرة', 'ok')}`, `<p style="white-space:pre-line">${h(a.intro || '—')}</p>
       ${table(['#', 'القسم', 'النص', 'بالإنجليزية'], (a.sections || []).map((s, index) => `<tr><td>${index + 1}</td><td><strong>${h(s.title)}</strong></td><td style="white-space:pre-line">${h(s.body)}</td><td>${s.title_en || s.body_en ? pill('مضاف', 'ok') : '<small>—</small>'}</td></tr>`), 'لا توجد أقسام.')}`)}`;
 }
 
 const ABOUT_SLOTS = 6;
+
+/** The pages the server can fill with its suggested text (suggested-content.js), and what each confirm says. */
+const SUGGESTED_LEGAL_KEYS = ['privacy-policy', 'terms'];
+const SUGGESTED_PROMPTS = {
+  'privacy-policy': 'استبدال النص العربي لسياسة الخصوصية بالنص المقترح؟ راجعه بعد التعبئة وعدّل ما يلزم.',
+  terms: 'استبدال النص العربي للشروط والأحكام بالنص المقترح؟ راجعه بعد التعبئة وعدّل ما يلزم.',
+  help: 'إضافة الأسئلة المقترحة إلى مركز المساعدة؟ يُضاف فقط ما ليس موجودًا، ويمكنك تعديل أي سؤال أو حذفه بعدها.',
+  about: 'استبدال صفحة «من نحن» بالنص المقترح؟ يُستبدل ما كتبته فيها.',
+};
 
 function aboutDialog() {
   const a = state.data.aboutPage || {};
@@ -3889,6 +3906,7 @@ const handlers = {
     return act(() => api('/api/admin/contact-info', { method: 'PUT', body: contactBody(c, social) }), 'تم التحديث.');
   },
   'edit-about': () => aboutDialog(),
+  'suggest-content': ({ target }) => confirmDialog(SUGGESTED_PROMPTS[target], () => post('/api/admin/suggested-content', { target }), 'تعبئة'),
   'toggle-about': () => {
     const a = state.data.aboutPage || {};
     return act(() => api('/api/admin/about-page', { method: 'PUT', body: { ...a, active: a.active === false } }), a.active === false ? 'الصفحة ظاهرة الآن.' : 'أُخفيت الصفحة.');

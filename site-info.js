@@ -4,6 +4,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { escapeHtml, publicPageShell } from './seo-pages.js';
+import { SUGGESTED_ABOUT, SUGGESTED_HELP, SUGGESTED_LEGAL } from './suggested-content.js';
 
 /** Who an item is shown to. "visitor" is anyone not signed in. */
 export const AUDIENCES = ['visitor', 'customer', 'owner', 'provider'];
@@ -73,18 +74,7 @@ export function shownSocialLinks(contact) {
 }
 
 /** The "about us" page. The admin rewrites it, adds or removes sections, or hides the page. */
-const DEFAULT_ABOUT = {
-  active: true,
-  title: 'من نحن',
-  title_en: 'About us',
-  intro: 'أنس منصة عُمانية تجمع قاعات المناسبات ومقدمي خدماتها في مكان واحد، لتختار وتحجز بثقة ووضوح من البحث حتى يوم المناسبة.',
-  intro_en: '',
-  sections: [
-    { title: 'رسالتنا', body: 'أن يكون حجز مكان المناسبة في عُمان سهلًا وواضحًا: أسعار ظاهرة قبل الطلب، وتوفر محدَّث من صاحب القاعة، ودفع آمن.', title_en: '', body_en: '' },
-    { title: 'ماذا نقدّم', body: 'قاعات وقصور واستراحات في محافظات السلطنة، وخدمات المناسبات من تصوير وضيافة وتزيين السيارات، مع مقارنة بين القاعات وتقييمات من عملاء حجزوا فعلًا.', title_en: '', body_en: '' },
-    { title: 'لأصحاب القاعات ومقدمي الخدمات', body: 'نوفّر لوحة لإدارة الحجوزات والتقويم والأسعار والمدفوعات، ونصلكم بعملاء يبحثون عن مكان مناسبتهم الآن.', title_en: '', body_en: '' },
-  ],
-};
+const DEFAULT_ABOUT = SUGGESTED_ABOUT;
 
 export function loadAboutPage(db) {
   const row = db.prepare("SELECT value FROM site_info WHERE key='about'").get();
@@ -413,7 +403,8 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
   /** Handles the admin routes for these pages; returns the response, or undefined when the route is not ours. */
   async function handle({ method, pathname, user, readBody }) {
     if (!pathname.startsWith('/api/admin/legal-documents') && !pathname.startsWith('/api/admin/help-articles')
-      && pathname !== '/api/admin/contact-info' && pathname !== '/api/admin/home-layout' && pathname !== '/api/admin/about-page') return undefined;
+      && pathname !== '/api/admin/contact-info' && pathname !== '/api/admin/home-layout' && pathname !== '/api/admin/about-page'
+      && pathname !== '/api/admin/suggested-content') return undefined;
     failIf(user.role !== 'admin', 403, 'هذا الإجراء للإدارة فقط.', 'forbidden');
 
     if (method === 'POST' && pathname === '/api/admin/legal-documents') {
@@ -478,6 +469,39 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
         audit(db, user.id, `حذف سؤال من مركز المساعدة: ${row.question}`);
         return { status: 200, body: { ok: true } };
       }
+    }
+
+    // Fills a page with the suggested text in suggested-content.js. The admin confirms first; the legal
+    // documents and the about page are replaced, and help questions are added only when not there yet.
+    if (method === 'POST' && pathname === '/api/admin/suggested-content') {
+      const { target } = await readBody();
+      if (SUGGESTED_LEGAL[target]) {
+        failIf(!db.prepare('SELECT 1 FROM legal_documents WHERE document_key=?').get(target), 404, 'المستند غير موجود.', 'not_found');
+        db.prepare('UPDATE legal_documents SET sections=?,updated_at=?,updated_by=? WHERE document_key=?')
+          .run(JSON.stringify(SUGGESTED_LEGAL[target]), now(), user.id, target);
+        audit(db, user.id, `تعبئة المستند القانوني «${target}» بالنص المقترح`);
+        return { status: 200, body: { sections: SUGGESTED_LEGAL[target].length } };
+      }
+      if (target === 'about') {
+        db.prepare(`INSERT INTO site_info(key,value,updated_at) VALUES('about',?,?)
+          ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(JSON.stringify(SUGGESTED_ABOUT), now());
+        audit(db, user.id, 'تعبئة صفحة «من نحن» بالنص المقترح');
+        return { status: 200, body: { aboutPage: SUGGESTED_ABOUT } };
+      }
+      failIf(target !== 'help', 400, 'اختر صفحة صالحة.', 'invalid_target');
+      const have = new Set(db.prepare('SELECT question FROM help_articles').all().map((row) => row.question.trim()));
+      const insert = db.prepare('INSERT INTO help_articles(id,topic,question,answer,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)');
+      let position = Number(db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS next FROM help_articles').get().next);
+      let added = 0;
+      transaction(db, () => {
+        for (const [topic, audience, question, answer] of SUGGESTED_HELP) {
+          if (have.has(question)) continue;
+          insert.run(`HELP-${randomBytes(6).toString('hex')}`, topic, question, answer, JSON.stringify(audience), position++, now(), now());
+          added += 1;
+        }
+      });
+      audit(db, user.id, `إضافة ${added} من الأسئلة المقترحة إلى مركز المساعدة`);
+      return { status: 200, body: { added } };
     }
 
     if (method === 'PUT' && pathname === '/api/admin/home-layout') {

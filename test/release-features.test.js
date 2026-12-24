@@ -1445,3 +1445,33 @@ test('the admin links social accounts and shows or hides each one, and edits or 
   assert.doesNotMatch(await (await fetch(`${f.baseUrl}/sitemap.xml`)).text(), /\/about<\/loc>/);
   assert.equal((await f.admin('/api/bootstrap')).body.aboutPage.active, false, 'the admin still sees the hidden page');
 });
+
+test('the admin fills the privacy policy, terms, help center and about page with the suggested text in one press', async (t) => {
+  const f = await setup(t);
+  const { SUGGESTED_PRIVACY, SUGGESTED_TERMS, SUGGESTED_HELP, SUGGESTED_ABOUT } = await import('../suggested-content.js');
+  const customer = await f.register('suggest-customer@example.test', 'customer');
+  assert.equal((await customer.request('/api/admin/suggested-content', { target: 'terms' })).status, 403);
+  assert.equal((await f.admin('/api/admin/suggested-content', { target: 'owner-terms' })).status, 400, 'only the documents with a suggestion');
+
+  for (const [key, sections] of [['privacy-policy', SUGGESTED_PRIVACY], ['terms', SUGGESTED_TERMS]]) {
+    const filled = await f.admin('/api/admin/suggested-content', { target: key });
+    assert.equal(filled.status, 200, JSON.stringify(filled.body));
+    const page = await (await fetch(`${f.baseUrl}/legal/${key}`)).text();
+    for (const section of sections) assert.ok(page.includes(section.heading), `${key}: ${section.heading}`);
+    // The same text passes the limits of the editor, so the admin can save it again after changing it.
+    assert.equal((await f.admin(`/api/legal-documents/${key}`, { sections }, 'PUT')).status, 200);
+  }
+
+  const before = (await f.admin('/api/bootstrap')).body.helpArticles.length;
+  assert.equal((await f.admin('/api/admin/suggested-content', { target: 'help' })).body.added, SUGGESTED_HELP.length);
+  assert.equal((await f.admin('/api/admin/suggested-content', { target: 'help' })).body.added, 0, 'pressing again adds nothing twice');
+  assert.equal((await f.admin('/api/bootstrap')).body.helpArticles.length, before + SUGGESTED_HELP.length);
+  const help = await (await fetch(`${f.baseUrl}/help`)).text();
+  assert.match(help, /ما معنى «تأكيد فوري»؟/, 'questions for visitors are on the public page');
+
+  // The suggested about text is also the page shown before the admin saves one.
+  assert.equal((await customer.request('/api/bootstrap')).body.aboutPage.intro, SUGGESTED_ABOUT.intro);
+  assert.equal((await f.admin('/api/admin/about-page', { ...SUGGESTED_ABOUT, title: 'قصتنا' }, 'PUT')).status, 200, 'it passes the about limits');
+  assert.equal((await f.admin('/api/admin/suggested-content', { target: 'about' })).status, 200);
+  assert.match(await (await fetch(`${f.baseUrl}/about`)).text(), /<h1>من نحن<\/h1>[\s\S]*<h2>قيمنا<\/h2>/);
+});
