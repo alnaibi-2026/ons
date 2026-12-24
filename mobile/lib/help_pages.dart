@@ -116,9 +116,12 @@ class ContactPage extends StatelessWidget {
     final address = text(contact['address']);
     final hours = text(contact['hours']);
     final form = contact['form'] != false && !state.isGuest;
+    final icons = contact['icons'] is Map ? Map<String, dynamic>.from(contact['icons'] as Map) : <String, dynamic>{};
+    // The admin picks an icon for each part; null means they chose none.
+    IconData? iconFor(String slot, IconData fallback) => icons.containsKey(slot) ? contactIcons[text(icons[slot])] : fallback;
     String digits(String value) => value.replaceAll(RegExp(r'[^\d+]'), '');
-    Widget line(IconData icon, Map<String, dynamic> item, Uri uri) => ListTile(
-          leading: Icon(icon, color: brand),
+    Widget line(IconData? icon, Map<String, dynamic> item, Uri uri) => ListTile(
+          leading: icon == null ? null : Icon(icon, color: brand),
           title: Text(text(item['value']), textDirection: TextDirection.ltr, textAlign: TextAlign.start),
           subtitle: text(item['label']).isEmpty ? null : Text(text(item['label'])),
           onTap: () => _open(context, uri),
@@ -131,23 +134,23 @@ class ContactPage extends StatelessWidget {
         if (nothing) const EmptyState('لم تُضف بيانات التواصل بعد', icon: Icons.support_agent),
         if (emails.isNotEmpty) ...[
           const SectionTitle('البريد الإلكتروني'),
-          Card(child: Column(children: [for (final item in emails) line(Icons.mail_outline, item, Uri(scheme: 'mailto', path: text(item['value'])))])),
+          Card(child: Column(children: [for (final item in emails) line(iconFor('emails', Icons.mail_outline), item, Uri(scheme: 'mailto', path: text(item['value'])))])),
         ],
         if (phones.isNotEmpty) ...[
           const SectionTitle('الهاتف'),
-          Card(child: Column(children: [for (final item in phones) line(Icons.call_outlined, item, Uri(scheme: 'tel', path: digits(text(item['value']))))])),
+          Card(child: Column(children: [for (final item in phones) line(iconFor('phones', Icons.call_outlined), item, Uri(scheme: 'tel', path: digits(text(item['value']))))])),
         ],
         if (whatsapp.isNotEmpty) ...[
           const SectionTitle('واتساب'),
-          Card(child: line(Icons.chat_outlined, {'value': whatsapp}, Uri.parse('https://wa.me/${digits(whatsapp).replaceAll('+', '')}'))),
+          Card(child: line(iconFor('whatsapp', Icons.chat_outlined), {'value': whatsapp}, Uri.parse('https://wa.me/${digits(whatsapp).replaceAll('+', '')}'))),
         ],
         if (address.isNotEmpty) ...[
           const SectionTitle('العنوان'),
-          Card(child: ListTile(leading: const Icon(Icons.place_outlined, color: brand), title: Text(address))),
+          Card(child: ListTile(leading: iconFor('address', Icons.place_outlined) == null ? null : Icon(iconFor('address', Icons.place_outlined), color: brand), title: Text(address))),
         ],
         if (hours.isNotEmpty) ...[
           const SectionTitle('أوقات العمل'),
-          Card(child: ListTile(leading: const Icon(Icons.schedule, color: brand), title: Text(hours))),
+          Card(child: ListTile(leading: iconFor('hours', Icons.schedule) == null ? null : Icon(iconFor('hours', Icons.schedule), color: brand), title: Text(hours))),
         ],
         if (social.isNotEmpty) ...[
           const SectionTitle('تابعنا'),
@@ -174,6 +177,23 @@ class ContactPage extends StatelessWidget {
     );
   }
 }
+
+/// The app's icon for each icon the admin can choose on the contact page (the website draws its own).
+const Map<String, IconData> contactIcons = {
+  'mail': Icons.mail_outline,
+  'at': Icons.alternate_email,
+  'phone': Icons.call_outlined,
+  'mobile': Icons.smartphone,
+  'headset': Icons.support_agent,
+  'whatsapp': Icons.chat_outlined,
+  'chat': Icons.forum_outlined,
+  'pin': Icons.place_outlined,
+  'building': Icons.apartment,
+  'map': Icons.map_outlined,
+  'clock': Icons.schedule,
+  'calendar': Icons.calendar_month_outlined,
+  'info': Icons.info_outline,
+};
 
 /// The social accounts the admin chose to show, in the platforms' order.
 List<Map<String, dynamic>> socialLinks(AppState state) {

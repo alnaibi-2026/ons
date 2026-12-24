@@ -37,7 +37,33 @@ const DEFAULT_HELP = [
   ['services', ['visitor', 'provider'], 'كيف أفعّل خدمتي بعد الموافقة؟', 'من «خدماتي» افتح الخدمة وأكمل السعر والصور ثم فعّلها. تظهر الخدمة للعملاء بعد تفعيلها.'],
 ];
 
-const DEFAULT_CONTACT = { emails: [], phones: [], whatsapp: '', address: '', hours: '', form: true, social: [] };
+/**
+ * Icons the admin can put beside each part of the contact page. The website draws the SVG;
+ * the app shows its own icon for the same key.
+ */
+export const CONTACT_ICONS = {
+  mail: ['بريد', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>'],
+  at: ['علامة @', '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>'],
+  phone: ['هاتف', '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>'],
+  mobile: ['جوال', '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>'],
+  headset: ['دعم فني', '<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="14" width="5" height="6" rx="2"/><rect x="17" y="14" width="5" height="6" rx="2"/>'],
+  whatsapp: ['واتساب', '<path d="M3 21l1.6-4.7A9 9 0 1 1 8 19.6z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1.2-1.4-1.8-.9-.8.8a4 4 0 0 1-2.3-2.3l.8-.8-.9-1.8z"/>'],
+  chat: ['محادثة', '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'],
+  pin: ['موقع', '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'],
+  building: ['مبنى', '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2M10 21v-3h4v3"/>'],
+  map: ['خريطة', '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>'],
+  clock: ['ساعة', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
+  calendar: ['تقويم', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
+  info: ['معلومة', '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'],
+};
+/** The parts of the contact page that carry an icon, with the one each starts with. */
+export const CONTACT_ICON_SLOTS = { emails: 'mail', phones: 'phone', whatsapp: 'whatsapp', address: 'pin', hours: 'clock' };
+
+export const contactIconSvg = (key, size = 20) => (CONTACT_ICONS[key]
+  ? `<svg class="contact-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CONTACT_ICONS[key][1]}</svg>`
+  : '');
+
+const DEFAULT_CONTACT = { emails: [], phones: [], whatsapp: '', address: '', hours: '', form: true, social: [], icons: { ...CONTACT_ICON_SLOTS } };
 
 /**
  * The social accounts the admin can link from the contact page: the hosts a link may point to,
@@ -223,7 +249,8 @@ export function legalFooterLinks(db) {
 
 export function loadContactInfo(db) {
   const row = db.prepare("SELECT value FROM site_info WHERE key='contact'").get();
-  return { ...DEFAULT_CONTACT, ...(row ? parse(row.value, {}) : {}) };
+  const saved = row ? parse(row.value, {}) : {};
+  return { ...DEFAULT_CONTACT, ...saved, icons: { ...CONTACT_ICON_SLOTS, ...(saved.icons || {}) } };
 }
 
 const PAGE_CSS = `
@@ -232,8 +259,11 @@ const PAGE_CSS = `
 details{background:#fff;border:1px solid #eee3e1;border-radius:14px;margin-bottom:10px;padding:0 16px}
 summary{cursor:pointer;font-weight:700;padding:14px 0;list-style-position:inside}details p{margin:0 0 14px;color:#4b3a41;white-space:pre-line}
 .contact-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:18px}
-.contact-card{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:16px}.contact-card h2{font-size:1rem;color:#59172e;margin:0 0 8px}
-.contact-card p{margin:4px 0;white-space:pre-line}.contact-card a{color:#59172e;font-weight:700}
+.contact-card{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:16px;min-width:0}.contact-card h2{font-size:1rem;color:#59172e;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.contact-icon{flex:0 0 auto;width:34px;height:34px;padding:7px;border-radius:50%;background:#f8f0ee;color:#59172e;box-sizing:border-box}
+.contact-card p{margin:6px 0;white-space:pre-line}.contact-card a{color:#59172e;font-weight:700}
+.contact-card .contact-label{display:block;color:#7a6a70;font-size:.85rem;margin-bottom:2px}
+.contact-card a[dir=ltr]{display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 .social-row{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px}.social-row a{display:flex;flex-direction:column;align-items:center;gap:6px;color:#38252d;font-size:.8rem;text-decoration:none;font-weight:600}
 .social-badge{display:inline-grid;place-items:center;border-radius:50%;box-shadow:0 4px 12px #350b1b22;transition:transform .2s}.social-row a:hover .social-badge{transform:translateY(-3px) scale(1.05)}
 .about-section{background:#fff;border:1px solid #eee3e1;border-radius:16px;padding:18px;margin-top:14px}.about-section h2{color:#59172e;font-size:1.1rem;margin:0 0 6px}.about-section p{margin:0;white-space:pre-line;line-height:1.9}
@@ -271,6 +301,8 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       helpArticles: helpArticles(user),
       // Hidden accounts stay with the admin; everyone else gets only the ones to show.
       contactInfo: admin ? contact : { ...contact, social: shownSocialLinks(contact).map(({ key, url }) => ({ key, url, visible: true })) },
+      // The site draws the chosen icons from this, so the drawings live in one place.
+      contactIcons: Object.fromEntries(Object.entries(CONTACT_ICONS).map(([key, [label]]) => [key, { label, svg: contactIconSvg(key) }])),
       socialPlatforms: SOCIAL_PLATFORMS,
       aboutPage: admin || about.active ? about : null,
       homeLayout: loadHomeLayout(db),
@@ -364,6 +396,11 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       hours: text(body.hours ?? '', 'أوقات العمل', { min: 0, max: 300 }),
       form: body.form !== false,
       social: readSocial(body.social),
+      icons: Object.fromEntries(Object.entries(CONTACT_ICON_SLOTS).map(([slot, fallback]) => {
+        const chosen = body.icons?.[slot] ?? fallback;
+        failIf(chosen !== 'none' && !Object.hasOwn(CONTACT_ICONS, chosen), 400, 'اختر أيقونة من القائمة.', 'invalid_contact');
+        return [slot, chosen];
+      })),
     };
   }
 
@@ -550,14 +587,15 @@ ${groups.length ? groups.map(([label, items]) => `<section class="faq-group"><h2
     }
     if (pathname === '/contact' || pathname === '/contact/') {
       const contact = loadContactInfo(db);
-      const lines = (items, href) => items.map((item) => `<p>${item.label ? `${escapeHtml(item.label)}: ` : ''}<a href="${href(item.value)}" dir="ltr">${escapeHtml(item.value)}</a></p>`).join('');
+      const lines = (items, href) => items.map((item) => `<p>${item.label ? `<span class="contact-label">${escapeHtml(item.label)}</span>` : ''}<a href="${href(item.value)}" dir="ltr" title="${escapeHtml(item.value)}">${escapeHtml(item.value)}</a></p>`).join('');
       const digits = (value) => value.replace(/[^\d+]/g, '');
+      const title = (slot, label) => `<h2>${contactIconSvg(contact.icons[slot])}<span>${label}</span></h2>`;
       const cards = [
-        contact.emails.length ? `<div class="contact-card"><h2>البريد الإلكتروني</h2>${lines(contact.emails, (value) => `mailto:${escapeHtml(value)}`)}</div>` : '',
-        contact.phones.length ? `<div class="contact-card"><h2>الهاتف</h2>${lines(contact.phones, (value) => `tel:${escapeHtml(digits(value))}`)}</div>` : '',
-        contact.whatsapp ? `<div class="contact-card"><h2>واتساب</h2><p><a href="https://wa.me/${escapeHtml(digits(contact.whatsapp).replace('+', ''))}" dir="ltr" rel="noopener">${escapeHtml(contact.whatsapp)}</a></p></div>` : '',
-        contact.address ? `<div class="contact-card"><h2>العنوان</h2><p>${escapeHtml(contact.address)}</p></div>` : '',
-        contact.hours ? `<div class="contact-card"><h2>أوقات العمل</h2><p>${escapeHtml(contact.hours)}</p></div>` : '',
+        contact.emails.length ? `<div class="contact-card">${title('emails', 'البريد الإلكتروني')}${lines(contact.emails, (value) => `mailto:${escapeHtml(value)}`)}</div>` : '',
+        contact.phones.length ? `<div class="contact-card">${title('phones', 'الهاتف')}${lines(contact.phones, (value) => `tel:${escapeHtml(digits(value))}`)}</div>` : '',
+        contact.whatsapp ? `<div class="contact-card">${title('whatsapp', 'واتساب')}<p><a href="https://wa.me/${escapeHtml(digits(contact.whatsapp).replace('+', ''))}" dir="ltr" rel="noopener">${escapeHtml(contact.whatsapp)}</a></p></div>` : '',
+        contact.address ? `<div class="contact-card">${title('address', 'العنوان')}<p>${escapeHtml(contact.address)}</p></div>` : '',
+        contact.hours ? `<div class="contact-card">${title('hours', 'أوقات العمل')}<p>${escapeHtml(contact.hours)}</p></div>` : '',
       ].filter(Boolean);
       const social = shownSocialLinks(contact);
       if (social.length) {

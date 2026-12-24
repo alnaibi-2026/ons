@@ -648,7 +648,8 @@ class ProviderServicesTab extends StatelessWidget {
                   contentPadding: const EdgeInsets.all(14),
                   title: Text(text(service['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text('${categoryLabel(service['category'])} · ${service['start']} – ${service['end']}\n'
-                      '${service['active'] == 1 || service['active'] == true ? 'نشطة' : 'متوقفة'}'),
+                      '${service['active'] == 1 || service['active'] == true ? 'نشطة' : 'متوقفة'}'
+                      '${serviceReviewNote(service) == null ? '' : '\n${tr(serviceReviewNote(service)!)}'}'),
                   isThreeLine: true,
                   trailing: Text(money(service['price']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
                   onTap: () => Navigator.push(
@@ -673,6 +674,14 @@ class ProviderServicesTab extends StatelessWidget {
     );
   }
 }
+
+/// Where a provider's service stands with the administrator, or null when nothing waits.
+String? serviceReviewNote(Map<String, dynamic> service) => switch (service['review_state']) {
+      'pending_new' => 'بانتظار موافقة الإدارة · لا تظهر للعملاء بعد',
+      'pending_edit' => 'تعديلاتك بانتظار موافقة الإدارة · يرى العملاء النسخة السابقة',
+      'rejected' => 'لم تعتمدها الإدارة · عدّلها وأعد إرسالها',
+      _ => null,
+    };
 
 class ServiceEditPage extends StatefulWidget {
   const ServiceEditPage({super.key, required this.state, required this.categories, this.service});
@@ -799,6 +808,19 @@ class _ServiceEditPageState extends State<ServiceEditPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text('تراجع الإدارة الخدمة الجديدة وأي تعديل على بياناتها قبل أن يراه العملاء. أما إيقاف الخدمة وتشغيلها فيطبَّق فورًا.',
+                  style: TextStyle(color: muted)),
+            ),
+            if (widget.service != null && serviceReviewNote(widget.service!) != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text([
+                  serviceReviewNote(widget.service!)!,
+                  if (widget.service!['review_state'] == 'rejected' && text(widget.service!['review_note']).isNotEmpty) text(widget.service!['review_note']),
+                ].join('\n'), style: const TextStyle(color: brand, fontWeight: FontWeight.w600)),
+              ),
             _field('name', 'اسم الخدمة أو الباقة'),
             DropdownButtonFormField<String>(
               isExpanded: true,

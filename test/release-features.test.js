@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { approveWaitingServices } from './approve-services.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +48,7 @@ async function setup(t, options = {}) {
         const [pair] = cookie.split(';');
         cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
       }
+      if (/^\/api\/provider\/services(\/|$)/.test(route) && response.ok) approveWaitingServices(app);
       // Downloads (a database backup) come back as bytes; everything else is JSON.
       const data = /json/.test(response.headers.get('content-type') || '') ? await response.json()
         : Object.assign(Buffer.from(await response.arrayBuffer()), { headers: response.headers });
@@ -1332,6 +1334,16 @@ test('questions and help articles are shown only to the groups the admin ticks, 
   assert.match(page, /https:\/\/wa\.me\/96891234567/);
   assert.match(page, /مسقط &lt;b&gt;/);
   assert.doesNotMatch(page, /أرسل رسالة/);
+  // The label sits on its own line so the address is never broken at its hyphen, and each part starts with its icon.
+  assert.match(page, /<span class="contact-label">الدعم<\/span><a href="mailto:help@example\.test" dir="ltr"/);
+  assert.equal((page.match(/class="contact-icon"/g) || []).length, 5);
+  assert.deepEqual((await guest()).contactInfo.icons, { emails: 'mail', phones: 'phone', whatsapp: 'whatsapp', address: 'pin', hours: 'clock' });
+  const contact = (await f.admin('/api/bootstrap')).body.contactInfo;
+  assert.equal((await f.admin('/api/admin/contact-info', { ...contact, icons: { emails: '<script>' } }, 'PUT')).status, 400);
+  assert.equal((await f.admin('/api/admin/contact-info', { ...contact, icons: { ...contact.icons, emails: 'at', hours: 'none' } }, 'PUT')).status, 200);
+  const iconsPage = await (await fetch(`${f.baseUrl}/contact`)).text();
+  assert.equal((iconsPage.match(/class="contact-icon"/g) || []).length, 4);
+  assert.ok((await f.admin('/api/bootstrap')).body.contactIcons.at.svg.startsWith('<svg class="contact-icon"'));
   assert.ok((await (await fetch(`${f.baseUrl}/sitemap.xml`)).text()).includes('/contact</loc>'));
 });
 

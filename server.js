@@ -17,6 +17,7 @@ import {
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
 import { createOmpayCheckout, ensureOmpayCheckoutSchema, SETTLEMENT_ID } from './ompay-checkout.js';
+import { createServiceReview, ensureServiceReviewSchema, serviceForAdmin, serviceForProvider } from './service-review.js';
 import {
   findPublicVenue, legalKeyFromPath, renderAccountDeletionPage, renderLegalPage, renderRobots, renderSitemap, renderVenuePage, venueIdFromPath,
 } from './public-pages.js';
@@ -1725,11 +1726,11 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
         ? db.prepare('SELECT user_id,category FROM provider_categories ORDER BY category').all()
       : [],
     providerServices: user.role === 'provider'
-      ? db.prepare('SELECT * FROM provider_services WHERE provider_id=? ORDER BY created_at DESC').all(user.id)
+      ? db.prepare('SELECT * FROM provider_services WHERE provider_id=? ORDER BY created_at DESC').all(user.id).map((service) => serviceForProvider(db, service))
       : user.role === 'admin'
         ? db.prepare(`SELECT s.*,u.name AS provider_name,u.email AS provider_email,u.active AS provider_active
             FROM provider_services s JOIN users u ON u.id=s.provider_id
-            ORDER BY s.created_at DESC LIMIT 500`).all()
+            ORDER BY s.created_at DESC LIMIT 500`).all().map((service) => serviceForAdmin(db, service))
       : user.role === 'customer'
         ? db.prepare(`SELECT s.id,s.provider_id,s.category,s.name,s.description,s.vehicle_type,s.decoration_package,s.price,s.start,s.end,
             s.cancellation_policy,s.cancellation_days,u.name AS provider_name,
@@ -1994,6 +1995,7 @@ export async function createRiwaqApp({
     ensureSiteInfoSchema(db);
     ensureBookingLifecycleSchema(db);
     migrateProviderCategoryConstraints(db);
+    ensureServiceReviewSchema(db);
     const categoryColumns = db.prepare("PRAGMA table_info(provider_category_types)").all();
     if (!categoryColumns.some((column) => column.name === 'commission_rate')) {
       db.exec('ALTER TABLE provider_category_types ADD COLUMN commission_rate REAL NOT NULL DEFAULT 10 CHECK (commission_rate >= 0 AND commission_rate <= 100)');
@@ -2242,6 +2244,9 @@ export async function createRiwaqApp({
     return null;
   }
   lifecycle.backfillDeadlines();
+  const serviceReview = createServiceReview({
+    db, getNow, transaction: dbTransaction, notify: createNotification, notifyAdmins, audit: saveAudit, HttpError,
+  });
   const packages = createOwnerPackages({
     db, getNow, today: () => localDateTime('Asia/Muscat', getNow()).slice(0, 10), transaction: dbTransaction, uploadsDirectory,
     notify: createNotification, notifyAdmins, audit: saveAudit, thawani: () => cards, livePayments,
@@ -3865,23 +3870,32 @@ export async function createRiwaqApp({
       );
       const active = typeof body.active === 'boolean' ? body.active : existing ? Boolean(existing.active) : null;
       httpErrorIf(typeof active !== 'boolean', 400, 'حالة الخدمة غير صالحة.', 'invalid_service_status');
-      if (active && !existing?.active) packages.requireRegistration(user.id, 'provider');
-      const id = existing?.id || randomId();
-      const updated = getNow().toISOString();
-      if (existing) {
-        db.prepare(`UPDATE provider_services SET category=?,name=?,description=?,vehicle_type=?,decoration_package=?,price=?,start=?,end=?,
-          cancellation_policy=?,cancellation_days=?,active=?,updated_at=? WHERE id=? AND provider_id=?`)
-          .run(body.category, name, description, vehicleType, decorationPackage, price, times.start, times.end, cancellation.policy, cancellation.days,
-            body.active ? 1 : 0, updated, id, user.id);
-      } else {
-        const legacyRate = db.prepare('SELECT rate FROM provider_commissions WHERE provider_id=?').get(user.id)?.rate ?? 10;
-        db.prepare(`INSERT INTO provider_services(id,provider_id,category,name,description,vehicle_type,decoration_package,price,commission_rate,start,end,
-          cancellation_policy,cancellation_days,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(id, user.id, body.category, name, description, vehicleType, decorationPackage, price, legacyRate, times.start, times.end,
-            cancellation.policy, cancellation.days, body.active ? 1 : 0, updated, updated);
+      if (active && !existing?.active && !(existing && existing.review_status !== 'approved' && existing.requested_active)) {
+        packages.requireRegistration(user.id, 'provider');
       }
-      saveAudit(db, user.id, `حفظ خدمة مقدم المناسبات ${id}`);
-      return jsonResponse(res, existing ? 200 : 201, { service: db.prepare('SELECT * FROM provider_services WHERE id=?').get(id) });
+      const id = existing?.id || randomId();
+      const review = serviceReview.submit({
+        providerId: user.id, existing, id, active,
+        fields: {
+          category: body.category, name, description, vehicle_type: vehicleType, decoration_package: decorationPackage, price,
+          start: times.start, end: times.end, cancellation_policy: cancellation.policy, cancellation_days: cancellation.days,
+        },
+        commissionRate: db.prepare('SELECT rate FROM provider_commissions WHERE provider_id=?').get(user.id)?.rate ?? 10,
+      });
+      return jsonResponse(res, existing ? 200 : 201, {
+        service: serviceReview.forProvider(db.prepare('SELECT * FROM provider_services WHERE id=?').get(id)),
+        review,
+      });
+    }
+
+    const serviceReviewMatch = pathname.match(/^\/api\/admin\/provider-services\/([A-Za-z0-9_-]+)\/review$/);
+    if (method === 'POST' && serviceReviewMatch) {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      httpErrorIf(!['approve', 'reject'].includes(body.decision), 400, 'اختر الاعتماد أو الرفض.', 'invalid_decision');
+      const reason = body.decision === 'reject' ? validateText(body.reason, 'سبب الرفض', { min: 3, max: 300 }) : '';
+      serviceReview.decide({ serviceId: serviceReviewMatch[1], approve: body.decision === 'approve', reason, actorId: user.id });
+      return jsonResponse(res, 200, { ok: true });
     }
 
     if (method === 'PUT' && pathname === '/api/provider/unavailable-date-range') {
@@ -4265,6 +4279,7 @@ export async function createRiwaqApp({
         httpErrorIf(db.prepare('SELECT 1 FROM service_bookings WHERE service_id=? LIMIT 1').get(serviceId),
           409, 'على هذه الخدمة حجوزات سابقة، فلا يمكن حذفها. عطّلها لتختفي عن العملاء.', 'service_has_bookings');
         dbTransaction(db, () => {
+          db.prepare('DELETE FROM provider_service_edits WHERE service_id=?').run(serviceId);
           db.prepare('DELETE FROM provider_services WHERE id=?').run(serviceId);
           saveAudit(db, user.id, `حذف خدمة مقدم المناسبات ${existing.name}`);
         });
@@ -4306,10 +4321,11 @@ export async function createRiwaqApp({
 
       dbTransaction(db, () => {
         if (existing) {
+          // What the administrator writes is approved by writing it.
           db.prepare(`UPDATE provider_services SET category=?,name=?,description=?,vehicle_type=?,decoration_package=?,price=?,start=?,end=?,
-            cancellation_policy=?,cancellation_days=?,active=?,updated_at=? WHERE id=? AND provider_id=?`)
+            cancellation_policy=?,cancellation_days=?,active=?,review_status='approved',review_note='',requested_active=?,updated_at=? WHERE id=? AND provider_id=?`)
             .run(category, name, description, vehicleType, decorationPackage, price, times.start, times.end,
-              cancellation.policy, cancellation.days, active ? 1 : 0, now, id, providerId);
+              cancellation.policy, cancellation.days, active ? 1 : 0, active ? 1 : 0, now, id, providerId);
         } else {
           db.prepare(`INSERT INTO provider_services(id,provider_id,category,name,description,vehicle_type,decoration_package,price,start,end,
             cancellation_policy,cancellation_days,active,created_at,updated_at)
@@ -6170,7 +6186,7 @@ export async function createRiwaqApp({
   });
   server.on('close', () => clearInterval(lifecycleTimer));
 
-  return { server, db, adminCredentials, demoAccounts, paymentProvider: payment, runDueWork: processDueWork };
+  return { server, db, adminCredentials, demoAccounts, paymentProvider: payment, runDueWork: processDueWork, serviceReview };
 }
 
 export class HttpPaymentProvider {

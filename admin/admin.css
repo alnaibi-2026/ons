@@ -333,3 +333,13 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .restore-warning { background: #fdf3f2; border: 1px solid #f0d7d4; color: #7a1f17; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
 .restore-warning ul { margin: 8px 0 0; padding-inline-start: 20px; }
 .restore-warning li { margin: 4px 0; line-height: 1.7; }
+
+/* Choosing an icon for each part of the contact page. */
+.icon-picker { display: grid; gap: 6px; margin: 10px 0; }
+.icon-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.icon-choice { position: relative; cursor: pointer; }
+.icon-choice input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.icon-choice span { display: grid; place-items: center; min-width: 40px; height: 40px; padding: 0 6px; border: 1px solid #e6dad7; border-radius: 10px; background: #fff; color: #59172e; box-sizing: border-box; }
+.icon-choice span svg { width: 22px; height: 22px; padding: 0; background: none; }
+.icon-choice input:checked + span { border: 2px solid #59172e; background: #f8f0ee; }
+.icon-choice input:focus-visible + span { outline: 2px solid #b28a48; outline-offset: 2px; }

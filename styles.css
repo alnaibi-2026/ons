@@ -1146,7 +1146,10 @@ input[type="date"].date-empty:focus { background-image: none !important; }
 .help-no-results { color: var(--muted); }
 .help-footer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
 .contact-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-.contact-card h2 { margin: 0 0 8px; font-size: 1rem; }
+.contact-card { min-width: 0; }
+.contact-card h2 { margin: 0 0 8px; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
+.contact-card .contact-icon { flex: 0 0 auto; width: 34px; height: 34px; padding: 7px; border-radius: 50%; background: #f8f0ee; color: var(--primary, #59172e); box-sizing: border-box; }
+.contact-card a[dir="ltr"] { display: inline-block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .contact-card p { margin: 4px 0; white-space: pre-line; }
 .contact-card p span { color: var(--muted); margin-inline-end: 6px; }
 .contact-card a { font-weight: 700; color: var(--primary, #59172e); }

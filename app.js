@@ -1003,7 +1003,7 @@ function renderProviderHome() {
     <button class="button button-primary" type="button" data-action="edit-provider-categories">تحديد الخدمات</button></div></article>
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>الخدمات والأسعار</h2><p>أضف خيارًا مستقلًا لكل مدة تصوير أو باقة ضيافة أو سيارة وباقة زينة، وحدد سعره ووقته.</p></div>
     <button class="button button-primary" type="button" data-action="edit-provider-service">إضافة خدمة</button></div>
-    <div class="activity-list">${(state.data.providerServices || []).map((service) => `<div class="activity-item provider-service-row"><span class="activity-text"><strong>${h(service.name)}</strong><small>${h(PROVIDER_CATEGORIES.find(([id]) => id === service.category)?.[1] || '')} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)} · ${service.active ? 'نشطة' : 'متوقفة'}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}</span><button class="button button-soft button-small" data-action="edit-provider-service" data-id="${h(service.id)}">تعديل</button></div>`).join('') || '<p class="help-text">لم تضف خدمة بعد.</p>'}</div></article>
+    <div class="activity-list">${(state.data.providerServices || []).map((service) => `<div class="activity-item provider-service-row"><span class="activity-text"><strong>${h(service.name)}</strong><small>${h(PROVIDER_CATEGORIES.find(([id]) => id === service.category)?.[1] || '')} · ${money(service.price, 'OMR')} · ${h(service.start)}–${h(service.end)} · ${service.active ? 'نشطة' : 'متوقفة'}</small>${serviceOptionDetails(service) ? `<small>${h(serviceOptionDetails(service))}</small>` : ''}${serviceReviewNote(service)}</span><button class="button button-soft button-small" data-action="edit-provider-service" data-id="${h(service.id)}">تعديل</button></div>`).join('') || '<p class="help-text">لم تضف خدمة بعد.</p>'}</div></article>
     ${renderProviderProfilePanel()}
     <article class="panel"><div class="panel-header"><div class="panel-heading"><h2>صور أعمالي</h2><p>ارفع صور أعمالك؛ لن تظهر للعملاء حتى يوافق عليها المدير.</p></div><button class="button button-primary" type="button" data-action="upload-provider-portfolio">رفع صورة</button></div>
     <div class="activity-list">${(state.data.providerPortfolio || []).map((item) => `<div class="activity-item provider-portfolio-row"><img src="${h(item.path)}" alt="${h(item.name)}" /><span class="activity-text"><strong>${h(item.name)}</strong><small>${item.status === 'approved' ? 'معتمدة' : item.status === 'rejected' ? `مرفوضة: ${h(item.rejection_reason)}` : 'بانتظار اعتماد الإدارة'}</small></span><button class="button button-danger button-small" type="button" data-action="delete-provider-portfolio" data-id="${h(item.id)}">حذف</button></div>`).join('') || '<p class="help-text">لم ترفع صور أعمال بعد.</p>'}</div></article>
@@ -1453,13 +1453,21 @@ function openProviderPortfolioUpload() {
   });
 }
 
+/** Where a provider's service stands with the administrator, shown under it. */
+function serviceReviewNote(service) {
+  if (service.review_state === 'pending_new') return '<small class="status status-pending">بانتظار موافقة الإدارة · لا تظهر للعملاء بعد</small>';
+  if (service.review_state === 'pending_edit') return '<small class="status status-pending">تعديلاتك بانتظار موافقة الإدارة · يرى العملاء النسخة السابقة</small>';
+  if (service.review_state === 'rejected') return `<small class="status status-rejected">لم تعتمدها الإدارة${service.review_note ? `: ${h(service.review_note)}` : ''} · عدّلها وأعد إرسالها</small>`;
+  return '';
+}
+
 function openProviderService(service = null) {
   if (state.data.servicePricingVersion !== 1) return toast('حدّث خادم التطبيق ثم أعد تحميل الصفحة لإدارة أسعار الخدمات.', true);
   const categories = PROVIDER_CATEGORIES.filter(([id]) => state.data.providerCategories.includes(id));
   if (!categories.length) return toast('حدد نوعًا واحدًا على الأقل من خدماتك أولًا.', true);
   openDialog({
     title: service ? 'تعديل الخدمة' : 'إضافة خدمة',
-    body: `<p class="help-text">كل خيار له سعر ووقت محددان. أضف خيارًا آخر لكل مدة أو باقة أو سيارة مختلفة.</p><div class="form-grid">${renderFormField('اسم الخدمة أو الباقة', 'name', service?.name || '', { max: 100 })}
+    body: `<p class="help-text">كل خيار له سعر ووقت محددان. أضف خيارًا آخر لكل مدة أو باقة أو سيارة مختلفة.</p><p class="help-text">تراجع الإدارة الخدمة الجديدة وأي تعديل على بياناتها قبل أن يراه العملاء. أما إيقاف الخدمة وتشغيلها فيطبَّق فورًا.</p>${service ? serviceReviewNote(service) : ''}<div class="form-grid">${renderFormField('اسم الخدمة أو الباقة', 'name', service?.name || '', { max: 100 })}
       <label class="form-field"><span>النوع</span><select name="category">${categories.map(([id, label]) => `<option value="${h(id)}" ${service?.category === id ? 'selected' : ''}>${h(label)}</option>`).join('')}</select></label>
       <div class="form-field full" id="vehicle-option-fields" hidden><div class="form-grid">
       ${renderFormField('نوع السيارة', 'vehicle_type', service?.vehicle_type || '', { max: 100, required: false })}
@@ -1479,9 +1487,9 @@ function openProviderService(service = null) {
       body.price = Number(form.get('price'));
       body.cancellation_days = Number(form.get('cancellation_days'));
       body.active = form.get('active') === 'true';
-      await api(service ? `/api/provider/services/${encodeURIComponent(service.id)}` : '/api/provider/services', { method: service ? 'PATCH' : 'POST', body });
+      const saved = await api(service ? `/api/provider/services/${encodeURIComponent(service.id)}` : '/api/provider/services', { method: service ? 'PATCH' : 'POST', body });
       closeDialog();
-      await refresh({ keepPage: true, message: 'حُفظت الخدمة.' });
+      await refresh({ keepPage: true, message: saved?.review === 'pending' ? 'أُرسلت الخدمة لمراجعة الإدارة، وسنبلغك بالقرار.' : 'حُفظت الخدمة.' });
     },
   });
   const form = document.getElementById('dialog-form');

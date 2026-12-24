@@ -247,6 +247,16 @@ const ENGLISH = {
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
   'تعبئة بالنص المقترح': 'Fill with the suggested text',
+  'الأيقونات': 'Icons', 'بدون': 'None', 'بدون أيقونة': 'No icon',
+  'اختر الأيقونة التي تظهر بجانب عنوان كل قسم في صفحة «اتصل بنا» في الموقع والتطبيق.': 'Choose the icon shown beside the title of each part of the contact page, on the site and in the app.',
+  'خدمات للمراجعة': 'Services to review', 'بانتظار موافقة الإدارة': 'Awaiting admin approval', 'مرفوضة، بانتظار تعديل المقدم': 'Rejected, waiting for the provider to edit',
+  'لا تظهر الخدمة الجديدة للعملاء قبل اعتمادها، وتبقى الخدمة المنشورة كما هي حتى تعتمد تعديلها.': 'A new service is hidden from customers until approved, and a published service stays as it is until you approve its change.',
+  'خدمة جديدة': 'New service', 'طلب تعديل': 'Change request', 'مراجعة': 'Review', 'مراجعة خدمة جديدة': 'Review a new service', 'مراجعة تعديل خدمة': 'Review a service change',
+  'رفض طلب الخدمة': 'Reject the service request',
+  'سبب الرفض، يصل لمقدم الخدمة (3 أحرف على الأقل)': 'Reason for rejecting, sent to the provider (at least 3 characters)',
+  'تم الاعتماد وأُبلغ مقدم الخدمة.': 'Approved, and the provider was told.',
+  'طلب المقدم أن تظهر للعملاء فور الاعتماد.': 'The provider asked for it to show to customers once approved.',
+  'طلب المقدم أن تبقى متوقفة بعد الاعتماد.': 'The provider asked for it to stay paused after approval.',
   'في دفعات OMPAY يعود الإيجار للبطاقة تلقائيًا من صفحة الحجز، ويُحوَّل التأمين وحده يدويًا مع مرجعه.': 'For OMPAY payments the rental goes back to the card automatically from the booking page; only the deposit is transferred by hand with its reference.',
   'الدفع بالبطاقة': 'Card payments', 'البوابة المستخدمة:': 'Gateway in use:', 'دفع حقيقي': 'Real payments', 'بيئة الاختبار': 'Test environment',
   'الدفع بالبطاقة مفعّل': 'Card payments enabled', 'الدفع بالبطاقة متوقف': 'Card payments disabled',
@@ -1228,6 +1238,7 @@ function overview() {
     ['طلبات مقدمي الخدمات', providerApplications, 'providers', 'nav', 'providers', 'purple'],
     ['قاعات للمراجعة', d.venues.filter((item) => item.status === 'review').length, 'venues', 'nav', 'venues', 'gold'],
     ['تعديلات قاعات للمراجعة', d.venues.filter((item) => item.pending_edit).length, 'venues', 'nav', 'venues', 'gold'],
+    ['خدمات للمراجعة', waitingServices().length, 'providers', 'nav', 'providers', 'purple'],
     ['حجوزات مطلوبة', d.bookings.filter((item) => item.status === 'pending').length, 'bookings', 'nav', 'bookings', 'blue'],
     ['إيصالات الدفع', d.bookings.filter((item) => item.payment_review_status === 'pending_review').length, 'payments', 'nav', 'payments', 'green'],
   ].filter(([, count]) => count > 0);
@@ -2235,7 +2246,49 @@ function hiddenServiceReason(service) {
   if (provider.rate === null || provider.rate === undefined) return 'لا توجد نسبة عمولة للمقدم';
   if (!d.providerCategories.some((item) => item.user_id === service.provider_id && item.category === service.category)) return 'التخصص غير مضاف للمقدم';
   if ((d.providerCategoryTypes || []).some((item) => item.key === service.category && !item.active)) return 'التخصص مخفي من إدارة التخصصات';
+  if (service.review_state === 'pending_new') return 'بانتظار موافقة الإدارة';
+  if (service.review_state === 'rejected') return 'مرفوضة، بانتظار تعديل المقدم';
   return service.active ? '' : 'الخدمة متوقفة';
+}
+
+/** New services and changes to published ones that wait for an administrator. */
+const waitingServices = () => (state.data.providerServices || []).filter((s) => s.review_state === 'pending_new' || s.pending_edit);
+
+const SERVICE_VALUE = {
+  category: (value) => PROVIDER_CATEGORY_LABELS[value] || value,
+  price: (value) => money(value, 'OMR'),
+  cancellation_policy: (value) => (value === 'deadline' ? 'قابل للاسترداد قبل الموعد' : 'غير قابل للاسترداد'),
+  cancellation_days: (value) => (Number(value) === 1 ? 'يوم واحد' : Number(value) <= 10 ? `${value} أيام` : `${value} يومًا`),
+};
+const serviceValue = (key, value) => (SERVICE_VALUE[key] ? SERVICE_VALUE[key](value) : String(value ?? '') || '—');
+
+function serviceReviewPanel() {
+  const items = waitingServices();
+  if (!items.length) return '';
+  return panel(`خدمات بانتظار المراجعة (${items.length})`, `<p>لا تظهر الخدمة الجديدة للعملاء قبل اعتمادها، وتبقى الخدمة المنشورة كما هي حتى تعتمد تعديلها.</p>${table(['الخدمة', 'المقدم', 'الطلب', 'التاريخ', ''], items.map((s) =>
+    `<tr><td><strong>${h(s.name)}</strong><small>${h(PROVIDER_CATEGORY_LABELS[s.category] || s.category)} · ${money(s.price, 'OMR')}</small></td><td>${h(s.provider_name)}</td>
+     <td>${s.review_state === 'pending_new' ? pill('خدمة جديدة', 'warn') : pill('طلب تعديل', 'warn')}</td>
+     <td>${h(String(s.pending_edit?.submitted_at || s.updated_at).slice(0, 10))}</td>
+     <td class="actions">${btn('مراجعة', 'review-service', { id: s.id }, 'primary')}</td></tr>`))}`);
+}
+
+function serviceReviewDialog(id) {
+  const s = (state.data.providerServices || []).find((item) => item.id === id);
+  if (!s || !(s.review_state === 'pending_new' || s.pending_edit)) return toast('لم يعد هذا الطلب متاحًا.', true);
+  const keys = ['category', 'name', 'description', 'vehicle_type', 'decoration_package', 'price', 'start', 'end', 'cancellation_policy', 'cancellation_days'];
+  const labels = { category: 'النوع', name: 'الاسم', description: 'الوصف', vehicle_type: 'نوع السيارة', decoration_package: 'باقة الزينة', price: 'السعر',
+    start: 'وقت البداية', end: 'وقت النهاية', cancellation_policy: 'سياسة الإلغاء', cancellation_days: 'مهلة الإلغاء' };
+  const body = s.review_state === 'pending_new'
+    ? `<p>خدمة جديدة من <b>${h(s.provider_name)}</b>. لن تظهر للعملاء قبل اعتمادها.</p>
+      <dl class="kv">${keys.filter((key) => String(s[key] ?? '') !== '').map((key) => `<dt>${h(labels[key])}</dt><dd>${h(serviceValue(key, s[key]))}</dd>`).join('')}</dl>
+      <p>${s.requested_active ? 'طلب المقدم أن تظهر للعملاء فور الاعتماد.' : 'طلب المقدم أن تبقى متوقفة بعد الاعتماد.'}</p>`
+    : `<p>طلب <b>${h(s.provider_name)}</b> تعديل «${h(s.name)}». يرى العملاء البيانات الحالية حتى تعتمد التعديل.</p>
+      ${table(['البيان', 'الحالي', 'المطلوب'], s.pending_edit.changes.map((c) =>
+        `<tr><td>${h(c.label)}</td><td>${h(serviceValue(c.key, c.from))}</td><td><b>${h(serviceValue(c.key, c.to))}</b></td></tr>`))}`;
+  openDialog({
+    title: s.review_state === 'pending_new' ? 'مراجعة خدمة جديدة' : 'مراجعة تعديل خدمة',
+    body: `${body}<div class="actions" style="margin-top:12px">${btn('اعتماد', 'approve-service', { id }, 'primary')}${btn('رفض', 'reject-service', { id }, 'danger')}</div>`,
+  });
 }
 
 function servicesTable(services, emptyText, withProvider = false) {
@@ -2282,6 +2335,7 @@ function providers() {
         <td class="actions">${missingRate ? btn('اعتماد المقدم', 'approve-provider', { id: p.id }, 'primary') : ''}${btn('تعديل', 'edit-provider', { id: p.id })}${btn(p.active ? 'تعطيل' : 'تفعيل', 'toggle-provider', { id: p.id, active: p.active ? '0' : '1' }, p.active ? 'danger' : 'primary')}
         ${btn('إضافة وإدارة الخدمات', 'provider-services', { id: p.id })}${ompayButton('provider', p.id, p.name)}</td></tr>`;
     }), 'لا يوجد مقدمو خدمات مطابقون.'))}
+    ${serviceReviewPanel()}
     ${panel(`الخدمات (${d.providerServices.length})`, servicesTable(serviceList.items, 'لا توجد خدمات مطابقة.', true) + serviceList.pager)}
     ${panel(`صور أعمال بانتظار الاعتماد (${pendingPortfolio.length})`, table(['المقدم', 'الصورة', 'الخدمة', ''], pendingPortfolio.map((item) =>
       `<tr><td>${h(item.provider_name)}</td><td><a href="${h(item.path)}" target="_blank" rel="noopener"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:90px;height:58px;object-fit:cover;border-radius:6px" /></a><small>${h(item.name)}</small></td>
@@ -3231,6 +3285,15 @@ function aboutDialog() {
   });
 }
 
+const CONTACT_ICON_SLOTS = [['emails', 'البريد الإلكتروني'], ['phones', 'الهاتف'], ['whatsapp', 'واتساب'], ['address', 'العنوان'], ['hours', 'أوقات العمل']];
+
+/** One row of icons to pick from for a part of the contact page, with «none» first. */
+function contactIconPicker(slot, label, chosen) {
+  const icons = state.data.contactIcons || {};
+  const option = (key, title, drawing) => `<label class="icon-choice" title="${h(title)}"><input type="radio" name="icon_${slot}" value="${h(key)}" ${chosen === key ? 'checked' : ''} /><span>${drawing}</span></label>`;
+  return `<div class="icon-picker"><strong>${h(label)}</strong><div class="icon-choices">${option('none', 'بدون أيقونة', '<small>بدون</small>')}${Object.entries(icons).map(([key, icon]) => option(key, icon.label, icon.svg)).join('')}</div></div>`;
+}
+
 function contactDialog() {
   const c = state.data.contactInfo || {};
   const rows = (name, items, placeholder) => Array.from({ length: 4 }, (_, index) => `<div class="row">
@@ -3244,6 +3307,8 @@ function contactDialog() {
       ${field({ name: 'whatsapp', label: 'رقم واتساب (اختياري)', value: c.whatsapp || '', placeholder: '+968 9xxxxxxx' })}
       ${field({ name: 'address', label: 'العنوان (اختياري)', type: 'textarea', rows: 2, value: c.address || '' })}
       ${field({ name: 'hours', label: 'أوقات العمل (اختياري)', type: 'textarea', rows: 2, value: c.hours || '', placeholder: 'مثل: من الأحد إلى الخميس، ٩ صباحًا – ٥ مساءً' })}
+      <fieldset class="check-group"><legend>الأيقونات</legend><p class="list-note"><span>اختر الأيقونة التي تظهر بجانب عنوان كل قسم في صفحة «اتصل بنا» في الموقع والتطبيق.</span></p>
+        ${CONTACT_ICON_SLOTS.map(([slot, label]) => contactIconPicker(slot, label, c.icons?.[slot] || '')).join('')}</fieldset>
       <label class="check"><input type="checkbox" name="form" ${c.form === false ? '' : 'checked'} /> <span>إظهار نموذج «أرسل رسالة» للمستخدمين</span></label>
       <fieldset class="check-group"><legend>حسابات التواصل الاجتماعي</legend><p class="list-note"><span>الصق رابط الحساب كما يظهر في المتصفح. اترك الرابط فارغًا لحذفه، وأزل علامة «يظهر» لإخفائه دون حذفه.</span></p>
         ${socialPlatforms().map((p) => {
@@ -3260,6 +3325,7 @@ function contactDialog() {
         emails: pick('email'), phones: pick('phone'), whatsapp: String(form.get('whatsapp') || '').trim(),
         address: String(form.get('address') || '').trim(), hours: String(form.get('hours') || '').trim(), form: form.get('form') === 'on',
         social: socialPlatforms().map((p) => ({ key: p.key, url: String(form.get(`social_${p.key}`) || '').trim(), visible: form.get(`social_visible_${p.key}`) === 'on' })).filter((item) => item.url),
+        icons: Object.fromEntries(CONTACT_ICON_SLOTS.map(([slot]) => [slot, String(form.get(`icon_${slot}`) || c.icons?.[slot] || 'none')])),
       } });
       toast('تم حفظ بيانات التواصل.');
     },
@@ -3943,6 +4009,10 @@ const handlers = {
   },
   'approve-provider-portfolio': ({ id }) => act(() => post(`/api/admin/provider-portfolio/${id}/approve`), 'تم اعتماد صورة أعمال المقدم.'),
   'reject-provider-portfolio': ({ id }) => askReason('رفض صورة أعمال', 'سبب الرفض', `/api/admin/provider-portfolio/${id}/reject`),
+  'review-service': ({ id }) => serviceReviewDialog(id),
+  'approve-service': ({ id }) => { $('#dialog').close(); act(() => post(`/api/admin/provider-services/${encodeURIComponent(id)}/review`, { decision: 'approve' }), 'تم الاعتماد وأُبلغ مقدم الخدمة.'); },
+  'reject-service': ({ id }) => askReason('رفض طلب الخدمة', 'سبب الرفض، يصل لمقدم الخدمة (3 أحرف على الأقل)',
+    `/api/admin/provider-services/${encodeURIComponent(id)}/review`, { decision: 'reject' }),
   'approve-service-review': ({ id }) => act(() => post(`/api/admin/service-reviews/${id}/approve`), 'تم اعتماد التقييم.'),
   'reject-service-review': ({ id }) => askReason('رفض تقييم الخدمة', 'سبب الرفض', `/api/admin/service-reviews/${id}/reject`),
   'toggle-provider-service': async ({ provider, service, active }) => {

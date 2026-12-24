@@ -126,13 +126,16 @@ function renderHelpCenter() {
 function renderContactPage() {
   const contact = state.data?.contactInfo || {};
   const digits = (value) => String(value).replace(/[^\d+]/g, '');
-  const entry = (item, href) => `<p>${item.label ? `<span>${h(item.label)}</span>` : ''}<a href="${h(href)}" dir="ltr">${h(item.value)}</a></p>`;
+  const entry = (item, href) => `<p>${item.label ? `<span>${h(item.label)}</span>` : ''}<a href="${h(href)}" dir="ltr" title="${h(item.value)}">${h(item.value)}</a></p>`;
+  // The icon drawings come from the server, which checked the admin's choice against them.
+  const icons = state.data?.contactIcons || {};
+  const title = (slot, label) => `<h2>${icons[contact.icons?.[slot]]?.svg || ''}<span>${h(label)}</span></h2>`;
   const cards = [
-    (contact.emails || []).length ? `<article class="panel contact-card"><h2>البريد الإلكتروني</h2>${contact.emails.map((item) => entry(item, `mailto:${item.value}`)).join('')}</article>` : '',
-    (contact.phones || []).length ? `<article class="panel contact-card"><h2>الهاتف</h2>${contact.phones.map((item) => entry(item, `tel:${digits(item.value)}`)).join('')}</article>` : '',
-    contact.whatsapp ? `<article class="panel contact-card"><h2>واتساب</h2>${entry({ value: contact.whatsapp }, `https://wa.me/${digits(contact.whatsapp).replace('+', '')}`)}</article>` : '',
-    contact.address ? `<article class="panel contact-card"><h2>العنوان</h2><p>${h(contact.address)}</p></article>` : '',
-    contact.hours ? `<article class="panel contact-card"><h2>أوقات العمل</h2><p>${h(contact.hours)}</p></article>` : '',
+    (contact.emails || []).length ? `<article class="panel contact-card">${title('emails', 'البريد الإلكتروني')}${contact.emails.map((item) => entry(item, `mailto:${item.value}`)).join('')}</article>` : '',
+    (contact.phones || []).length ? `<article class="panel contact-card">${title('phones', 'الهاتف')}${contact.phones.map((item) => entry(item, `tel:${digits(item.value)}`)).join('')}</article>` : '',
+    contact.whatsapp ? `<article class="panel contact-card">${title('whatsapp', 'واتساب')}${entry({ value: contact.whatsapp }, `https://wa.me/${digits(contact.whatsapp).replace('+', '')}`)}</article>` : '',
+    contact.address ? `<article class="panel contact-card">${title('address', 'العنوان')}<p>${h(contact.address)}</p></article>` : '',
+    contact.hours ? `<article class="panel contact-card">${title('hours', 'أوقات العمل')}<p>${h(contact.hours)}</p></article>` : '',
   ].filter(Boolean);
   const social = socialLinks();
   if (social.length) {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { approveWaitingServices } from './approve-services.js';
 import { request as httpRequest } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -115,6 +116,7 @@ async function createFixture(options = {}) {
         });
         const setCookies = response.headers.getSetCookie();
         if (setCookies.length) cookie = setCookies.map((value) => value.split(';', 1)[0]).join('; ');
+        if (/^\/api\/provider\/services(\/|$)/.test(route) && response.ok) approveWaitingServices(application);
         const responseBody = await response.json();
         if (responseBody.csrf) csrf = responseBody.csrf;
         return { status: response.status, body: responseBody };
