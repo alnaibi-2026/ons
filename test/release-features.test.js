@@ -37,11 +37,11 @@ async function setup(t, options = {}) {
       const response = await fetch(`${baseUrl}${route}`, {
         method,
         headers: {
-          origin: baseUrl, 'content-type': 'application/json', 'x-csrf-token': csrf,
+          origin: baseUrl, 'content-type': Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json', 'x-csrf-token': csrf,
           cookie: [...cookies].map(([key, value]) => `${key}=${value}`).join('; '),
           ...(admin ? { 'x-ons-panel': 'admin' } : {}),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body),
       });
       for (const cookie of response.headers.getSetCookie()) {
         const [pair] = cookie.split(';');
@@ -1501,4 +1501,64 @@ test('the admin downloads a fresh, checked copy of the whole database, and nobod
   copy.close();
   assert.ok(found, 'the copy holds the latest account');
   assert.ok(f.app.db.prepare("SELECT 1 FROM audit_log WHERE action LIKE '%نسخة احتياطية%'").get(), 'the download is logged');
+});
+
+test('restoring a backup takes an upload check, a review of what is lost, and a typed word with the password, then swaps on restart', async (t) => {
+  let stopped = 0;
+  const f = await setup(t, { onRestoreReady: () => { stopped += 1; } });
+  const { applyPendingRestore } = await import('../database-restore.js');
+  const saved = (await f.admin('/api/admin/database-backup', {})).body;
+  const later = await f.register('after-backup@example.test', 'customer');
+
+  // Step 1: only the admin, only a healthy Ons database.
+  assert.equal((await later.request('/api/admin/database-restore/upload', saved)).status, 403);
+  assert.equal((await f.admin('/api/admin/database-restore/upload', Buffer.from('not a database at all, just some text that is long enough to pass the size check'.repeat(3)))).status, 400);
+  const { DatabaseSync } = await import('node:sqlite');
+  const otherFile = path.join(os.tmpdir(), `other-${Date.now()}.sqlite3`);
+  const other = new DatabaseSync(otherFile);
+  other.exec('CREATE TABLE notes(id TEXT); INSERT INTO notes VALUES (1)');
+  other.close();
+  const otherBytes = await readFile(otherFile);
+  await rm(otherFile, { force: true });
+  const notOns = await f.admin('/api/admin/database-restore/upload', otherBytes);
+  assert.equal(notOns.body.code, 'not_ons_backup');
+
+  // Step 2: the review says what the live site would lose. Nothing has changed yet.
+  const upload = await f.admin('/api/admin/database-restore/upload', saved);
+  assert.equal(upload.status, 200, JSON.stringify(upload.body));
+  const accounts = upload.body.changes.find((row) => row.key === 'users');
+  assert.equal(accounts.lost, 1, 'the account made after the backup');
+  assert.equal(accounts.now, accounts.inCopy + 1);
+  assert.ok(f.app.db.prepare('SELECT 1 FROM users WHERE email=?').get('after-backup@example.test'));
+
+  // Step 3: every check must pass.
+  const confirm = (body) => f.admin('/api/admin/database-restore/confirm', { token: upload.body.token, understood: true, phrase: 'استرجاع', password: PASSWORD, ...body });
+  assert.equal((await confirm({ token: 'wrong' })).status, 409);
+  assert.equal((await confirm({ understood: false })).status, 400);
+  assert.equal((await confirm({ phrase: 'نعم' })).status, 400);
+  assert.equal((await confirm({ password: 'wrong-password-123' })).status, 401);
+  assert.equal(stopped, 0);
+  const done = await confirm({});
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.match(done.body.safety, /^before-restore-.*\.sqlite3$/);
+  assert.equal((await fetch(`${f.baseUrl}/api/public-config`)).status, 503, 'the site stops taking requests');
+  await new Promise((resolve) => { setTimeout(resolve, 700); });
+  assert.equal(stopped, 1);
+
+  // The next start swaps the copy in; the data before it stays in the backups folder.
+  const dbFile = path.join(path.dirname(f.app.db.location()), 'test.sqlite3');
+  await new Promise((resolve) => { f.app.server.close(resolve); });
+  f.app.db.close();
+  const restoredInfo = await applyPendingRestore(path.dirname(dbFile), dbFile);
+  assert.equal(restoredInfo.applied, true);
+  const restarted = await createRiwaqApp({ dbPath: dbFile, uploadsDirectory: path.join(path.dirname(dbFile), 'uploads'), adminEmail: 'admin@example.test', adminPassword: PASSWORD, log: () => {}, restoredInfo });
+  f.app.db = restarted.db;
+  f.app.server = restarted.server;
+  assert.equal(restarted.db.prepare('SELECT 1 FROM users WHERE email=?').get('after-backup@example.test'), undefined, 'the copy is live');
+  assert.ok(restarted.db.prepare("SELECT 1 FROM audit_log WHERE action LIKE 'استُرجعت قاعدة البيانات%'").get());
+  const before = new DatabaseSync(path.join(path.dirname(dbFile), 'backups', done.body.safety), { readOnly: true });
+  const kept = before.prepare('SELECT 1 FROM users WHERE email=?').get('after-backup@example.test');
+  before.close();
+  assert.ok(kept, 'the data from before the restore is kept');
+  assert.equal(await applyPendingRestore(path.dirname(dbFile), dbFile), null, 'nothing is swapped twice');
 });

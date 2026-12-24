@@ -327,3 +327,9 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 .social-edit .check { margin-bottom: 10px; white-space: nowrap; }
 .check-group > .field, .check-group > details, .check-group > .social-edit, .check-group > .list-note { flex-basis: 100%; }
 .check-group details { margin-bottom: 10px; }
+
+/* Restoring a backup: the warnings stand out so they are read before each step. */
+.restore-panel { border-color: #f0d7d4; }
+.restore-warning { background: #fdf3f2; border: 1px solid #f0d7d4; color: #7a1f17; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.restore-warning ul { margin: 8px 0 0; padding-inline-start: 20px; }
+.restore-warning li { margin: 4px 0; line-height: 1.7; }

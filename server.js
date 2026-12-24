@@ -11,6 +11,9 @@ import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionK
 import { HttpError } from './http-error.js';
 import { sendEmail, sendEmailOtp } from './messaging.js';
 import { backupDatabase, databaseSnapshot } from './database-backup.js';
+import {
+  applyPendingRestore, compareWithLive, discardUpload, inspectCopy, queueRestore, readUpload, receiveUpload, RESTORE_PHRASE, restorePaths, saveUploadMeta,
+} from './database-restore.js';
 import { createSchema, dbTransaction, migrateProviderCategoryConstraints } from './database-schema.js';
 import { createThawaniCheckout, ensureThawaniCheckoutSchema } from './thawani-checkout.js';
 import {
@@ -1946,8 +1949,15 @@ export async function createRiwaqApp({
   livePayments = process.env.RIWAQ_PAYMENT_MODE === 'thawani',
   enterpriseEnabled = process.env.RIWAQ_ENTERPRISE_ENABLED === 'true',
   adminTwoFactorKey = process.env.RIWAQ_ADMIN_2FA_KEY,
+  // Where restore uploads and backups live; an in-memory database (tests) gets a private temporary folder.
+  dataDirectory = dbPath === ':memory:' ? path.join(tmpdir(), `ons-data-${process.pid}-${randomBytes(4).toString('hex')}`) : path.dirname(dbPath),
+  // Called once a restore is queued: the server stops so the copy is swapped in on the next start.
+  onRestoreReady = () => {},
+  // What applyPendingRestore did before this start, to record it in the restored database's activity log.
+  restoredInfo = null,
 } = {}) {
   const db = new DatabaseSync(dbPath);
+  let restoring = false;
   try {
     db.function('ons_booking_search', { deterministic: true }, (value, query) => value.toLocaleLowerCase('ar').includes(query) ? 1 : 0);
     createSchema(db);
@@ -1968,6 +1978,9 @@ export async function createRiwaqApp({
   } catch (error) {
     db.close();
     throw error;
+  }
+  if (restoredInfo?.applied) {
+    saveAudit(db, null, `استُرجعت قاعدة البيانات من نسخة احتياطية (آخر نشاط فيها ${String(restoredInfo.meta?.lastActivity || '').slice(0, 16)})؛ البيانات التي كانت قبلها محفوظة باسم ${restoredInfo.meta?.safety || restoredInfo.replaced}`);
   }
   seedInitialData(db);
   seedProviderCategoryTypes(db);
@@ -2865,8 +2878,7 @@ export async function createRiwaqApp({
     // off the server. It holds account data, so it is never cached and every download is logged.
     if (method === 'POST' && pathname === '/api/admin/database-backup') {
       requireRole(user, ['admin']);
-      const directory = dbPath === ':memory:' ? path.join(tmpdir(), 'ons-backups') : path.join(path.dirname(dbPath), 'backups');
-      const bytes = await databaseSnapshot(db, directory);
+      const bytes = await databaseSnapshot(db, path.join(dataDirectory, 'backups'));
       saveAudit(db, user.id, 'تنزيل نسخة احتياطية من قاعدة البيانات');
       const stamp = getNow().toISOString().slice(0, 16).replace(/[:T]/g, '-');
       res.writeHead(200, {
@@ -2876,6 +2888,64 @@ export async function createRiwaqApp({
         'Cache-Control': 'no-store',
       });
       res.end(bytes);
+      return;
+    }
+
+    // Restoring a backup, step 1 of 3: upload the file. It is checked and compared with the live data, and
+    // nothing changes yet. The upload waits 30 minutes for the admin's confirmation.
+    if (method === 'POST' && pathname === '/api/admin/database-restore/upload') {
+      requireRole(user, ['admin']);
+      const { paths, size } = await receiveUpload(req, dataDirectory);
+      let summary;
+      let changes;
+      try {
+        summary = inspectCopy(paths.upload);
+        changes = compareWithLive(db, paths.upload);
+      } catch (error) {
+        await discardUpload(dataDirectory);
+        throw error;
+      }
+      const token = randomId(24);
+      await saveUploadMeta(paths, { token, by: user.id, uploadedAt: getNow().toISOString(), size, lastActivity: summary.lastActivity });
+      saveAudit(db, user.id, 'رفع نسخة احتياطية لمراجعتها قبل الاسترجاع (لم يتغير شيء بعد)');
+      return jsonResponse(res, 200, { token, size, lastActivity: summary.lastActivity, changes, phrase: RESTORE_PHRASE });
+    }
+    if (method === 'POST' && pathname === '/api/admin/database-restore/cancel') {
+      requireRole(user, ['admin']);
+      await discardUpload(dataDirectory);
+      saveAudit(db, user.id, 'إلغاء استرجاع نسخة احتياطية');
+      return jsonResponse(res, 200, { ok: true });
+    }
+    // Step 3 of 3: the typed word and the admin's password. The live database is copied aside, the site stops
+    // taking requests, and the server restarts on the uploaded copy.
+    if (method === 'POST' && pathname === '/api/admin/database-restore/confirm') {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const upload = await readUpload(dataDirectory, getNow());
+      httpErrorIf(!upload || typeof body.token !== 'string' || !secureEqual(body.token, upload.meta.token), 409,
+        'انتهت مهلة هذه النسخة أو أُلغيت. ارفع الملف من جديد.', 'restore_expired');
+      httpErrorIf(upload.meta.by !== user.id, 403, 'رفع هذه النسخة مدير آخر.', 'restore_other_admin');
+      httpErrorIf(body.understood !== true, 400, 'أكّد أنك قرأت ما سيحدث.', 'restore_not_understood');
+      httpErrorIf(String(body.phrase || '').trim() !== RESTORE_PHRASE, 400, `اكتب كلمة «${RESTORE_PHRASE}» كما هي للتأكيد.`, 'restore_phrase');
+      const stored = db.prepare('SELECT password_hash FROM users WHERE id=?').get(user.id);
+      if (!(await passwordMatches(String(body.password || ''), stored?.password_hash))) {
+        saveAudit(db, user.id, 'محاولة استرجاع نسخة احتياطية بكلمة مرور خاطئة');
+        throw new HttpError(401, 'كلمة المرور غير صحيحة.', 'invalid_password');
+      }
+      restoring = true;
+      try {
+        const stamp = getNow().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+        const safety = `before-restore-${stamp}.sqlite3`;
+        const bytes = await databaseSnapshot(db, restorePaths(dataDirectory).backups);
+        await writeFile(path.join(restorePaths(dataDirectory).backups, safety), bytes, { mode: 0o600 });
+        saveAudit(db, user.id, `تأكيد استرجاع نسخة احتياطية؛ حُفظت البيانات السابقة باسم ${safety}`);
+        await queueRestore(upload.paths, { by: user.id, confirmedAt: getNow().toISOString(), lastActivity: upload.meta.lastActivity, safety });
+        jsonResponse(res, 200, { ok: true, safety });
+      } catch (error) {
+        restoring = false;
+        throw error;
+      }
+      setTimeout(onRestoreReady, 500);
       return;
     }
 
@@ -5853,6 +5923,10 @@ export async function createRiwaqApp({
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.onesignal.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://api.onesignal.com https://*.onesignal.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     const productionMode = process.env.NODE_ENV === 'production';
     if (productionMode) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    if (restoring) {
+      // Between the confirmation and the restart nothing may write to the database that is being replaced.
+      return jsonResponse(res, 503, { error: 'يُسترجع الموقع من نسخة احتياطية الآن، ويعود خلال لحظات.', code: 'restoring' }, { 'Retry-After': '30' });
+    }
     try {
       const host = String(req.headers.host || '');
       const allowedHosts = new Set((process.env.RIWAQ_ALLOWED_HOSTS || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean));
@@ -6044,8 +6118,21 @@ export async function start() {
   const dataDirectory = path.resolve(ROOT, process.env.RIWAQ_DATA_DIR || 'data');
   const uploadsDirectory = path.resolve(ROOT, process.env.RIWAQ_UPLOADS_DIR || 'uploads');
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+  const dbFile = path.join(dataDirectory, 'riwaq.sqlite3');
+  const restoredInfo = await applyPendingRestore(dataDirectory, dbFile);
+  if (restoredInfo?.applied) console.log(`Database restored from a backup; the previous database is in backups/${restoredInfo.replaced}`);
+  if (restoredInfo && !restoredInfo.applied) console.error('A queued restore was set aside:', restoredInfo.error);
+  let stop = () => {};
   const { server, db } = await createRiwaqApp({
-    dbPath: path.join(dataDirectory, 'riwaq.sqlite3'),
+    dbPath: dbFile,
+    dataDirectory,
+    restoredInfo,
+    // The hosting starts the app again after it exits, and that start swaps the copy in.
+    onRestoreReady: () => {
+      console.log('Restore confirmed: stopping so the next start uses the backup.');
+      stop();
+      setTimeout(() => process.exit(0), 1500);
+    },
     uploadsDirectory,
     log: console.log,
     paymentProvider,
@@ -6067,6 +6154,7 @@ export async function start() {
     clearInterval(backupTimer);
     server.close(() => db.close());
   };
+  stop = close;
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
 }

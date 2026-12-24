@@ -251,6 +251,33 @@ const ENGLISH = {
   'ينزّل نسخة كاملة من قاعدة البيانات الآن: الحسابات والقاعات والحجوزات والمدفوعات والمحتوى. احفظها على جهازك أو في تخزين سحابي خاص، لأن النسخ اليومية التلقائية محفوظة على نفس الخادم. الصور المرفوعة غير مشمولة.': 'Downloads a full copy of the database now: accounts, venues, bookings, payments and content. Keep it on your device or in private cloud storage, because the automatic daily copies are on the same server. Uploaded pictures are not included.',
   'الملف فيه بيانات العملاء الشخصية، فلا ترسله لأحد ولا تحفظه في مكان مشترك.': 'The file holds customers\' personal data: do not send it to anyone or keep it in a shared place.',
   'تنزيل نسخة احتياطية الآن': 'Download a backup now',
+  'استرجاع نسخة احتياطية': 'Restore a backup',
+  'استرجاع نسخة احتياطية…': 'Restore a backup…',
+  'يستبدل كل بيانات الموقع الحالية بما في نسخة نزّلتها سابقًا. استخدمه فقط عند الضرورة، مثل حذف بيانات بالخطأ أو تلفها.': 'Replaces all of the site\'s current data with a copy you downloaded earlier. Use it only when needed, such as after data was deleted by mistake or damaged.',
+  'يمر الاسترجاع بثلاث خطوات: رفع الملف وفحصه، ثم مراجعة ما سيُفقد، ثم التأكيد بكلمة وكلمة المرور. لا يتغير شيء قبل الخطوة الأخيرة.': 'Restoring takes three steps: upload and check the file, review what will be lost, then confirm with a word and your password. Nothing changes before the last step.',
+  'استرجاع نسخة احتياطية — الخطوة ١ من ٣': 'Restore a backup — step 1 of 3',
+  'استرجاع نسخة احتياطية — الخطوة ٢ من ٣': 'Restore a backup — step 2 of 3',
+  'استرجاع نسخة احتياطية — التأكيد الأخير ٣ من ٣': 'Restore a backup — final confirmation, 3 of 3',
+  'رفع الملف وفحصه': 'Upload and check the file',
+  'متابعة إلى التأكيد الأخير': 'Continue to the final confirmation',
+  'استرجاع الآن': 'Restore now',
+  'جاري الاسترجاع': 'Restoring',
+  'ملف النسخة الاحتياطية': 'Backup file',
+  'كلمة مرور حسابك': 'Your account password',
+  'البيان': 'Item',
+  'في الموقع الآن': 'On the site now',
+  'في النسخة': 'In the copy',
+  'سيُفقد': 'Will be lost',
+  'حجوزات القاعات': 'Venue bookings',
+  'حجوزات الخدمات': 'Service bookings',
+  'عمليات الدفع': 'Payments',
+  'رسائل الدعم': 'Support messages',
+  'اختر ملف النسخة الاحتياطية.': 'Choose the backup file.',
+  'ضع علامة على التأكيد للمتابعة.': 'Tick the confirmation to continue.',
+  'عاد الموقع ويعمل على بيانات النسخة. سجّل الدخول من جديد.': 'The site is back and running on the copy\'s data. Sign in again.',
+  'لم يعد الموقع بعد. أعد تشغيل التطبيق من لوحة Hostinger، ثم حدّث هذه الصفحة.': 'The site is not back yet. Restart the app from the Hostinger panel, then refresh this page.',
+  'إذا لم يعد الموقع خلال دقيقتين، أعد تشغيل التطبيق من لوحة Hostinger.': 'If the site is not back within two minutes, restart the app from the Hostinger panel.',
+  'قرأت ما سيُفقد، وأفهم أن كل البيانات الحالية ستُستبدل بما في هذه النسخة.': 'I have read what will be lost, and I understand all current data will be replaced by this copy.',
   'نُزّلت النسخة الاحتياطية.': 'The backup was downloaded.',
   'تعذر تنزيل النسخة الاحتياطية. أعد المحاولة.': 'The backup could not be downloaded. Try again.',
   'إضافة الأسئلة المقترحة': 'Add the suggested questions',
@@ -2324,6 +2351,10 @@ function settings() {
       <p>ينزّل نسخة كاملة من قاعدة البيانات الآن: الحسابات والقاعات والحجوزات والمدفوعات والمحتوى. احفظها على جهازك أو في تخزين سحابي خاص، لأن النسخ اليومية التلقائية محفوظة على نفس الخادم. الصور المرفوعة غير مشمولة.</p>
       <p><strong>الملف فيه بيانات العملاء الشخصية، فلا ترسله لأحد ولا تحفظه في مكان مشترك.</strong></p>
       <button class="btn primary" type="button" data-action="download-backup">تنزيل نسخة احتياطية الآن</button></section>
+    <section class="panel restore-panel"><h2>استرجاع نسخة احتياطية</h2>
+      <p>يستبدل كل بيانات الموقع الحالية بما في نسخة نزّلتها سابقًا. استخدمه فقط عند الضرورة، مثل حذف بيانات بالخطأ أو تلفها.</p>
+      <p>يمر الاسترجاع بثلاث خطوات: رفع الملف وفحصه، ثم مراجعة ما سيُفقد، ثم التأكيد بكلمة وكلمة المرور. لا يتغير شيء قبل الخطوة الأخيرة.</p>
+      <button class="btn danger" type="button" data-action="restore-backup">استرجاع نسخة احتياطية…</button></section>
     <form class="settings-form" data-settings-form novalidate>
       <section class="panel"><h2>إعدادات عامة</h2><p>تعرض هذه الصفحة الإعدادات السارية. راجعها قبل الحفظ؛ لن تُفعّل القيم القديمة غير المطبّقة تلقائيًا.</p>
         <div class="row">
@@ -2949,6 +2980,124 @@ function about() {
 }
 
 const ABOUT_SLOTS = 6;
+
+/** Restoring a backup: three dialogs, and nothing changes on the server before the third is confirmed. */
+const RESTORE_WARNINGS = [
+  'كل البيانات الحالية تُستبدل بما في النسخة: الحسابات والقاعات والخدمات والحجوزات والمدفوعات والمحتوى والإعدادات.',
+  'أي حساب أو حجز أو دفعة أو رسالة سُجّلت بعد تاريخ النسخة ستُفقد من الموقع.',
+  'عمليات الدفع التي تمت فعلًا لدى البنك أو ثواني لا تُلغى، لكن سجلها في الموقع قد يختفي، فراجعها يدويًا بعد الاسترجاع.',
+  'يتوقف الموقع لحظات للجميع ثم يعود، وتنتهي كل الجلسات فتحتاج تسجيل الدخول من جديد.',
+  'قبل الاسترجاع يحفظ السيرفر نسخة من الوضع الحالي تلقائيًا، فتستطيع التراجع إذا أخطأت.',
+  'الصور المرفوعة لا تتغير؛ إن كانت قاعة في النسخة حُذفت صورها لاحقًا فلن تظهر صورها.',
+];
+
+function restoreDialog() {
+  openDialog({
+    title: 'استرجاع نسخة احتياطية — الخطوة ١ من ٣',
+    submit: 'رفع الملف وفحصه',
+    preventCloseWhileSubmitting: true,
+    body: `<div class="restore-warning"><strong>⚠️ ما الذي سيحدث عند الاسترجاع</strong><ul>${RESTORE_WARNINGS.map((item) => `<li>${h(item)}</li>`).join('')}</ul></div>
+      <p>اختر ملف نسخة نزّلته من «تنزيل نسخة احتياطية الآن» (ينتهي بـ <bdi>.sqlite3</bdi>). في هذه الخطوة يُفحص الملف فقط ولا يتغير شيء.</p>
+      <label class="field"><span>ملف النسخة الاحتياطية</span><input type="file" name="file" accept=".sqlite3,.sqlite,.db" required /></label>`,
+    onSubmit: async (form) => {
+      const file = form.get('file');
+      if (!(file instanceof File) || !file.size) throw new Error('اختر ملف النسخة الاحتياطية.');
+      const response = await fetch('/api/admin/database-restore/upload', {
+        method: 'POST', body: file,
+        headers: { 'X-Ons-Panel': 'admin', 'X-CSRF-Token': csrfToken(), 'Content-Type': 'application/octet-stream' },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new ApiError(data.error || 'تعذر فحص الملف. أعد المحاولة.', response.status, data.code);
+      setTimeout(() => restoreReview(data), 0);
+    },
+  });
+}
+
+function restoreReview(upload) {
+  let proceeding = false;
+  const lost = upload.changes.filter((row) => row.lost > 0);
+  const when = upload.lastActivity ? new Date(upload.lastActivity).toLocaleString(state.language === 'en' ? 'en-GB' : 'ar-OM') : 'غير معروف';
+  openDialog({
+    title: 'استرجاع نسخة احتياطية — الخطوة ٢ من ٣',
+    submit: 'متابعة إلى التأكيد الأخير',
+    body: `<p>الملف سليم وهو نسخة من قاعدة بيانات أنس. راجع الفرق بينه وبين الموقع الآن:</p>
+      <p><strong>آخر نشاط مسجّل في النسخة:</strong> ${h(when)} · <strong>الحجم:</strong> ${h((upload.size / 1048576).toFixed(1))} ميغابايت</p>
+      ${table(['البيان', 'في الموقع الآن', 'في النسخة', 'سيُفقد'], upload.changes.map((row) => `<tr><td>${h(row.label)}</td><td>${row.now}</td><td>${row.inCopy}</td><td>${row.lost ? `<strong style="color:var(--bad)">${row.lost}</strong>` : '0'}</td></tr>`), '')}
+      <div class="restore-warning">${lost.length
+        ? `<strong>⚠️ سيُفقد من الموقع: ${h(lost.map((row) => `${row.lost} من ${row.label}`).join('، '))}.</strong>`
+        : '<strong>لن يُفقد أي حساب أو حجز موجود الآن، لكن كل التعديلات بعد تاريخ النسخة ستُلغى.</strong>'}</div>
+      <label class="settings-toggle"><input type="checkbox" name="understood" /><span><strong>قرأت ما سيُفقد، وأفهم أن كل البيانات الحالية ستُستبدل بما في هذه النسخة.</strong></span></label>`,
+    onSubmit: async (form) => {
+      if (!form.get('understood')) throw new Error('ضع علامة على التأكيد للمتابعة.');
+      proceeding = true;
+      setTimeout(() => restoreConfirm(upload), 0);
+    },
+  });
+  // Leaving at this step deletes the uploaded file from the server.
+  cancelRestoreOnClose(() => proceeding);
+}
+
+/**
+ * Cancels the upload when the admin closes the dialog. A dialog's close event arrives after the next step has
+ * already opened, so a close is only counted when no dialog is showing.
+ */
+function cancelRestoreOnClose(moved) {
+  const dialog = $('#dialog');
+  const onClose = () => {
+    if (dialog.open) return;
+    dialog.removeEventListener('close', onClose);
+    if (!moved()) post('/api/admin/database-restore/cancel').catch(() => {});
+  };
+  dialog.addEventListener('close', onClose);
+}
+
+function restoreConfirm(upload) {
+  let done = false;
+  openDialog({
+    title: 'استرجاع نسخة احتياطية — التأكيد الأخير ٣ من ٣',
+    submit: 'استرجاع الآن',
+    preventCloseWhileSubmitting: true,
+    body: `<div class="restore-warning"><strong>⚠️ هذه آخر خطوة. بعد الضغط على «استرجاع الآن» يتوقف الموقع لحظات ويعود على بيانات النسخة، ولا يمكن إيقاف العملية.</strong></div>
+      <label class="field"><span>اكتب كلمة «${h(upload.phrase)}» للتأكيد</span><input name="phrase" autocomplete="off" required /></label>
+      <label class="field"><span>كلمة مرور حسابك</span><input name="password" type="password" autocomplete="current-password" required /></label>`,
+    onSubmit: async (form) => {
+      if (String(form.get('phrase')).trim() !== upload.phrase) throw new Error(`اكتب كلمة «${upload.phrase}» كما هي للتأكيد.`);
+      const result = await post('/api/admin/database-restore/confirm', {
+        token: upload.token, understood: true, phrase: String(form.get('phrase')).trim(), password: String(form.get('password')),
+      });
+      done = true;
+      setTimeout(() => restoreWaiting(result.safety), 0);
+    },
+  });
+  cancelRestoreOnClose(() => done);
+}
+
+function restoreWaiting(safety) {
+  openDialog({
+    title: 'جاري الاسترجاع',
+    body: `<p data-restore-status><strong>يُعاد تشغيل الموقع على بيانات النسخة الآن… انتظر في هذه الصفحة.</strong></p>
+      <p>حُفظت البيانات التي كانت قبل الاسترجاع على الخادم باسم <bdi>${h(safety)}</bdi> في مجلد <bdi>data/backups</bdi>.</p>
+      <p>إذا لم يعد الموقع خلال دقيقتين، أعد تشغيل التطبيق من لوحة Hostinger.</p>`,
+  });
+  const started = Date.now();
+  const check = async () => {
+    const status = $('#dialog [data-restore-status]');
+    if (!status) return;
+    // The old server answers 503 until it stops; the new one answers 200.
+    const ok = await fetch('/api/public-config', { cache: 'no-store' }).then((r) => r.ok && Date.now() - started > 4000).catch(() => false);
+    if (ok) {
+      status.innerHTML = `<strong>${h(translateText('عاد الموقع ويعمل على بيانات النسخة. سجّل الدخول من جديد.'))}</strong>`;
+      setTimeout(() => globalThis.location.reload(), 2500);
+      return;
+    }
+    if (Date.now() - started > 120000) {
+      status.innerHTML = `<strong style="color:var(--bad)">${h(translateText('لم يعد الموقع بعد. أعد تشغيل التطبيق من لوحة Hostinger، ثم حدّث هذه الصفحة.'))}</strong>`;
+      return;
+    }
+    setTimeout(check, 3000);
+  };
+  setTimeout(check, 3000);
+}
 
 /** Downloads a fresh copy of the database that the server makes and checks at the moment of the press. */
 async function downloadBackup() {
@@ -3935,6 +4084,7 @@ const handlers = {
   },
   'edit-about': () => aboutDialog(),
   'download-backup': () => act(downloadBackup, 'نُزّلت النسخة الاحتياطية.'),
+  'restore-backup': () => restoreDialog(),
   'suggest-content': ({ target }) => confirmDialog(SUGGESTED_PROMPTS[target], () => post('/api/admin/suggested-content', { target }), 'تعبئة'),
   'toggle-about': () => {
     const a = state.data.aboutPage || {};
