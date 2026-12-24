@@ -321,7 +321,7 @@ async function api(url, { method = 'GET', body, binary = false } = {}) {
     response = await fetch(url, options);
   } catch (error) {
     console.error('تعذر الاتصال بخادم أنس.', error);
-    throw new Error('تعذر الاتصال بخادم أنس. تحقق من اتصال الإنترنت أو افتح الموقع من https://alaq.site ثم أعد المحاولة.');
+    throw new Error('تعذر الاتصال بخادم أنس. تحقق من اتصال الإنترنت أو افتح الموقع من https://ons-booking.com ثم أعد المحاولة.');
   }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {

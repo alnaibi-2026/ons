@@ -91,9 +91,9 @@ Ons: a place worthy of every occasion.
 |---|---|
 | الفئة (Category) | Events (الفعاليات) |
 | البريد الإلكتروني للتواصل | بريد الدعم الخاص بك |
-| الموقع الإلكتروني | https://alaq.site |
-| سياسة الخصوصية | https://alaq.site/legal/privacy-policy |
-| رابط حذف الحساب | https://alaq.site/delete-account |
+| الموقع الإلكتروني | https://ons-booking.com |
+| سياسة الخصوصية | https://ons-booking.com/legal/privacy-policy |
+| رابط حذف الحساب | https://ons-booking.com/delete-account |
 | أيقونة التطبيق 512×512 | `docs/store/icon-512.png` |
 | صورة الميزة 1024×500 | `docs/store/feature-graphic-1024x500.png` |
 | صور الشاشة للهاتف | `docs/store/screenshots/` (خمس صور 1080×1920) |
@@ -122,7 +122,7 @@ Sign in with the account above. Customers can browse venues, open a venue and se
 |---|---|
 | هل يجمع التطبيق بيانات المستخدمين أو يشاركها؟ | نعم، يجمع |
 | هل كل البيانات مشفرة أثناء النقل؟ | نعم (HTTPS) |
-| هل يمكن للمستخدم طلب حذف بياناته؟ | نعم، ورابط الحذف https://alaq.site/delete-account |
+| هل يمكن للمستخدم طلب حذف بياناته؟ | نعم، ورابط الحذف https://ons-booking.com/delete-account |
 
 البيانات التي يجمعها التطبيق (كلها **مطلوبة لعمل التطبيق** وتُستخدم لـ **App functionality** و**Account management**، ولا تُشارك مع طرف ثالث لأغراض إعلانية):
 
@@ -148,8 +148,8 @@ Sign in with the account above. Customers can browse venues, open a venue and se
 | Name (30) | أنس - حجز القاعات والمناسبات |
 | Subtitle (30) | قاعات وخدمات مناسباتك في عُمان |
 | Category | Lifestyle (والفئة الثانوية Travel أو Business) |
-| Privacy Policy URL | https://alaq.site/legal/privacy-policy |
-| Support URL | https://alaq.site |
+| Privacy Policy URL | https://ons-booking.com/legal/privacy-policy |
+| Support URL | https://ons-booking.com |
 | Age rating | 4+ |
 
 **Promotional text** (170)

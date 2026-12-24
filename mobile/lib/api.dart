@@ -5,7 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-const String apiBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'https://alaq.site');
+const String apiBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'https://ons-booking.com');
 
 class ApiError implements Exception {
   ApiError(this.message, {this.status = 0, this.code = ''});

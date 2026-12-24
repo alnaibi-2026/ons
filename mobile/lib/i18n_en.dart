@@ -846,7 +846,7 @@ const Map<String, String> englishStrings = {
   'يرجى المحاولة مرة أخرى.': 'Please try again.',
   'تعذر إكمال الطلب. أعد المحاولة.': 'Could not complete the request. Please try again.',
   'تعذر الاتصال بخادم أنس.': 'Could not connect to the Ons server.',
-  'تعذر الاتصال بخادم أنس. تحقق من اتصال الإنترنت أو افتح الموقع من https://alaq.site ثم أعد المحاولة.': 'Could not connect to Ons. Check your internet connection or open https://alaq.site and try again.',
+  'تعذر الاتصال بخادم أنس. تحقق من اتصال الإنترنت أو افتح الموقع من https://ons-booking.com ثم أعد المحاولة.': 'Could not connect to Ons. Check your internet connection or open https://ons-booking.com and try again.',
   'انتهت الجلسة. سجّل الدخول مجددًا.': 'Your session expired. Please sign in again.',
   'لا توجد بيانات بعد.': 'No data yet.',
   'لا توجد نتائج تطابق بحثك.': 'No results match your search.',

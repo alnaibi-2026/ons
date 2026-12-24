@@ -131,7 +131,7 @@ class OsmMap extends StatelessWidget {
                 height: _tile,
                 child: Image.network(
                   'https://tile.openstreetmap.org/$zoom/${((x % count) + count) % count}/$y.png',
-                  headers: const {'User-Agent': 'OnsApp/1.0 (+https://alaq.site)'},
+                  headers: const {'User-Agent': 'OnsApp/1.0 (+https://ons-booking.com)'},
                   gaplessPlayback: true,
                   errorBuilder: (context, error, stack) => const ColoredBox(color: canvas),
                 ),

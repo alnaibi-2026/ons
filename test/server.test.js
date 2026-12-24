@@ -1921,6 +1921,36 @@ test('production requests enforce the host allowlist and secure session cookies'
   assert.equal(ownerDemo.body.code, 'demo_accounts_disabled');
 });
 
+test('production pages on another allowed host move to the main address while the API keeps answering', async (t) => {
+  const fixture = await createFixture();
+  const saved = Object.fromEntries(['NODE_ENV', 'RIWAQ_ALLOWED_HOSTS', 'RIWAQ_PUBLIC_URL'].map((key) => [key, process.env[key]]));
+  t.after(async () => {
+    await fixture.close();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const main = new URL(fixture.baseUrl).host;
+  process.env.NODE_ENV = 'production';
+  process.env.RIWAQ_ALLOWED_HOSTS = `${main},old.example.test`;
+  process.env.RIWAQ_PUBLIC_URL = fixture.baseUrl;
+  const get = (path, host, method = 'GET') => new Promise((resolve, reject) => {
+    const request = httpRequest(`${fixture.baseUrl}${path}`, { method, headers: { host } }, (response) => {
+      response.resume();
+      resolve(response);
+    });
+    request.on('error', reject);
+    request.end();
+  });
+  const moved = await get('/venues?city=muscat', 'old.example.test');
+  assert.equal(moved.statusCode, 301);
+  assert.equal(moved.headers.location, `${new URL(fixture.baseUrl).origin}/venues?city=muscat`);
+  assert.equal((await get('/api/public-config', 'old.example.test')).statusCode, 200);
+  assert.equal((await get('/', main)).statusCode, 200);
+  assert.equal((await get('/', 'attacker.example.test')).statusCode, 403);
+});
+
 test('production provider demo login is available when explicitly enabled', async (t) => {
   const previousNodeEnv = process.env.NODE_ENV;
   const previousAllowedHosts = process.env.RIWAQ_ALLOWED_HOSTS;

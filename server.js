@@ -6087,6 +6087,15 @@ export async function createRiwaqApp({
         : /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/.test(host);
       httpErrorIf(!hostAllowed, 403, 'اسم المضيف غير مسموح.', 'invalid_host');
       const url = new URL(req.url || '/', `http://${host}`);
+      // Pages opened on another allowed name (the old domain, or www) move to the main address.
+      // The API keeps answering on every name, so installed apps and payment callbacks still work.
+      const canonical = productionMode && process.env.RIWAQ_PUBLIC_URL ? new URL(process.env.RIWAQ_PUBLIC_URL) : null;
+      if (canonical && host.toLowerCase() !== canonical.host.toLowerCase()
+        && host.toLowerCase() !== (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase()
+        && (req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/')) {
+        res.writeHead(301, { Location: `${canonical.origin}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=3600' });
+        return res.end();
+      }
       if (renderStaticFile(res, url.pathname, host, url.searchParams.has('v'))) return;
       const isAdminHost = host.toLowerCase() === (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase();
       if (req.method === 'GET' && !isAdminHost && await renderPublicPage(res, url.pathname, host, url.searchParams)) return;

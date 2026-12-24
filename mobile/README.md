@@ -64,4 +64,4 @@ flutter test test/live_server_test.dart --dart-define=ONS_TEST_SERVER=http://loc
 
 ## السياسات والشروط
 
-تُكتب في لوحة الإدارة («المستندات القانونية») ويقرأها التطبيق من `/api/legal-documents`، فيظهر أي تعديل فورًا دون تحديث التطبيق. لكل مستند صفحة عامة على الموقع، مثل `https://alaq.site/legal/privacy-policy`، وهي الرابط المطلوب في Google Play وApp Store.
+تُكتب في لوحة الإدارة («المستندات القانونية») ويقرأها التطبيق من `/api/legal-documents`، فيظهر أي تعديل فورًا دون تحديث التطبيق. لكل مستند صفحة عامة على الموقع، مثل `https://ons-booking.com/legal/privacy-policy`، وهي الرابط المطلوب في Google Play وApp Store.
