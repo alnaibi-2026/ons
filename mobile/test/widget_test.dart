@@ -1087,7 +1087,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('الاسم الكامل *'), findsOneWidget, reason: 'no account yet: finish one');
     await tester.enterText(find.byType(TextFormField).first, 'سالم');
-    await tester.enterText(find.byKey(const ValueKey('auth-password')), 'secret-pass-2026');
+    await tester.enterText(find.byKey(const ValueKey('auth-password')), 'Secret#Pass-2026');
     await tester.ensureVisible(find.text('إنشاء الحساب'));
     await tester.runAsync(() async {
       await tester.tap(find.text('إنشاء الحساب'));
@@ -1100,7 +1100,7 @@ void main() {
       'code': '123456',
       'name': 'سالم',
       'role': 'customer',
-      'password': 'secret-pass-2026',
+      'password': 'Secret#Pass-2026',
     });
     expect(state.user, isNotNull);
     state.dispose();

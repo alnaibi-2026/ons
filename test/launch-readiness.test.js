@@ -33,7 +33,7 @@ test('production hides sample venues once, clears sample ratings and keeps real 
   t.after(() => rm(directory, { recursive: true, force: true }));
   const open = (hideSamples) => createRiwaqApp({
     dbPath: path.join(directory, 'test.sqlite3'), uploadsDirectory: path.join(directory, 'uploads'),
-    adminEmail: 'admin@example.test', adminPassword: 'correct-horse-battery-2026', hideSamples,
+    adminEmail: 'admin@example.test', adminPassword: 'TsBirxOlrE2c#7q', hideSamples,
   });
   const statuses = (app) => Object.fromEntries(app.db.prepare('SELECT id,status FROM venues').all().map((row) => [row.id, row.status]));
   let app = await open(false);

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp, TestPaymentProvider } from '../server.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q';
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const HOUR = 60 * 60 * 1000;
 

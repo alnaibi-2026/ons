@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q';
 const HOUR = 60 * 60 * 1000;
 
 async function setup(t, options = {}) {
@@ -663,7 +663,7 @@ test('people sign up and sign in with their phone number and a WhatsApp code, wh
 
   // Signing in: with the number and the password, or with a new WhatsApp code.
   assert.equal((await f.client()('/api/auth/login', { email: '9123 4567', password: PASSWORD })).status, 200);
-  assert.equal((await f.client()('/api/auth/login', { email: '91234567', password: 'wrong-password-123' })).status, 401);
+  assert.equal((await f.client()('/api/auth/login', { email: '91234567', password: 'TsU8w5iwZFpK#7q' })).status, 401);
   const phoneUser = f.client();
   await ask('91234567', 'login', phoneUser);
   const signedIn = await phoneUser('/api/auth/otp/verify', { channel: 'phone', identifier: '+96891234567', code: lastCode() });

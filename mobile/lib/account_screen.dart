@@ -85,7 +85,7 @@ class AccountActions {
     final minimum = (state.config['passwordMinLength'] as num?)?.toInt() ?? 8;
     final values = await formDialog(context, 'تغيير كلمة المرور', [
       const FieldSpec('current', 'كلمة المرور الحالية', secret: true),
-      FieldSpec('next', 'كلمة المرور الجديدة', minLength: minimum, secret: true),
+      FieldSpec('next', 'كلمة المرور الجديدة', minLength: minimum, newPassword: true),
     ]);
     if (values == null) return;
     await state.act(() => state.api.post('/api/account/password', {'current_password': values['current'], 'new_password': values['next']}),

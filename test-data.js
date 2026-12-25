@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fail } from './http-error.js';
+import { passwordProblems } from './password-policy.js';
 
 /** Drawn sample pictures served from /samples (marked "صورة تجريبية"); JPEG so the app can show them too. */
 export const SAMPLE_IMAGES = [...Array.from({ length: 10 }, (_, index) => `venue-${index + 1}.jpg`), ...Array.from({ length: 10 }, (_, index) => `service-${index + 1}.jpg`)];
@@ -88,6 +89,8 @@ export function createTestData({ db, getNow, transaction, passwordHash, nextVenu
     if (typeof password !== 'string' || password.length < 10 || password.length > 128) {
       fail(400, 'اختر كلمة مرور للحسابات التجريبية من 10 أحرف على الأقل.', 'invalid_password');
     }
+    const problems = passwordProblems(password, { minimum: 10 });
+    if (problems.length) fail(400, `كلمة المرور ضعيفة: ${problems.join('، و')}.`, 'weak_password');
     const taken = db.prepare('SELECT 1 FROM users WHERE email IN (?,?) LIMIT 1').get(TEST_OWNER_EMAIL, TEST_PROVIDER_EMAIL);
     if (taken) fail(409, 'حسابات التجربة موجودة من قبل. احذف البيانات التجريبية أولًا.', 'test_data_exists');
     const hash = await passwordHash(password);

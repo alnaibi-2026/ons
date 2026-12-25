@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q';
 const DAY = 24 * 60 * 60 * 1000;
 const ORIGIN = 'https://api.sandbox.truepay.ompay.om';
 const KEYS = { api_key: 'ompay-test-key-123456', api_secret: 'ompay-test-secret-123456' };

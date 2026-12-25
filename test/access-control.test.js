@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q';
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const BODY = {
   reason: 'تجربة', name: 'اسم مغيّر', message: 'رسالة', rating: 5, enabled: true, active: false, dates: ['2030-05-01'],

@@ -10,7 +10,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { createRiwaqApp } from '../server.js';
 import { readServiceAccount } from '../firebase-push.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q-Wn';
 const HOUR = 60 * 60 * 1000;
 
 async function setup(t, options = {}) {
@@ -143,7 +143,7 @@ test('password recovery resets once, ends sessions and reveals nothing about acc
   const customer = await f.register(email, 'customer');
   const guest = f.client();
   const ask = (identifier, purpose = 'reset') => guest('/api/auth/otp/request', { channel: 'email', identifier, purpose });
-  const reset = (code, newPassword = 'a-brand-new-password-2030') => guest('/api/auth/password/reset', { identifier: email, code, new_password: newPassword });
+  const reset = (code, newPassword = 'TsY55oyStYJx#7q') => guest('/api/auth/password/reset', { identifier: email, code, new_password: newPassword });
 
   const known = await ask(email);
   const unknown = await ask('nobody@example.test');
@@ -161,7 +161,7 @@ test('password recovery resets once, ends sessions and reveals nothing about acc
   assert.equal((await reset(code)).status, 400);
   assert.equal((await customer.request('/api/auth/me')).status, 401);
   assert.equal((await guest('/api/auth/login', { email, password: PASSWORD })).status, 401);
-  assert.equal((await guest('/api/auth/login', { email, password: 'a-brand-new-password-2030' })).status, 200);
+  assert.equal((await guest('/api/auth/login', { email, password: 'TsY55oyStYJx#7q' })).status, 200);
 
   await ask(email, 'login');
   assert.equal((await reset(f.codes.at(-1).code)).status, 400);
@@ -1602,7 +1602,7 @@ test('restoring a backup takes an upload check, a review of what is lost, and a 
   assert.equal((await confirm({ token: 'wrong' })).status, 409);
   assert.equal((await confirm({ understood: false })).status, 400);
   assert.equal((await confirm({ phrase: 'نعم' })).status, 400);
-  assert.equal((await confirm({ password: 'wrong-password-123' })).status, 401);
+  assert.equal((await confirm({ password: 'TsU8w5iwZFpK#7q' })).status, 401);
   assert.equal(stopped, 0);
   const done = await confirm({});
   assert.equal(done.status, 200, JSON.stringify(done.body));

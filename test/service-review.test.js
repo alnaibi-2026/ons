@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q';
 
 async function setup(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ons-service-review-'));

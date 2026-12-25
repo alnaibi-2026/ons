@@ -931,7 +931,7 @@ function renderAuth() {
     : `<label class="form-field"><span>رقم الهاتف العُماني (اختياري)</span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX"  /></div></label>${state.whatsappCodes ? '<p class="help-text">إذا أضفت رقمك يصلك رمز على واتساب لتوثيقه.</p>' : ''}`) : ''}
         ${byPhone && state.authMode === 'login'
     ? '<label class="form-field"><span>كلمة المرور (اختياري)</span><input name="password" type="password" autocomplete="current-password" maxlength="200" placeholder="اتركها فارغة ليصلك رمز على واتساب" /></label>'
-    : `<label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" ${state.authMode === 'register' ? 'minlength="8"' : ''} maxlength="200" required placeholder="كلمة المرور" /></label>`}
+    : `<label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" ${state.authMode === 'register' ? `minlength="${state.passwordMinLength}"` : ''} maxlength="200" required placeholder="كلمة المرور" /></label>${state.authMode === 'register' ? passwordRulesNote() : ''}`}
         ${state.authMode === 'register' ? `<fieldset class="registration-role-picker"><legend>اختر نوع الحساب <b>*</b></legend><div class="registration-role-options">
           <label class="registration-role-option ${state.registrationRole === 'customer' ? 'active' : ''}"><input type="radio" name="role" value="customer" ${state.registrationRole === 'customer' ? 'checked' : ''}/><strong>مستخدم عادي</strong><small>استكشف القاعات واحجز مناسباتك</small></label>
           <label class="registration-role-option ${state.registrationRole === 'provider' ? 'active' : ''}"><input type="radio" name="role" value="provider" ${state.registrationRole === 'provider' ? 'checked' : ''}/><strong>مقدم خدمة</strong><small>التصوير أو الضيافة أو تأجير السيارات</small></label>
@@ -2839,6 +2839,11 @@ function renderCustomerBookingFallback() {
   return renderCustomerBookingsWithSupport();
 }
 
+/** What a new password needs, shown under every field where one is chosen; the server checks the same rules. */
+function passwordRulesNote(minimum = state.passwordMinLength) {
+  return `<p class="help-text form-field full"><span>${number(minimum)} ${minimum > 10 ? 'حرفًا على الأقل.' : 'أحرف على الأقل.'}</span> <span>فيها حرف إنجليزي كبير وحرف صغير ورقم ورمز مثل ! @ # $، بدون تسلسل مثل 1234 أو abcd، وبدون اسمك أو بريدك أو رقمك.</span></p>`;
+}
+
 function renderFormField(label, name, value = '', options = {}) {
   const type = options.type || 'text';
   const required = options.required === false ? '' : 'required';
@@ -3937,7 +3942,7 @@ function openChangePassword() {
   openDialog({
     title: 'تغيير كلمة المرور',
     eyebrow: 'حماية حسابك',
-    body: `<div class="form-grid"><label class="form-field full"><span>كلمة المرور الحالية <b>*</b></span><input name="current_password" type="password" autocomplete="current-password" maxlength="200" required /></label><label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label><label class="form-field"><span>تأكيد كلمة المرور الجديدة <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label><p class="help-text form-field full">يجب ألا تقل كلمة المرور عن ${number(state.passwordMinLength)} حرفًا. سيُسجّل خروج حسابك من الأجهزة الأخرى.</p></div>`,
+    body: `<div class="form-grid"><label class="form-field full"><span>كلمة المرور الحالية <b>*</b></span><input name="current_password" type="password" autocomplete="current-password" maxlength="200" required /></label><label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label><label class="form-field"><span>تأكيد كلمة المرور الجديدة <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label>${passwordRulesNote()}<p class="help-text form-field full">سيُسجّل خروج حسابك من الأجهزة الأخرى.</p></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تغيير كلمة المرور', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const currentPassword = String(form.get('current_password') || '');
@@ -4004,7 +4009,7 @@ function openUserPasswordReset(userId) {
   openDialog({
     title: 'إعادة تعيين كلمة المرور',
     eyebrow: 'إدارة حسابات المستخدمين',
-    body: `<p class="help-text">عيّن كلمة مرور مؤقتة للحساب <strong>${h(target.name)}</strong> (${h(target.email)}). سيُسجّل خروجه من جميع الأجهزة.</p><div class="form-grid"><label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label><label class="form-field"><span>تأكيد كلمة المرور <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label></div>`,
+    body: `<p class="help-text">عيّن كلمة مرور مؤقتة للحساب <strong>${h(target.name)}</strong> (${h(target.email)}). سيُسجّل خروجه من جميع الأجهزة.</p><div class="form-grid"><label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label><label class="form-field"><span>تأكيد كلمة المرور <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required /></label>${passwordRulesNote()}</div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تعيين كلمة المرور', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const newPassword = String(form.get('new_password') || '');

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 
-const PASSWORD = 'correct-horse-battery-2026';
+const PASSWORD = 'TsBirxOlrE2c#7q';
 const APPLICATION = {
   provider_full_name: 'سالم بن حمد', provider_phone: '91234567', provider_service_type: 'photography',
   provider_bank_name: 'بنك مسقط', provider_bank_account_number: '123456789', provider_bank_alias: 'سالم',

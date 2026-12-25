@@ -245,6 +245,8 @@ const ENGLISH = {
   'عام': 'General', 'الحجز والدفع': 'Booking & payment', 'أصحاب القاعات': 'Venue owners',
   'أعلى صفحة خدمات المناسبات': 'Top of the event services page',
   'تعبئة بالنص المقترح': 'Fill with the suggested text',
+  'كلمة المرور: حرف إنجليزي كبير وصغير ورقم ورمز مثل ! @ #، بدون تسلسل مثل 1234 أو اسم الحساب. حساب المدير 12 حرفًا على الأقل.': 'Password: an upper- and lower-case English letter, a digit and a symbol such as ! @ #, no runs like 1234 or the account name. Administrator accounts need 12 characters.',
+  'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل: حرف كبير وصغير ورقم ورمز)': 'Password for the two test accounts (10 characters or more: upper and lower case, a digit and a symbol)',
   'الأيقونات': 'Icons', 'بدون': 'None', 'بدون أيقونة': 'No icon',
   'اختر الأيقونة التي تظهر بجانب عنوان كل قسم في صفحة «اتصل بنا» في الموقع والتطبيق.': 'Choose the icon shown beside the title of each part of the contact page, on the site and in the app.',
   'خدمات للمراجعة': 'Services to review', 'بانتظار موافقة الإدارة': 'Awaiting admin approval', 'مرفوضة، بانتظار تعديل المقدم': 'Rejected, waiting for the provider to edit',
@@ -417,7 +419,7 @@ const ENGLISH = {
   'حذف هذا السؤال من مركز المساعدة نهائيًا؟': 'Delete this help center question for good?',
   'البيانات التجريبية': 'Sample data', 'إنشاء بيانات تجريبية': 'Create sample data', 'حذف البيانات التجريبية': 'Delete sample data',
   'حساب صاحب القاعات التجريبي': 'Test venue owner account', 'حساب مقدم الخدمات التجريبي': 'Test service provider account',
-  'أُنشئت البيانات التجريبية.': 'Sample data created.', 'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل)': 'Password for the two test accounts (at least 10 characters)',
+  'أُنشئت البيانات التجريبية.': 'Sample data created.',
   'كلمة المرور هي التي اخترتها عند الإنشاء. الحذف يمسح القاعات والخدمات والحسابين وكل الحجوزات التي سُجلت عليها.': 'The password is the one you chose when creating them. Deleting removes the venues, services, both accounts and every booking made on them.',
   'أنشئ 10 قاعات و10 خدمات تجريبية لتجربة الموقع والتطبيق قبل الإطلاق، ومعها حساب صاحب قاعات وحساب مقدم خدمات تختار كلمة مرورهما. احذفها كلها بضغطة واحدة متى انتهيت.': 'Create 10 sample venues and 10 sample services to try the site and the app before launch, with a venue owner and a service provider account whose password you choose. Delete them all with one click when you are done.', 'لمن الباقة': 'Who the package is for', 'لمن': 'For',
   'تمييز الخدمة وتقديمها': 'Features the service and lists it first', 'ظاهرة': 'Shown',
@@ -1808,6 +1810,9 @@ function whatsappTemplateCard(t, w) {
     <p class="actions">${actions}</p>
   </article>`;
 }
+
+/** The rules the server checks for any new password; administrator accounts need twelve characters. */
+const PASSWORD_RULES = '<p class="list-note"><span>كلمة المرور: حرف إنجليزي كبير وصغير ورقم ورمز مثل ! @ #، بدون تسلسل مثل 1234 أو اسم الحساب. حساب المدير 12 حرفًا على الأقل.</span></p>';
 
 const PUSH_STATUS = { sending: ['جارٍ الإرسال', 'warn'], sent: ['أُرسل', 'ok'], failed: ['تعذر الإرسال', 'bad'] };
 
@@ -3742,7 +3747,7 @@ const handlers = {
   'create-test-data': () => openDialog({
     title: 'إنشاء بيانات تجريبية',
     body: `<p>تُنشأ 10 قاعات و10 خدمات تظهر للعملاء وقبل كل اسم «[تجربة]»، وحسابان تجريبيان تدخل بهما لتجربة صفحات صاحب القاعة ومقدم الخدمة.</p>
-      ${field({ name: 'password', label: 'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل)', type: 'password', required: true })}`,
+      ${field({ name: 'password', label: 'كلمة مرور الحسابين التجريبيين (10 أحرف على الأقل: حرف كبير وصغير ورقم ورمز)', type: 'password', required: true })}`,
     submit: 'إنشاء',
     onSubmit: async (data) => post('/api/admin/test-data', { password: data.get('password') }),
     successMessage: 'أُنشئت البيانات التجريبية.',
@@ -3904,7 +3909,7 @@ const handlers = {
     body: `<div class="row">
       ${field({ name: 'name', label: 'اسم مقدم الخدمة', required: true })}
       ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', required: true })}
-      ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}
+      ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}${PASSWORD_RULES}
       ${field({ name: 'phone', label: 'رقم الهاتف العُماني', placeholder: '00000000' })}
       </div><div class="field"><span>التخصصات</span><div class="settings-toggle-grid">
       ${Object.entries(PROVIDER_CATEGORY_LABELS).map(([key,label]) => `<label class="settings-toggle"><input type="checkbox" name="categories" value="${key}"/><span><strong>${h(label)}</strong></span></label>`).join('')}
@@ -4069,7 +4074,7 @@ const handlers = {
     body: `<div class="row">
       ${field({ name: 'name', label: 'اسم المستخدم', required: true })}
       ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', required: true })}
-      ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}
+      ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}${PASSWORD_RULES}
       ${field({ name: 'role', label: 'الدور والصلاحية', required: true, options: Object.entries(ROLES) })}
       </div><label class="check"><input type="checkbox" name="active" checked /><span>الحساب نشط</span></label>`,
     onSubmit: async (form) => {
@@ -4202,7 +4207,7 @@ const handlers = {
     const b = state.data.bookings.find((item) => item.id === id);
     refundDialog({ title: 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, transfer: true, askForReason: false, customer: b });
   },
-  'reset-password': ({ id, name }) => simpleDialog(`إعادة تعيين كلمة مرور ${name}`, [{ name: 'password', label: `كلمة المرور الجديدة (${state.data.platformSettings.password_min_length} حرفًا على الأقل)`, type: 'password', required: true }], (v) => post(`/api/admin/users/${id}/password`, { new_password: v.password })),
+  'reset-password': ({ id, name }) => simpleDialog(`إعادة تعيين كلمة مرور ${name}`, [{ name: 'password', label: `كلمة المرور الجديدة (${state.data.platformSettings.password_min_length} أحرف على الأقل: حرف كبير وصغير ورقم ورمز)`, type: 'password', required: true }], (v) => post(`/api/admin/users/${id}/password`, { new_password: v.password })),
   'resolve-support': ({ id }) => act(() => post(`/api/support/${id}/resolve`), 'تمت المعالجة.'),
   'reply-support': ({ id }) => supportReplyDialog(id),
   'new-ad': () => adDialog(null),

@@ -11,7 +11,7 @@ import { createThawaniCredentialStore } from '../enterprise/thawani.js';
 import * as OTPAuth from 'otpauth';
 
 const ADMIN_EMAIL = 'admin@example.test';
-const ADMIN_PASSWORD = 'correct-horse-battery-2026';
+const ADMIN_PASSWORD = 'TsBirxOlrE2c#7q';
 
 function futureDate(days = 5) {
   const date = new Date();
@@ -34,7 +34,7 @@ function muscatDate(offset = 0) {
 async function registerBookingCustomer(client) {
   const result = await client.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل مسجل', email: 'booking-customer@example.test', password: 'booking-customer-password-2026', role: 'customer' },
+    body: { name: 'عميل مسجل', email: 'booking-customer@example.test', password: 'TsSemww8ULYx#7q', role: 'customer' },
   });
   assert.equal(result.status, 201);
 }
@@ -174,7 +174,7 @@ test('providers register and privately manage multiple service categories', asyn
   t.after(fixture.close);
   const provider = fixture.client();
   const registered = await provider.request('/api/auth/register', {
-    method: 'POST', body: { name: 'مقدم خدمات', email: 'provider@example.test', password: 'provider-password-2026', role: 'provider' },
+    method: 'POST', body: { name: 'مقدم خدمات', email: 'provider@example.test', password: 'TsMny5xP4Svy#7q', role: 'provider' },
   });
   assert.equal(registered.status, 201);
   assert.equal(registered.body.user.role, 'provider');
@@ -199,7 +199,7 @@ test('providers register and privately manage multiple service categories', asyn
   assert.deepEqual((await other.request('/api/bootstrap')).body.providerCategories, []);
   const customer = fixture.client();
   await customer.request('/api/auth/register', {
-    method: 'POST', body: { name: 'عميل', email: 'customer@example.test', password: 'customer-password-2026', role: 'customer' },
+    method: 'POST', body: { name: 'عميل', email: 'customer@example.test', password: 'TseXCnLNiCuk#7q', role: 'customer' },
   });
   assert.equal((await customer.request('/api/provider/categories', {
     method: 'PUT', body: { categories: ['wedding_cars'] },
@@ -211,7 +211,7 @@ test('provider date ranges are atomic, provider-scoped and apply to all services
   t.after(fixture.close);
   const provider = fixture.client(), other = fixture.client(), customer = fixture.client(), owner = fixture.client(), admin = fixture.client();
   const register = (client, email, role) => client.request('/api/auth/register', {
-    method: 'POST', body: { name: 'Range test', email, password: 'range-test-passphrase-2026', role },
+    method: 'POST', body: { name: 'Range test', email, password: 'TscCSNqJ1Btl#7q', role },
   });
   const providerId = (await register(provider, 'provider-range@example.test', 'provider')).body.user.id;
   const otherId = (await register(other, 'provider-range-other@example.test', 'provider')).body.user.id;
@@ -287,7 +287,7 @@ test('service pricing options are validated, displayed and snapshotted for booki
   t.after(fixture.close);
   const provider = fixture.client(), customer = fixture.client(), admin = fixture.client();
   for (const [client, email, role] of [[provider, 'options-provider@example.test', 'provider'], [customer, 'options-customer@example.test', 'customer']]) {
-    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'TseR2XJM9EgT#7q', role } })).status, 201);
   }
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['photography', 'hospitality', 'wedding_cars'] } });
@@ -371,7 +371,7 @@ test('service booking enforces provider availability, approval, simulated paymen
   const rival = fixture.client();
   const admin = fixture.client();
   for (const [client, email, role] of [[provider, 'service-provider@example.test', 'provider'], [customer, 'service-customer@example.test', 'customer'], [rival, 'service-rival@example.test', 'customer']]) {
-    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'TseR2XJM9EgT#7q', role } })).status, 201);
   }
   assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
   await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['photography'] } });
@@ -461,7 +461,7 @@ test('service cancellation snapshots refund policy and review deadline is five d
   t.after(fixture.close);
   const provider = fixture.client(), customer = fixture.client(), admin = fixture.client();
   for (const [client, email, role] of [[provider, 'cancel-provider@example.test', 'provider'], [customer, 'cancel-customer@example.test', 'customer']]) {
-    await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } });
+    await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'TseR2XJM9EgT#7q', role } });
   }
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['hospitality'] } });
@@ -506,7 +506,7 @@ test('service payouts simulate admin-only transfers without exceeding earned bal
   t.after(fixture.close);
   const provider = fixture.client(), other = fixture.client(), customer = fixture.client(), admin = fixture.client();
   for (const [client, email, role] of [[provider, 'payout-provider@example.test', 'provider'], [other, 'other-provider@example.test', 'provider'], [customer, 'payout-client@example.test', 'customer']]) {
-    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'TseR2XJM9EgT#7q', role } })).status, 201);
   }
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const providerId = (await provider.request('/api/auth/me')).body.user.id;
@@ -705,7 +705,7 @@ test('provider OTP registration is pending until admin approval', async (t) => {
     body: {
       channel: 'email', identifier: email, code: codes.get(`email:${email}`),
       phone, phone_code: codes.get(`phone:${phone}`),
-      name: 'مقدم خدمات اختبار', role: 'provider', password: 'provider-passphrase-2026',
+      name: 'مقدم خدمات اختبار', role: 'provider', password: 'TsP69T5D6P4N#7q',
       application: {
         provider_full_name: 'سعيد راشد سالم',
         provider_phone: phone,
@@ -749,7 +749,7 @@ test('pending owners and providers require an administrator decision and approve
     body: {
       channel: 'email', identifier: providerEmail, code: codes.get(`email:${providerEmail}`),
       phone: providerPhone, phone_code: codes.get(`phone:${providerPhone}`),
-      name: 'مقدم بانتظار الموافقة', role: 'provider', password: 'provider-pending-passphrase-2026',
+      name: 'مقدم بانتظار الموافقة', role: 'provider', password: 'Ts8qP0Ios6yN#7q',
       application: {
         provider_full_name: 'خالد سالم راشد',
         provider_phone: providerPhone,
@@ -787,7 +787,7 @@ test('pending owners and providers require an administrator decision and approve
     body: {
       channel: 'email', identifier: ownerEmail, code: codes.get(`email:${ownerEmail}`),
       phone: ownerPhone, phone_code: codes.get(`phone:${ownerPhone}`),
-      name: 'مالك بانتظار الموافقة', role: 'owner', password: 'owner-pending-passphrase-2026',
+      name: 'مالك بانتظار الموافقة', role: 'owner', password: 'TsNopv7UHoA9#7q',
       application: {
         owner_type: 'individual',
         owner_full_name: 'سمير حسن علي',
@@ -851,7 +851,7 @@ test('pending owners and providers require an administrator decision and approve
 
   const ownerLogin = await owner.request('/api/auth/login', {
     method: 'POST',
-    body: { email: ownerEmail, password: 'owner-pending-passphrase-2026' },
+    body: { email: ownerEmail, password: 'TsNopv7UHoA9#7q' },
   });
   assert.equal(ownerLogin.status, 200);
   const ownerBootstrap = await owner.request('/api/bootstrap');
@@ -898,7 +898,7 @@ test('customers can apply for owner access and switch roles only after administr
   const customer = fixture.client();
   const signup = await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل صاحب قاعة', email: 'dual-role-customer@example.test', password: 'customer-private-passphrase-2026', role: 'customer' },
+    body: { name: 'عميل صاحب قاعة', email: 'dual-role-customer@example.test', password: 'TsEOUUmHnzLC#7q', role: 'customer' },
   });
   assert.equal(signup.status, 201);
   const application = {
@@ -1014,7 +1014,7 @@ test('customers can apply for owner access and switch roles only after administr
   const ownerLogin = fixture.client();
   const login = await ownerLogin.request('/api/auth/login', {
     method: 'POST',
-    body: { email: 'dual-role-customer@example.test', password: 'customer-private-passphrase-2026', role: 'owner' },
+    body: { email: 'dual-role-customer@example.test', password: 'TsEOUUmHnzLC#7q', role: 'owner' },
   });
   assert.equal(login.status, 200);
   assert.equal(login.body.user.role, 'owner');
@@ -1031,7 +1031,7 @@ test('approved customer owners stay disabled after restart, stay assignable and 
   const admin = fixture.client();
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const customer = fixture.client();
-  const credentials = { email: 'approved-owner@example.test', password: 'customer-private-passphrase-2026' };
+  const credentials = { email: 'approved-owner@example.test', password: 'TsEOUUmHnzLC#7q' };
   const signup = await customer.request('/api/auth/register', {
     method: 'POST', body: { ...credentials, name: 'عميل مالك', role: 'customer' },
   });
@@ -1119,7 +1119,7 @@ test('email OTP registration rejects existing emails and keeps an unproven phone
       phone,
       name: 'نورة التسجيل',
       role: 'customer',
-      password: 'email-phone-passphrase-2026',
+      password: 'Tsgr8MaqX4Yv#7q',
     },
   });
   assert.equal(registration.status, 201);
@@ -1359,11 +1359,24 @@ test('password minimum setting accepts 8 characters and rejects invalid ranges',
     method: 'PUT', body: { password_min_length: 8 },
   })).status, 200);
   const customer = fixture.client();
-  const shortAllowed = await customer.request('/api/auth/register', {
-    method: 'POST',
-    body: { name: 'عميل الإعداد', email: 'password-setting@example.test', password: '12345678', role: 'customer' },
+  const register = (password, email = 'password-setting@example.test', name = 'عميل الإعداد') => customer.request('/api/auth/register', {
+    method: 'POST', body: { name, email, password, role: 'customer' },
   });
-  assert.equal(shortAllowed.status, 201);
+  // Eight characters are enough when they mix upper and lower case, a digit and a symbol, with nothing easy to guess.
+  for (const [password, problem] of [['12345678', /ينقصها: حرف إنجليزي كبير/], ['wq7#mzp2', /حرف إنجليزي كبير/], ['WQ7#MZP2', /حرف إنجليزي صغير/],
+    ['Wqx#mZpq', /ينقصها: رقم/], ['Wq7xmZp2', /رمز/], ['Abcd#7Zq', /تسلسل/], ['Qwer#7Zx', /تسلسل/], ['Zx#9876q', /تسلسل/],
+    ['Kq#7aaaa', /مكرر/], ['P@ssw0rd9', /كلمة مشهورة/], ['Setting#7Zq', /اسمك أو بريدك/], ['Wq7#mZ']]) {
+    const refused = await register(password);
+    assert.equal(refused.body.code, problem ? 'weak_password' : 'invalid_password', password);
+    if (problem) assert.match(refused.body.error, problem, password);
+  }
+  assert.match((await register('Salim#7Zq9', 'salim-test@example.test', 'Salim Hamad')).body.error, /اسمك/);
+  const shortAllowed = await register('Wq7#mZp2');
+  assert.equal(shortAllowed.status, 201, JSON.stringify(shortAllowed.body));
+  // An administrator account needs twelve characters whatever the platform minimum is.
+  const addAdmin = (password, email) => admin.request('/api/admin/users', { method: 'POST', body: { name: 'مدير ثان', email, password, role: 'admin' } });
+  assert.equal((await addAdmin('Wq7#mZp2', 'second-admin@example.test')).body.code, 'invalid_password');
+  assert.equal((await addAdmin('Ad#9kLm2Vx7q', 'second-admin@example.test')).status, 201);
   assert.equal((await admin.request('/api/admin/settings', {
     method: 'PUT', body: { password_min_length: 7 },
   })).status, 400);
@@ -1394,7 +1407,7 @@ test('security settings enforce registration, verification, session duration and
   const admin = fixture.client();
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const legacy = fixture.client();
-  const legacyRegistration = { name: 'حساب قديم', email: 'legacy-unverified@example.test', password: 'testing-password-2026', role: 'customer' };
+  const legacyRegistration = { name: 'حساب قديم', email: 'legacy-unverified@example.test', password: 'TseR2XJM9EgT#7q', role: 'customer' };
   assert.equal((await legacy.request('/api/auth/register', { method: 'POST', body: legacyRegistration })).body.user.email_verified, false);
   const verifyRequest = await legacy.request('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: legacyRegistration.email, purpose: 'verify' } });
   assert.equal(verifyRequest.status, 200);
@@ -1405,7 +1418,7 @@ test('security settings enforce registration, verification, session duration and
     method: 'PUT', body: { require_email_verification: true, session_days: 2, login_attempt_limit: 3 },
   })).status, 200);
   const customer = fixture.client();
-  const registration = { name: 'عميل اختبار', email: 'settings-customer@example.test', password: 'testing-password-2026', role: 'customer' };
+  const registration = { name: 'عميل اختبار', email: 'settings-customer@example.test', password: 'TseR2XJM9EgT#7q', role: 'customer' };
   assert.equal((await customer.request('/api/auth/register', { method: 'POST', body: registration })).body.code, 'email_verification_required');
   const otp = await customer.request('/api/auth/otp/request', { method: 'POST', body: { channel: 'email', identifier: registration.email, purpose: 'register' } });
   assert.equal(otp.status, 200);
@@ -1535,7 +1548,7 @@ test('booking settings snapshot cancellation conditions and preserve existing bo
   const admin = fixture.client(), provider = fixture.client(), customer = fixture.client();
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   for (const [client, email, role] of [[provider, 'settings-provider@example.test', 'provider'], [customer, 'settings-booker@example.test', 'customer']]) {
-    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'testing-password-2026', role } })).status, 201);
+    assert.equal((await client.request('/api/auth/register', { method: 'POST', body: { name: 'حساب اختبار', email, password: 'TseR2XJM9EgT#7q', role } })).status, 201);
   }
   await provider.request('/api/provider/categories', { method: 'PUT', body: { categories: ['hospitality'] } });
   const service = (await provider.request('/api/provider/services', { method: 'POST', body: {
@@ -1585,7 +1598,7 @@ test('accounts are hashed, roles are server-assigned, and private routes require
   const missingCsrf = fixture.client();
   const registered = await missingCsrf.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'نور العُمانية', email: 'noor@example.test', password: 'a-private-passphrase-27', role: 'customer' },
+    body: { name: 'نور العُمانية', email: 'noor@example.test', password: 'Ts5S9PF2GUIh#7q', role: 'customer' },
   });
   assert.equal(registered.status, 201);
   assert.equal(registered.body.user.role, 'customer');
@@ -1593,7 +1606,7 @@ test('accounts are hashed, roles are server-assigned, and private routes require
 
   const deniedAdminRole = await missingCsrf.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'مها', email: 'attacker@example.test', password: 'a-private-passphrase-27', role: 'admin' },
+    body: { name: 'مها', email: 'attacker@example.test', password: 'Ts5S9PF2GUIh#7q', role: 'admin' },
   });
   assert.equal(deniedAdminRole.status, 400);
 
@@ -1635,7 +1648,7 @@ test('accounts are hashed, roles are server-assigned, and private routes require
   const wrongPassword = fixture.client();
   const denied = await wrongPassword.request('/api/auth/login', {
     method: 'POST',
-    body: { email: ADMIN_EMAIL, password: 'not-the-admin-password' },
+    body: { email: ADMIN_EMAIL, password: 'TsGYA1HgYkgt#7q' },
   });
   assert.equal(denied.status, 401);
 });
@@ -1644,7 +1657,7 @@ test('disabled and deleted accounts return an account-disabled login message', a
   const fixture = await createFixture();
   t.after(fixture.close);
 
-  const password = 'disabled-private-passphrase-42';
+  const password = 'TsNAEKemkhz5#7q';
   const customer = fixture.client();
   const registered = await customer.request('/api/auth/register', {
     method: 'POST',
@@ -1685,7 +1698,7 @@ test('disabled and deleted accounts return an account-disabled login message', a
 test('Omani local phone numbers are stored with +968 prefix', async (t) => {
   const fixture = await createFixture();
   t.after(fixture.close);
-  const password = 'oman-private-passphrase-42';
+  const password = 'Tsfu2HPfvSiO#7q';
   const registered = await fixture.client().request('/api/auth/register', {
     method: 'POST',
     body: {
@@ -1704,7 +1717,7 @@ test('login account role must match the registered account role', async (t) => {
   const fixture = await createFixture();
   t.after(fixture.close);
 
-  const password = 'role-private-passphrase-42';
+  const password = 'TsKOmsigZxFs#7q';
   const registered = await fixture.client().request('/api/auth/register', {
     method: 'POST',
     body: { name: 'مستخدم الدور', email: 'role-customer@example.test', password, role: 'customer' },
@@ -1729,9 +1742,9 @@ test('users change their passwords and admins reset other users passwords', asyn
   const fixture = await createFixture();
   t.after(fixture.close);
 
-  const originalPassword = 'customer-private-passphrase-42';
-  const changedPassword = 'customer-new-private-passphrase-73';
-  const resetPassword = 'customer-reset-private-passphrase-84';
+  const originalPassword = 'TseHJ1ljzzn7#7q';
+  const changedPassword = 'Ch4nged#Kx9-Vt73';
+  const resetPassword = 'R3set#Lm8-Qp84';
   const customer = fixture.client();
   const registered = await customer.request('/api/auth/register', {
     method: 'POST',
@@ -1748,7 +1761,7 @@ test('users change their passwords and admins reset other users passwords', asyn
 
   const wrongCurrentPassword = await customer.request('/api/account/password', {
     method: 'POST',
-    body: { current_password: 'incorrect-password', new_password: changedPassword },
+    body: { current_password: 'TsquNeaeylNW#7q', new_password: changedPassword },
   });
   assert.equal(wrongCurrentPassword.status, 400);
   assert.equal(wrongCurrentPassword.body.code, 'invalid_current_password');
@@ -2029,7 +2042,7 @@ test('guests browse without shared account data and only registered customers ca
 
   const customer = fixture.client();
   assert.equal((await customer.request('/api/auth/register', {
-    method: 'POST', body: { name: 'عميل مسجل', email: 'guest-test@example.test', password: 'guest-test-password-2026', role: 'customer' },
+    method: 'POST', body: { name: 'عميل مسجل', email: 'guest-test@example.test', password: 'TsgbC6GJcEqY#7q', role: 'customer' },
   })).status, 201);
   const booked = await customer.request('/api/bookings', {
     method: 'POST', body: { venue_id: venueId, date: futureDate(12), guests: 10, package: venue.packages[0].name },
@@ -2049,10 +2062,10 @@ test('admin sessions are isolated to the admin panel and never work on the publi
 
   const customer = fixture.client();
   await customer.request('/api/auth/register', {
-    method: 'POST', body: { name: 'عميل', email: 'panel-customer@example.test', password: 'customer-password-2026', role: 'customer' },
+    method: 'POST', body: { name: 'عميل', email: 'panel-customer@example.test', password: 'TseXCnLNiCuk#7q', role: 'customer' },
   });
   const wrongPanel = await fixture.client().request('/api/admin/login', {
-    method: 'POST', body: { email: 'panel-customer@example.test', password: 'customer-password-2026' },
+    method: 'POST', body: { email: 'panel-customer@example.test', password: 'TseXCnLNiCuk#7q' },
   });
   assert.equal(wrongPanel.status, 401);
   assert.equal(wrongPanel.body.code, 'invalid_credentials');
@@ -2159,7 +2172,7 @@ test('customer profile, contact requests, and account deletion are handled safel
   const customer = fixture.client();
   const registered = await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'سارة التجريبية', email: 'sara@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+    body: { name: 'سارة التجريبية', email: 'sara@example.test', password: 'TseHJ1ljzzn7#7q', role: 'customer' },
   });
   assert.equal(registered.status, 201);
   const customerId = registered.body.user.id;
@@ -2334,7 +2347,7 @@ test('payment gateway definitions are admin-managed and never expose server secr
   const customer = fixture.client();
   assert.equal((await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل تجريبي', email: 'gateway-customer@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+    body: { name: 'عميل تجريبي', email: 'gateway-customer@example.test', password: 'TseHJ1ljzzn7#7q', role: 'customer' },
   })).status, 201);
   assert.equal((await customer.request('/api/payment-gateways', {
     method: 'POST',
@@ -2397,7 +2410,7 @@ test('Thawani sandbox credentials are encrypted and restricted to administrators
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
   const customer = fixture.client();
   await customer.request('/api/auth/register', {
-    method: 'POST', body: { name: 'عميل', email: 'thawani-customer@example.test', password: 'customer-passphrase-2026', role: 'customer' },
+    method: 'POST', body: { name: 'عميل', email: 'thawani-customer@example.test', password: 'Ts6LWC3ordTV#7q', role: 'customer' },
   });
   const credentials = { public_key: 'sandbox-public-key', secret_key: 'sandbox-secret-key' };
   assert.equal((await customer.request('/api/admin/thawani/credentials')).status, 403);
@@ -2452,13 +2465,13 @@ test('enterprise organizations are explicitly provisioned and isolated by owner'
   const owner = fixture.client();
   const ownerRegistration = await owner.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'مالك المؤسسة', email: 'enterprise-owner@example.test', password: 'owner-private-passphrase-42', role: 'owner' },
+    body: { name: 'مالك المؤسسة', email: 'enterprise-owner@example.test', password: 'TsC0n7bz1PtC#7q', role: 'owner' },
   });
   assert.equal(ownerRegistration.status, 201);
   const outsider = fixture.client();
   assert.equal((await outsider.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'مالك آخر', email: 'enterprise-outsider@example.test', password: 'owner-private-passphrase-43', role: 'owner' },
+    body: { name: 'مالك آخر', email: 'enterprise-outsider@example.test', password: 'TseGwVeUqLGW#7q', role: 'owner' },
   })).status, 201);
 
   const created = await admin.request('/api/enterprise/organizations', {
@@ -2503,7 +2516,7 @@ test('enterprise organizations are explicitly provisioned and isolated by owner'
   const customer = fixture.client();
   assert.equal((await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل', email: 'enterprise-customer@example.test', password: 'customer-private-passphrase-44', role: 'customer' },
+    body: { name: 'عميل', email: 'enterprise-customer@example.test', password: 'TsPRKNWgq9Dw#7q', role: 'customer' },
   })).status, 201);
   const customerEnterprise = await customer.request('/api/enterprise/bootstrap');
   assert.deepEqual(customerEnterprise.body.organizations, []);
@@ -2524,7 +2537,7 @@ test('manual owner payouts are admin-only and cannot exceed paid confirmed net e
   const owner = fixture.client();
   const ownerSignup = await owner.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'خالد الرواحي', email: 'payout-owner@example.test', password: 'owner-private-passphrase-2026', role: 'owner' },
+    body: { name: 'خالد الرواحي', email: 'payout-owner@example.test', password: 'TsDiOkS8XvqN#7q', role: 'owner' },
   });
   assert.equal(ownerSignup.status, 201);
   const ownerId = ownerSignup.body.user.id;
@@ -2556,7 +2569,7 @@ test('manual owner payouts are admin-only and cannot exceed paid confirmed net e
   const customer = fixture.client();
   const customerSignup = await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'سارة التجريبية', email: 'payout-customer@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+    body: { name: 'سارة التجريبية', email: 'payout-customer@example.test', password: 'TseHJ1ljzzn7#7q', role: 'customer' },
   });
   assert.equal(customerSignup.status, 201);
   const now = new Date().toISOString();
@@ -2907,7 +2920,7 @@ test('reviews require the booking to finish at the venue local exit time', async
   await customer.request('/api/auth/demo-login', { method: 'POST', body: { role: 'customer' } });
   const other = await otherCustomer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل آخر', email: 'review-other@example.test', password: 'review-test-password-2026', role: 'customer' },
+    body: { name: 'عميل آخر', email: 'review-other@example.test', password: 'TsbM3qhQfmb0#7q', role: 'customer' },
   });
   assert.equal(other.status, 201);
   const customerData = (await customer.request('/api/bootstrap')).body;
@@ -2957,7 +2970,7 @@ test('venue date ranges are atomic, owner-scoped and preserve existing availabil
   const customer = fixture.client();
   const admin = fixture.client();
   const register = (client, email, role) => client.request('/api/auth/register', {
-    method: 'POST', body: { name: 'Range test', email, password: 'range-test-passphrase-2026', role },
+    method: 'POST', body: { name: 'Range test', email, password: 'TscCSNqJ1Btl#7q', role },
   });
   const ownerId = (await register(owner, 'range-owner@example.test', 'owner')).body.user.id;
   await register(otherOwner, 'range-other@example.test', 'owner');
@@ -3032,7 +3045,7 @@ test('owner calendar returns all monthly active bookings and blocked dates only 
   const admin = fixture.client();
   const register = (client, email, role) => client.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'Calendar test', email, password: 'calendar-test-passphrase-2026', role },
+    body: { name: 'Calendar test', email, password: 'TshJhYsgXfey#7q', role },
   });
   const ownerId = (await register(owner, 'calendar-owner@example.test', 'owner')).body.user.id;
   const otherId = (await register(otherOwner, 'calendar-other@example.test', 'owner')).body.user.id;
@@ -3152,7 +3165,7 @@ test('booking availability, approval, and payment are enforced transactionally b
   const owner = fixture.client();
   const ownerSignup = await owner.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'خالد الرواحي', email: 'owner@example.test', password: 'owner-private-passphrase-2026', role: 'owner' },
+    body: { name: 'خالد الرواحي', email: 'owner@example.test', password: 'TsDiOkS8XvqN#7q', role: 'owner' },
   });
   assert.equal(ownerSignup.status, 201);
   const ownerBootstrap = await owner.request('/api/bootstrap');
@@ -3290,7 +3303,7 @@ test('booking availability, approval, and payment are enforced transactionally b
   const customer = fixture.client();
   assert.equal((await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'ليان البوسعيدية', email: 'customer@example.test', password: 'customer-private-passphrase-42', role: 'customer' },
+    body: { name: 'ليان البوسعيدية', email: 'customer@example.test', password: 'TseHJ1ljzzn7#7q', role: 'customer' },
   })).status, 201);
   const customerAds = await customer.request('/api/bootstrap');
   assert.equal(customerAds.body.ads.length, 1);
@@ -3392,7 +3405,7 @@ test('booking availability, approval, and payment are enforced transactionally b
   const stranger = fixture.client();
   assert.equal((await stranger.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل آخر', email: 'stranger@example.test', password: 'stranger-private-passphrase-2026', role: 'customer' },
+    body: { name: 'عميل آخر', email: 'stranger@example.test', password: 'TsAD3UUisafD#7q', role: 'customer' },
   })).status, 201);
 
   const approved = await owner.request(`/api/bookings/${bookingId}/approve`, { method: 'POST' });
@@ -3762,7 +3775,7 @@ test('administrators manage venue policy items and owners must answer them', asy
   const customer = fixture.client();
   await customer.request('/api/auth/register', {
     method: 'POST',
-    body: { name: 'عميل بسياسات', email: 'policy-customer@example.test', password: 'customer-private-passphrase-2026', role: 'customer' },
+    body: { name: 'عميل بسياسات', email: 'policy-customer@example.test', password: 'TsEOUUmHnzLC#7q', role: 'customer' },
   });
   const application = {
     owner_type: 'individual', owner_full_name: 'سمير حسن علي', owner_phone: '+96891880022',
@@ -3829,7 +3842,7 @@ test('venue owners and service providers can contact support, guests cannot', as
   t.after(fixture.close);
   const provider = fixture.client(), guest = fixture.client();
   const registered = await provider.request('/api/auth/register', {
-    method: 'POST', body: { name: 'مقدم خدمة', email: 'contact-provider@example.test', password: 'contact-test-passphrase-2026', role: 'provider' },
+    method: 'POST', body: { name: 'مقدم خدمة', email: 'contact-provider@example.test', password: 'TsY1DCIFr8bf#7q', role: 'provider' },
   });
   assert.equal(registered.status, 201);
   const sent = await provider.request('/api/contact', { method: 'POST', body: { message: 'أحتاج مساعدة في إضافة خدماتي.' } });
@@ -3852,7 +3865,7 @@ test('a venue licence is seen and opened only by its owner and the admin, and a 
   });
   const admin = fixture.client(), owner = fixture.client(), customer = fixture.client(), guest = fixture.client();
   await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  const password = 'licence-test-passphrase-2026';
+  const password = 'Ts8rrw9EWgJh#7q';
   const ownerId = (await fixture.client().request('/api/auth/register', {
     method: 'POST', body: { name: 'مالك القاعة', email: 'licence-owner@example.test', password, role: 'customer' },
   })).body.user.id;
@@ -3995,7 +4008,7 @@ test('sign-in limits count each visitor address and refuse the demo administrato
   const attempt = (email, forwardedFor) => fetch(`${fixture.baseUrl}/api/auth/login`, {
     method: 'POST',
     headers: { origin: fixture.baseUrl, 'content-type': 'application/json', ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}) },
-    body: JSON.stringify({ email, password: 'not-the-password-2026' }),
+    body: JSON.stringify({ email, password: 'TseDFg3q1lS1#7q' }),
   }).then((response) => response.status);
 
   // One address guessing one account is stopped; the same account from another visitor is not locked out.
@@ -4036,12 +4049,12 @@ test('the admin creates sample venues and services for trying the site, and remo
   const realVenues = fixture.db.prepare('SELECT id FROM venues ORDER BY id').all().map((row) => row.id);
   const realUsers = Number(fixture.db.prepare('SELECT COUNT(*) AS n FROM users').get().n);
 
-  assert.equal((await customer.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } })).status, 403);
+  assert.equal((await customer.request('/api/admin/test-data', { method: 'POST', body: { password: 'TsQOMxNetHOu#7q' } })).status, 403);
   assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'short' } })).body.code, 'invalid_password');
-  const created = await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } });
+  const created = await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'TsQOMxNetHOu#7q' } });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual([created.body.testData.venues, created.body.testData.services], [10, 10]);
-  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } })).body.code, 'test_data_exists');
+  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'TsQOMxNetHOu#7q' } })).body.code, 'test_data_exists');
   assert.equal((await admin.request('/api/bootstrap')).body.testData.active, true);
 
   // Customers see them, marked as a test.
@@ -4063,8 +4076,8 @@ test('the admin creates sample venues and services for trying the site, and remo
   // The test owner and provider sign in with the chosen password.
   const owner = fixture.client();
   const provider = fixture.client();
-  assert.equal((await owner.request('/api/auth/login', { method: 'POST', body: { email: 'test.owner@ons.invalid', password: 'test-password-2026' } })).status, 200);
-  assert.equal((await provider.request('/api/auth/login', { method: 'POST', body: { email: 'test.provider@ons.invalid', password: 'test-password-2026' } })).status, 200);
+  assert.equal((await owner.request('/api/auth/login', { method: 'POST', body: { email: 'test.owner@ons.invalid', password: 'TsQOMxNetHOu#7q' } })).status, 200);
+  assert.equal((await provider.request('/api/auth/login', { method: 'POST', body: { email: 'test.provider@ons.invalid', password: 'TsQOMxNetHOu#7q' } })).status, 200);
 
   // Bookings made while trying, and a venue the test owner adds, go too.
   const venue = testVenues[0];
@@ -4094,5 +4107,5 @@ test('the admin creates sample venues and services for trying the site, and remo
   assert.equal((await customer.request('/api/bootstrap')).status, 200);
   assert.equal((await owner.request('/api/bootstrap')).body.user?.email, undefined);
   // They can be made again afterwards.
-  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'test-password-2026' } })).status, 201);
+  assert.equal((await admin.request('/api/admin/test-data', { method: 'POST', body: { password: 'TsQOMxNetHOu#7q' } })).status, 201);
 });

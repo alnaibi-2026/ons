@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionKey } from './enterprise/thawani.js';
 import { HttpError, failIf as httpErrorIf } from './http-error.js';
+import { ADMIN_PASSWORD_MINIMUM, passwordProblems } from './password-policy.js';
 import { sendEmail, sendEmailOtp } from './messaging.js';
 import { backupDatabase, databaseSnapshot } from './database-backup.js';
 import {
@@ -209,6 +210,17 @@ function validatePassword(password, minimum = 8) {
   if (typeof password !== 'string' || password.length < minimum || password.length > 200) {
     throw new HttpError(400, `يجب أن تتكون كلمة المرور من ${minimum} حروف على الأقل.`, 'invalid_password');
   }
+}
+
+/**
+ * A password someone is choosing now: long enough, mixed, and not easy to guess.
+ * Administrators need at least ADMIN_PASSWORD_MINIMUM characters whatever the platform setting is.
+ */
+function validateNewPassword(password, minimum, { admin = false, email = '', phone = '', name = '' } = {}) {
+  const length = admin ? Math.max(minimum, ADMIN_PASSWORD_MINIMUM) : minimum;
+  validatePassword(password, length);
+  const problems = passwordProblems(password, { minimum: length, email, phone, name });
+  httpErrorIf(problems.length, 400, `كلمة المرور ضعيفة: ${problems.join('، و')}.`, 'weak_password');
 }
 
 function validateText(value, label, { min = 1, max = 160 } = {}) {
@@ -2542,7 +2554,7 @@ export async function createRiwaqApp({
 
     if (method === 'POST' && pathname === '/api/auth/password/reset') {
       const body = await readJson(req);
-      validatePassword(body.new_password, settings.password_min_length);
+      validateNewPassword(body.new_password, settings.password_min_length, { email: normalizeEmail(body.identifier) });
       await resetPassword({
         db, email: normalizeEmail(body.identifier), code: String(body.code || '').trim(), newPassword: body.new_password, getNow,
         hash, secureEqual, passwordHash, transaction: dbTransaction, audit: saveAudit, HttpError,
@@ -2642,8 +2654,12 @@ export async function createRiwaqApp({
         httpErrorIf(phoneRequired(settings) && !phoneProven, 400, 'أضف رقم هاتفك ووثّقه بالرمز الذي يصلك على واتساب.', 'phone_verification_required');
       }
       const id = randomId();
+      // Someone who signs up by phone may skip the password; the account then gets a long random one.
       const password = typeof body.password === 'string' ? body.password : randomId(24);
-      validatePassword(password, loadPlatformSettings(db).password_min_length);
+      if (typeof body.password === 'string') {
+        validateNewPassword(password, loadPlatformSettings(db).password_min_length,
+          { email: channel === 'email' ? identifier : '', phone: channel === 'phone' ? identifier : phone, name });
+      }
       const secret = await passwordHash(password);
       const created = getNow().toISOString();
       const email = channel === 'email' ? identifier : `${randomId(12)}@phone.invalid`;
@@ -2702,7 +2718,7 @@ export async function createRiwaqApp({
       if (body.phone !== undefined && body.phone !== '' && !/^\+968\d{8}$/.test(phone)) {
         httpErrorIf(true, 400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
       }
-      validatePassword(body.password, loadPlatformSettings(db).password_min_length);
+      validateNewPassword(body.password, loadPlatformSettings(db).password_min_length, { email, phone, name });
       httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
       httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
       if (phone) httpErrorIf(db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone), 409, 'يوجد حساب بهذا الرقم بالفعل.', 'phone_exists');
@@ -3682,7 +3698,7 @@ export async function createRiwaqApp({
       const email = normalizeEmail(body.email);
       httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254, 400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
       httpErrorIf(!['customer', 'owner', 'provider', 'admin'].includes(body.role), 400, 'اختر دورًا صالحًا للحساب.', 'invalid_role');
-      validatePassword(body.password, loadPlatformSettings(db).password_min_length);
+      validateNewPassword(body.password, loadPlatformSettings(db).password_min_length, { admin: body.role === 'admin', email, name });
       httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
       const id = randomId();
       const passwordHashValue = await passwordHash(body.password);
@@ -4302,7 +4318,8 @@ export async function createRiwaqApp({
       const newPassword = body.new_password;
       httpErrorIf(typeof currentPassword !== 'string' || currentPassword.length < 1 || currentPassword.length > 200,
         400, 'أدخل كلمة المرور الحالية.', 'invalid_current_password');
-      validatePassword(newPassword, loadPlatformSettings(db).password_min_length);
+      validateNewPassword(newPassword, loadPlatformSettings(db).password_min_length,
+        { admin: user.role === 'admin', email: user.email, phone: user.phone, name: user.name });
       httpErrorIf(currentPassword === newPassword, 400, 'اختر كلمة مرور جديدة مختلفة عن الحالية.', 'password_unchanged');
       const account = db.prepare('SELECT password_hash FROM users WHERE id=? AND active=1').get(user.id);
       httpErrorIf(!account || !(await passwordMatches(currentPassword, account.password_hash)),
@@ -4319,11 +4336,12 @@ export async function createRiwaqApp({
     const adminPasswordResetMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]+)\/password$/);
     if (method === 'POST' && adminPasswordResetMatch) {
       requireRole(user, ['admin']);
-      const target = db.prepare('SELECT id,email FROM users WHERE id=?').get(adminPasswordResetMatch[1]);
+      const target = db.prepare('SELECT id,email,phone,name,role FROM users WHERE id=?').get(adminPasswordResetMatch[1]);
       httpErrorIf(!target, 404, 'الحساب غير موجود.', 'user_not_found');
       httpErrorIf(target.id === user.id, 400, 'استخدم خيار تغيير كلمة المرور لحسابك.', 'cannot_reset_own_password');
       const body = await readJson(req);
-      validatePassword(body.new_password, loadPlatformSettings(db).password_min_length);
+      validateNewPassword(body.new_password, loadPlatformSettings(db).password_min_length,
+        { admin: target.role === 'admin', email: target.email, phone: target.phone, name: target.name });
       const passwordHashValue = await passwordHash(body.new_password);
       dbTransaction(db, () => {
         db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(passwordHashValue, target.id);

@@ -323,7 +323,12 @@ class _AuthScreenState extends State<AuthScreen> {
                         autofillHints: [_mode == _Mode.login ? AutofillHints.password : AutofillHints.newPassword],
                         decoration: InputDecoration(
                           labelText: _mode == _Mode.reset ? 'كلمة المرور الجديدة' : _mode == _Mode.register ? 'كلمة المرور *' : phoneLogin ? 'كلمة المرور (اختياري)' : 'كلمة المرور',
-                          helperText: phoneLogin ? tr('اتركها فارغة ليصلك رمز على واتساب') : null,
+                          helperText: phoneLogin
+                              ? tr('اتركها فارغة ليصلك رمز على واتساب')
+                              : _mode != _Mode.login
+                                  ? tr(passwordRulesHint)
+                                  : null,
+                          helperMaxLines: 3,
                           suffixIcon: IconButton(
                             icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
                             onPressed: () => setState(() => _hidden = !_hidden),
@@ -332,7 +337,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         validator: (value) {
                           final input = value ?? '';
                           if (input.isEmpty) return phoneLogin ? null : 'أدخل كلمة المرور';
-                          if (_mode != _Mode.login && input.length < _minLength) return 'كلمة المرور $_minLength أحرف على الأقل';
+                          if (_mode != _Mode.login) return passwordRuleProblem(input, _minLength);
                           return null;
                         },
                       ),

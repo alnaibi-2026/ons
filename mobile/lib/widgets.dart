@@ -178,9 +178,31 @@ Future<bool> confirmDialog(BuildContext context, String title, String body, {Str
   return result == true;
 }
 
+/// What a new password needs; the server checks the same rules and also refuses easy runs, repeats and common words.
+const passwordRulesHint = 'حرف إنجليزي كبير وصغير ورقم ورمز مثل ! @ #، بدون تسلسل مثل 1234 أو اسمك';
+
+/// The first thing missing from a new password, or null when it meets the rules the app can check.
+String? passwordRuleProblem(String input, int minimum) {
+  if (input.length < minimum) return '${tr('كلمة المرور')} $minimum ${tr(minimum > 10 ? 'حرفًا على الأقل' : 'أحرف على الأقل')}';
+  final missing = <String>[
+    if (!RegExp('[A-Z]').hasMatch(input)) 'حرف إنجليزي كبير',
+    if (!RegExp('[a-z]').hasMatch(input)) 'حرف إنجليزي صغير',
+    if (!RegExp(r'\d').hasMatch(input)) 'رقم',
+    if (!RegExp(r'[!-/:-@\[-`{-~]').hasMatch(input)) 'رمز مثل ! @ #',
+  ];
+  return missing.isEmpty ? null : '${tr('ينقصها:')} ${missing.map(tr).join('، ')}';
+}
+
 class FieldSpec {
   const FieldSpec(this.key, this.label,
-      {this.initial = '', this.number = false, this.lines = 1, this.required = true, this.minLength = 0, this.hint = '', this.secret = false});
+      {this.initial = '',
+      this.number = false,
+      this.lines = 1,
+      this.required = true,
+      this.minLength = 0,
+      this.hint = '',
+      this.secret = false,
+      this.newPassword = false});
 
   final String key;
   final String label;
@@ -193,6 +215,9 @@ class FieldSpec {
 
   /// Hides what is typed, for passwords.
   final bool secret;
+
+  /// A password being chosen: hidden, with the rules shown under it and checked before sending.
+  final bool newPassword;
 }
 
 /// A dialog with text fields. Returns the values, or null when cancelled.
@@ -217,15 +242,24 @@ Future<Map<String, String>?> formDialog(BuildContext context, String title, List
                   padding: const EdgeInsets.only(bottom: 12),
                   child: TextFormField(
                     controller: controllers[field.key],
-                    maxLines: field.secret ? 1 : field.lines,
-                    obscureText: field.secret,
-                    enableSuggestions: !field.secret,
-                    autocorrect: !field.secret,
+                    maxLines: field.secret || field.newPassword ? 1 : field.lines,
+                    obscureText: field.secret || field.newPassword,
+                    enableSuggestions: !field.secret && !field.newPassword,
+                    autocorrect: !field.secret && !field.newPassword,
                     keyboardType: field.number ? const TextInputType.numberWithOptions(decimal: true) : null,
-                    decoration: InputDecoration(labelText: field.label, hintText: field.hint.isEmpty ? null : field.hint),
+                    decoration: InputDecoration(
+                      labelText: field.label,
+                      hintText: field.hint.isEmpty ? null : field.hint,
+                      helperText: field.newPassword ? tr(passwordRulesHint) : null,
+                      helperMaxLines: 3,
+                    ),
                     validator: (value) {
                       final input = (value ?? '').trim();
                       if (field.required && input.isEmpty) return 'هذا الحقل مطلوب';
+                      if (field.newPassword && input.isNotEmpty) {
+                        final problem = passwordRuleProblem(value ?? '', field.minLength);
+                        if (problem != null) return problem;
+                      }
                       if (input.isNotEmpty && input.length < field.minLength) return 'اكتب ${field.minLength} أحرف على الأقل';
                       if (field.number && input.isNotEmpty && double.tryParse(input) == null) return 'أدخل رقمًا صحيحًا';
                       return null;

@@ -23,7 +23,7 @@ function openNewPassword(email, devCode = '') {
       <label class="form-field full"><span>رمز التحقق <b>*</b></span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" /></label>
       <label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${minimum}" maxlength="200" required /></label>
       <label class="form-field"><span>تأكيد كلمة المرور الجديدة <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${minimum}" maxlength="200" required /></label>
-      <p class="help-text form-field full">سيُسجّل خروج حسابك من جميع الأجهزة.</p></div>`,
+      ${passwordRulesNote(minimum)}<p class="help-text form-field full">سيُسجّل خروج حسابك من جميع الأجهزة.</p></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ كلمة المرور', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const password = String(form.get('new_password') || '');
