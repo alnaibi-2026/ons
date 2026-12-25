@@ -28,6 +28,29 @@ export function readServiceAccount(raw) {
 
 const base64url = (value) => Buffer.from(value).toString('base64url');
 
+/**
+ * The web app settings browsers need to get a notification token from Firebase. None of them is secret:
+ * every browser that opens the site receives them. The admin pastes the firebaseConfig block Firebase shows
+ * for the web app, and the Web Push certificate's public key.
+ */
+export function readWebPushConfig(text, vapidKey, projectId) {
+  const source = String(text || '');
+  const pick = (key) => (source.match(new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`)) || [])[1]?.trim() || '';
+  const config = {
+    apiKey: pick('apiKey'), projectId: pick('projectId'), messagingSenderId: pick('messagingSenderId'), appId: pick('appId'),
+    vapidKey: String(vapidKey || '').trim(),
+  };
+  const problems = [];
+  if (!/^AIza[0-9A-Za-z_-]{30,45}$/.test(config.apiKey)) problems.push('apiKey');
+  if (!/^[a-z0-9-]{4,40}$/.test(config.projectId)) problems.push('projectId');
+  if (!/^\d{6,20}$/.test(config.messagingSenderId)) problems.push('messagingSenderId');
+  if (!/^1:\d{6,20}:web:[0-9a-f]{6,40}$/.test(config.appId)) problems.push('appId');
+  if (!/^[A-Za-z0-9_-]{80,100}$/.test(config.vapidKey)) problems.push('vapidKey');
+  if (problems.length) return { problem: problems.includes('appId') && /:android:/.test(source) ? 'android_app' : 'invalid', fields: problems };
+  if (projectId && config.projectId !== projectId) return { problem: 'other_project', fields: ['projectId'] };
+  return { config };
+}
+
 /** Errors that mean the phone's token is gone for good, so it is removed instead of tried again. */
 const STALE_TOKEN = /UNREGISTERED|SENDER_ID_MISMATCH|registration token is not a valid|Requested entity was not found|INVALID_ARGUMENT.*token/i;
 
@@ -72,6 +95,8 @@ export function createFirebasePush({ serviceAccount, fetchImpl = fetch, now = ()
           data: link ? { link } : {},
           android: { priority: 'HIGH', notification: { sound: 'default', default_vibrate_timings: true } },
           apns: { payload: { aps: { sound: 'default' } } },
+          // Browsers: the site's worker shows it and opens the link when it is clicked.
+          webpush: { headers: { Urgency: 'high' }, ...(/^https:\/\//.test(link) ? { fcm_options: { link } } : {}) },
         },
       }),
       signal: AbortSignal.timeout(10_000),

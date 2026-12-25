@@ -440,10 +440,9 @@ const ENGLISH = {
   'لا توجد رسائل.': 'No messages.', 'إعلان جديد': 'New ad', 'العنوان': 'Title', 'الموضع': 'Placement',
   'الفترة': 'Period', 'متوقف': 'Paused', 'متوقفة': 'Paused', 'لا توجد إعلانات.': 'No ads.',
   'تسجيل تحويل': 'Record payout', 'أرصدة أصحاب القاعات': 'Venue owner balances',
-  'إشعارات الهاتف': 'Phone notifications', 'نوع السيارة': 'Car type', 'باقة الزينة': 'Decoration package', 'الربط': 'Connection', 'OneSignal مربوط': 'OneSignal connected', 'إرسال إشعار': 'Send notification',
+  'إشعارات الهاتف': 'Phone notifications', 'نوع السيارة': 'Car type', 'باقة الزينة': 'Decoration package', 'الربط': 'Connection', 'إرسال إشعار': 'Send notification',
   'تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.': 'Notifications reach the mobile app and the browser even when Ons is closed, for everyone who turned them on and has not turned them off.',
   'تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.': 'Booking, approval, rejection, payment and payout notices go out automatically. You can also send one by hand here.',
-  'لربط OneSignal:': 'To connect OneSignal:',
   'Firebase مربوط': 'Firebase connected', 'Firebase غير مربوط: لن تصل إشعارات الجوال': 'Firebase not connected: phone notifications will not arrive',
   'لربط إشعارات الجوال:': 'To connect phone notifications:',
   'الاسم أو الرقم (مثل C-10001) أو البريد أو الهاتف أو الدور': 'Name, number (e.g. C-10001), email, phone or role',
@@ -465,7 +464,18 @@ const ENGLISH = {
   'في Firebase: Project settings ثم Service accounts ثم Generate new private key.': 'In Firebase: Project settings, then Service accounts, then Generate new private key.',
   'أضف في إعدادات الاستضافة المتغير': 'In the hosting settings add the variable', 'وقيمته محتوى الملف كاملًا، ثم أعد تشغيل الموقع.': 'with the whole file as its value, then restart the site.',
   'لا يوجد جوال ولا متصفح مربوط بهذا الحساب. اطلب منه تثبيت آخر نسخة من التطبيق وتسجيل الدخول والسماح بالإشعارات.': 'No phone or browser is linked to this account. Ask them to install the latest app, sign in and allow notifications.',
-  'أنشئ تطبيقًا في OneSignal وفعّل منصة Android (ارفع ملف حساب الخدمة من Firebase) ومنصة Web بنطاق الموقع.': 'Create an app in OneSignal, enable Android (upload the Firebase service account file) and Web with the site domain.',
+  'إشعارات المتصفح': 'Browser notifications', 'مفعّلة في الموقع': 'On for the website',
+  'غير مفعّلة: يظهر زر الإشعارات في التطبيق فقط': 'Off: only the app offers notifications',
+  'تغيير إعدادات المتصفح': 'Change browser settings', 'ربط إشعارات المتصفح': 'Connect browser notifications',
+  'إيقاف إشعارات المتصفح': 'Turn off browser notifications', 'متصفح': 'Browser',
+  'إعدادات تطبيق الويب (firebaseConfig)': 'Web app settings (firebaseConfig)', 'مفتاح Web Push (Key pair)': 'Web Push key (Key pair)',
+  'هذه القيم ليست سرية: يراها كل زائر للموقع. لا تلصق هنا ملف حساب الخدمة.': 'These values are not secret: every visitor\'s browser sees them. Do not paste the service account file here.',
+  'من كان مشتركًا في إشعارات المتصفح سابقًا يحتاج أن يضغط «تفعيل الإشعارات» مرة أخرى.': 'People who subscribed in a browser before need to press “Turn on notifications” again.',
+  'فُعّلت إشعارات المتصفح.': 'Browser notifications are on.', 'المشروع:': 'Project:',
+  'في Firebase افتح Project settings ← General ← Your apps ← Add app ← Web، واكتب اسمًا مثل «أنس ويب» ثم اضغط Register app.': 'In Firebase open Project settings → General → Your apps → Add app → Web, type a name such as “Ons web” and press Register app.',
+  'انسخ كتلة firebaseConfig التي تظهر والصقها في الخانة الأولى، أو انسخها لاحقًا من Your apps ← SDK setup and configuration ← Config.': 'Copy the firebaseConfig block it shows into the first box, or copy it later from Your apps → SDK setup and configuration → Config.',
+  'افتح Project settings ← Cloud Messaging ← Web Push certificates ← Generate key pair، وانسخ المفتاح الظاهر في الخانة الثانية.': 'Open Project settings → Cloud Messaging → Web Push certificates → Generate key pair, and copy the key into the second box.',
+  'إيقاف إشعارات المتصفح؟ يختفي زر الإشعارات من الموقع، وتبقى إشعارات التطبيق.': 'Turn off browser notifications? The website stops offering them; the app keeps its notifications.',
   'يقرأ التطبيق المعرّف من الموقع تلقائيًا، فلا يحتاج إلى نسخة جديدة.': 'The app reads the ID from the site, so it needs no new version.',
   'آخر الإشعارات اليدوية': 'Recent manual notifications', 'الإشعار': 'Notification', 'لم تُرسل إشعارات يدوية بعد.': 'No manual notifications yet.',
   'إرسال إشعار للهاتف': 'Send a phone notification', 'العنوان (حتى 80 حرفًا)': 'Title (up to 80 characters)', 'النص (حتى 300 حرف)': 'Text (up to 300 characters)',
@@ -1809,7 +1819,7 @@ function whatsappTemplateCard(t, w) {
 
 const PUSH_STATUS = { sending: ['جارٍ الإرسال', 'warn'], sent: ['أُرسل', 'ok'], failed: ['تعذر الإرسال', 'bad'] };
 
-/** Phone notifications: Firebase for the app, OneSignal for website browsers. They arrive even when Ons is closed. */
+/** Phone and browser notifications, both sent by Firebase. They arrive even when Ons is closed. */
 function push() {
   const p = state.data.pushAdmin || {};
   const rows = (p.broadcasts || []).map((b) => {
@@ -1821,7 +1831,11 @@ function push() {
     ? `<p>${p.firebase ? pill('Firebase مربوط', 'ok') : pill('Firebase غير مربوط: لن تصل إشعارات الجوال', 'warn')} تصل الإشعارات إلى تطبيق الجوال والمتصفح حتى لو كان التطبيق مغلقًا، لمن فعّلها ولم يوقفها من حسابه.</p>
       <p>تُرسل تلقائيًا إشعارات الحجز والموافقة والرفض والدفع والتحويلات. ويمكنك هنا إرسال إشعار يدوي.</p>
       <p>${btn('إرسال إشعار', 'push-broadcast', {}, 'primary')} ${btn('فحص أجهزة حساب', 'push-devices')}</p>
-      <p class="list-note"><span>إذا لم يصل إشعار لشخص، افحص أجهزة حسابه: يجب أن يظهر له جوال أو متصفح «مشترك».</span></p>`
+      <p class="list-note"><span>إذا لم يصل إشعار لشخص، افحص أجهزة حسابه: يجب أن يظهر له جوال أو متصفح «مشترك».</span></p>
+      <h3>إشعارات المتصفح</h3>
+      <p>${p.web ? pill('مفعّلة في الموقع', 'ok') : pill('غير مفعّلة: يظهر زر الإشعارات في التطبيق فقط', 'warn')}</p>
+      <p>${btn(p.web ? 'تغيير إعدادات المتصفح' : 'ربط إشعارات المتصفح', 'push-web-config', {}, p.web ? '' : 'primary')}
+        ${p.web ? btn('إيقاف إشعارات المتصفح', 'push-web-off', {}, 'danger') : ''}</p>`
     : `<p>${pill('غير مربوط', 'warn')} لربط إشعارات الجوال:</p>
       <ol><li>في Firebase: Project settings ثم Service accounts ثم Generate new private key.</li>
       <li>أضف في إعدادات الاستضافة المتغير <bdi>FIREBASE_SERVICE_ACCOUNT</bdi> وقيمته محتوى الملف كاملًا، ثم أعد تشغيل الموقع.</li></ol>`;
@@ -1829,7 +1843,29 @@ function push() {
     ${panel('آخر الإشعارات اليدوية', table(['الوقت', 'الإشعار', 'إلى', 'المستلمون', 'الحالة'], rows, 'لم تُرسل إشعارات يدوية بعد.'))}`;
 }
 
-const PUSH_DEVICE_TYPES = { AndroidPush: 'جوال أندرويد', iOSPush: 'آيفون', ChromePush: 'متصفح Chrome', FirefoxPush: 'متصفح Firefox', SafariPush: 'متصفح Safari', SafariLegacyPush: 'متصفح Safari', Email: 'بريد', SMS: 'رسائل نصية' };
+const PUSH_DEVICE_TYPES = { AndroidPush: 'جوال أندرويد', iOSPush: 'آيفون', WebPush: 'متصفح' };
+
+/** The web app settings and Web Push key from Firebase; both are public, so pasting them here is safe. */
+function pushWebConfigDialog() {
+  const project = state.data.pushAdmin?.project || '';
+  openDialog({
+    title: 'ربط إشعارات المتصفح',
+    submit: 'حفظ',
+    body: `<p>المشروع: <bdi>${h(project)}</bdi></p>
+      <ol class="steps"><li>في Firebase افتح Project settings ← General ← Your apps ← Add app ← Web، واكتب اسمًا مثل «أنس ويب» ثم اضغط Register app.</li>
+        <li>انسخ كتلة firebaseConfig التي تظهر والصقها في الخانة الأولى، أو انسخها لاحقًا من Your apps ← SDK setup and configuration ← Config.</li>
+        <li>افتح Project settings ← Cloud Messaging ← Web Push certificates ← Generate key pair، وانسخ المفتاح الظاهر في الخانة الثانية.</li></ol>
+      ${field({ name: 'config', label: 'إعدادات تطبيق الويب (firebaseConfig)', type: 'textarea', rows: 7, required: true, placeholder: 'apiKey: "AIza…", projectId: "…", messagingSenderId: "…", appId: "1:…:web:…"' })}
+      ${field({ name: 'vapid_key', label: 'مفتاح Web Push (Key pair)', required: true })}
+      <p class="list-note"><span>هذه القيم ليست سرية: يراها كل زائر للموقع. لا تلصق هنا ملف حساب الخدمة.</span></p>
+      <p class="list-note"><span>من كان مشتركًا في إشعارات المتصفح سابقًا يحتاج أن يضغط «تفعيل الإشعارات» مرة أخرى.</span></p>`,
+    onOpen: (form) => { for (const input of form.querySelectorAll('[name="config"],[name="vapid_key"]')) input.dir = 'ltr'; },
+    onSubmit: async (form) => {
+      await api('/api/admin/push/web-config', { method: 'PUT', body: { config: String(form.get('config') || ''), vapid_key: String(form.get('vapid_key') || '').trim() } });
+      toast('فُعّلت إشعارات المتصفح.');
+    },
+  });
+}
 
 function pushDevicesDialog() {
   const people = (state.data.users || []).filter((u) => u.active);
@@ -4213,6 +4249,9 @@ const handlers = {
   'whatsapp-broadcast': ({ id }) => whatsappBroadcastDialog(id),
   'push-broadcast': () => pushBroadcastDialog(),
   'push-devices': () => pushDevicesDialog(),
+  'push-web-config': () => pushWebConfigDialog(),
+  'push-web-off': () => confirmDialog('إيقاف إشعارات المتصفح؟ يختفي زر الإشعارات من الموقع، وتبقى إشعارات التطبيق.', () =>
+    api('/api/admin/push/web-config', { method: 'DELETE' }), 'إيقاف'),
   'whatsapp-disconnect': () => confirmDialog('إلغاء ربط رقم واتساب؟ تتوقف كل رسائل واتساب، وتُرسل طلبات التقييم بالبريد فقط.', () => api('/api/admin/whatsapp', { method: 'DELETE', body: {} }), 'إلغاء الربط'),
   'edit-ad': ({ id }) => adDialog(id),
   'delete-ad': ({ id }) => confirmDialog('حذف هذا الإعلان؟', () => api(`/api/ads/${id}`, { method: 'DELETE', body: {} }), 'حذف'),

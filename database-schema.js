@@ -610,18 +610,34 @@ export function createSchema(db) {
     PRIMARY KEY (user_id, role),
     UNIQUE (role, number)
   )`);
-  // Phones registered with Firebase Cloud Messaging: one row per app installation.
-  db.exec(`CREATE TABLE IF NOT EXISTS push_devices(
+  // Phones and browsers registered with Firebase Cloud Messaging: one row per app installation or browser.
+  const pushDevicesTable = (name) => `CREATE TABLE IF NOT EXISTS ${name}(
     token TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    platform TEXT NOT NULL DEFAULT 'android' CHECK (platform IN ('android','ios')),
+    platform TEXT NOT NULL DEFAULT 'android' CHECK (platform IN ('android','ios','web')),
     device TEXT NOT NULL DEFAULT '',
     app_version TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
     last_sent_at TEXT,
     last_error TEXT NOT NULL DEFAULT ''
-  )`);
+  )`;
+  db.exec(pushDevicesTable('push_devices'));
+  // Databases from before browsers used Firebase allow only phones: rebuild the table, keeping every phone.
+  if (!/'web'/.test(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='push_devices'").get().sql)) {
+    db.exec('BEGIN');
+    try {
+      db.exec(pushDevicesTable('push_devices_next'));
+      db.exec(`INSERT INTO push_devices_next(token,user_id,platform,device,app_version,created_at,last_seen_at,last_sent_at,last_error)
+        SELECT token,user_id,platform,device,app_version,created_at,last_seen_at,last_sent_at,last_error FROM push_devices`);
+      db.exec('DROP TABLE push_devices');
+      db.exec('ALTER TABLE push_devices_next RENAME TO push_devices');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   db.exec('CREATE INDEX IF NOT EXISTS push_devices_user ON push_devices(user_id)');
   if (!userColumnNames.has('phone')) {
     db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");

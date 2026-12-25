@@ -258,7 +258,7 @@ test('guest favorites persist on the device and stay separate from account favor
     render = () => {};
     toast = () => {};
     venueCard = () => '';
-    syncOneSignalIdentity = () => {};
+    syncBrowserPush = () => {};
     api = async () => ({ venues: [{ id: 'venue-1', status: 'active' }], favorites: [], bookings: [] });
   `, context);
 
@@ -283,7 +283,7 @@ test('guest account-only actions explain their limitation without a registration
   vm.runInContext(`
     state.user = { id: null, role: 'customer', is_guest: true };
     state.data = { notifications: [] };
-    state.oneSignalConfigured = true;
+    state.webPushConfigured = true;
     openDialog = (options) => { globalThis.guestDialog = options; };
   `, context);
   for (const action of ['openProfileEditor()', 'openChangePassword()', 'openContactForm()']) {

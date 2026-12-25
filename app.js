@@ -22,7 +22,7 @@ const state = {
   ownerRoleAvailable: false,
   providerApplication: null,
   providerRoleAvailable: false,
-  oneSignalConfigured: false,
+  webPushConfigured: false,
   demoAccountsEnabled: true,
   demoProviderEnabled: false,
   phoneLoginEnabled: false,
@@ -176,8 +176,7 @@ const allPages = {
 let activeDialog = null;
 let requestInFlight = false;
 let ownerBookingsSearchTimer = null;
-let oneSignalClient = null;
-let oneSignalInitialization = null;
+let publicConfigLoad = null;
 
 function h(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -428,7 +427,7 @@ async function loadData({ keepPage = true, data } = {}) {
   if (state.user.role === 'owner' && state.page === 'owner-calendar') await loadOwnerCalendar();
   if (state.user.role === 'owner' && state.page === 'owner-bookings') await loadOwnerBookings();
   render();
-  syncOneSignalIdentity(state.user.id);
+  syncBrowserPush();
   void openPendingApplication();
 }
 
@@ -2137,7 +2136,7 @@ function renderCustomerSettings() {
     <section class="settings-grid"><article class="panel settings-panel"><h2>الحساب</h2>
       <button class="settings-row" data-action="edit-profile"><span><strong>المعلومات الشخصية</strong><small>تعديل الاسم المرتبط بحسابك</small></span><b>←</b></button>
       ${state.whatsappCodes && !state.user.is_guest ? `<button class="settings-row" data-action="verify-phone"><span><strong>رقم الهاتف</strong><small>${state.user.phone ? `<bdi dir="ltr">${h(state.user.phone)}</bdi> · ${state.user.phone_verified ? 'موثّق · اضغط لتغييره' : 'غير موثّق · اضغط لتوثيقه برمز واتساب'}` : 'أضف رقمك ووثّقه برمز واتساب'}</small></span><b>←</b></button>` : ''}
-      ${state.oneSignalConfigured && !state.user.is_guest ? `<button class="settings-row" data-action="${state.user.push_enabled === false ? 'enable-push' : 'disable-push'}"><span><strong>إشعارات الهاتف والمتصفح</strong><small>${state.user.push_enabled === false ? 'متوقفة · اضغط للتفعيل' : 'مفعّلة للحجوزات والموافقات والدفع · اضغط للإيقاف'}</small></span><b>←</b></button>` : ''}
+      ${state.webPushConfigured && !state.user.is_guest ? `<button class="settings-row" data-action="${state.user.push_enabled === false ? 'enable-push' : 'disable-push'}"><span><strong>إشعارات الهاتف والمتصفح</strong><small>${state.user.push_enabled === false ? 'متوقفة · اضغط للتفعيل' : 'مفعّلة للحجوزات والموافقات والدفع · اضغط للإيقاف'}</small></span><b>←</b></button>` : ''}
       <button class="settings-row" data-action="change-password"><span><strong><span class="settings-row-key-icon">${icon('key')}</span>تغيير كلمة المرور</strong><small>حدّث كلمة المرور لحماية حسابك.</small></span><b>←</b></button>
       ${state.user.role === 'provider' ? `<button class="settings-row" data-action="payout-account"><span><strong>الحساب البنكي لاستلام المستحقات</strong><small>${state.data.payoutAccountRequest ? 'تغيير الحساب بانتظار موافقة الإدارة' : state.data.payoutAccount ? `${h(state.data.payoutAccount.bank_name)} · ${h(state.data.payoutAccount.account_number)}` : 'يظهر بعد قبول طلب مقدم الخدمة'}</small></span><b>←</b></button>` : ''}
       ${state.user.is_guest || state.user.role !== 'customer' ? '' : `<button class="settings-row" data-action="refund-account"><span><strong>حساب استرداد المبالغ</strong><small>${state.data.refundAccount ? `${h(state.data.refundAccount.bank_name)} · ${h(state.data.refundAccount.account_number)}` : 'أضف حسابك البنكي لاستلام المبالغ المستردة'}</small></span><b>←</b></button>`}
@@ -3959,7 +3958,7 @@ function editMarket(market) {
 
 function openNotifications() {
   const notifications = state.data.notifications;
-  const pushSetup = state.oneSignalConfigured && !state.user.is_guest
+  const pushSetup = state.webPushConfigured && !state.user.is_guest
     ? state.user.push_enabled === false
       ? '<p class="help-text">أوقفت إشعارات الهاتف والمتصفح. فعّلها لتصلك تحديثات الحجز والدفع حتى عند إغلاق الصفحة.</p><button class="button button-primary button-small" type="button" data-action="enable-push">تفعيل الإشعارات</button>'
       : '<p class="help-text">فعّل إشعارات المتصفح لتصلك تحديثات أنس حتى عند إغلاق الصفحة.</p><button class="button button-primary button-small" type="button" data-action="enable-push">تفعيل إشعارات المتصفح</button> <button class="button button-soft button-small" type="button" data-action="disable-push">إيقاف الإشعارات</button>'
@@ -4710,13 +4709,13 @@ async function handleVenueAction(button) {
         leaveGuestMode();
         break;
       }
+      await forgetBrowserPush();
       await api('/api/auth/logout', { method: 'POST', body: {} });
       state.user = null;
       state.data = null;
       state.csrf = '';
       state.comparisonUserId = '';
       state.authMode = 'login';
-      syncOneSignalIdentity(null);
       render();
       toast('تم تسجيل الخروج.');
       break;
@@ -4997,7 +4996,7 @@ async function bootstrap() {
 }
 
 async function openSession(allowGuest) {
-  void initializeOneSignal().catch((error) => console.error('OneSignal initialization failed:', error));
+  void loadPublicConfig().catch((error) => console.error('Platform settings could not be loaded:', error));
   try {
     if (sessionStorage.getItem('riwaq.guest') === '1') {
       await startDemoLogin('customer');
@@ -5020,11 +5019,12 @@ async function openSession(allowGuest) {
   }
 }
 
-async function initializeOneSignal() {
-  if (oneSignalInitialization) return oneSignalInitialization;
-  oneSignalInitialization = (async () => {
+/** The platform's public settings, loaded once per page. */
+async function loadPublicConfig() {
+  if (publicConfigLoad) return publicConfigLoad;
+  publicConfigLoad = (async () => {
     const response = await fetch('/api/public-config');
-    if (!response.ok) throw new Error('تعذر تحميل إعدادات إشعارات المتصفح.');
+    if (!response.ok) throw new Error('تعذر تحميل إعدادات المنصة.');
     const config = await response.json();
     const maintenanceChanged = state.maintenanceMode !== Boolean(config.maintenanceMode);
     state.maintenanceMode = Boolean(config.maintenanceMode);
@@ -5051,7 +5051,7 @@ async function initializeOneSignal() {
       document.querySelectorAll('#app-language, #app-language-auth').forEach((select) => { select.value = config.defaultLanguage; });
     }
     if (maintenanceChanged || (nameChanged && !state.user)) render();
-    state.oneSignalConfigured = Boolean(config.oneSignalAppId);
+    state.webPushConfigured = Boolean(config.webPush);
     state.demoAccountsEnabled = Boolean(config.demoAccountsEnabled);
     const phoneSettings = [Boolean(config.phoneSignup), Boolean(config.phoneVerificationRequired), Boolean(config.whatsappCodes)];
     const phoneChanged = phoneSettings.join() !== [state.phoneLoginEnabled, state.phoneRequired, state.whatsappCodes].join();
@@ -5065,63 +5065,63 @@ async function initializeOneSignal() {
       state.demoProviderEnabled = demoProviderEnabled;
       if (!state.user && !state.data) render();
     }
-    if (!state.oneSignalConfigured) return null;
-
-    return new Promise((resolve, reject) => {
-      window.OneSignalDeferred = window.OneSignalDeferred || [];
-      window.OneSignalDeferred.push(async (OneSignal) => {
-        try {
-          await OneSignal.init({
-            appId: config.oneSignalAppId,
-            requiresUserPrivacyConsent: true,
-            allowLocalhostAsSecureOrigin: ['localhost', '127.0.0.1'].includes(location.hostname),
-          });
-          if (localStorage.getItem('riwaq.onesignal.consent') === 'true') {
-            await OneSignal.setConsentGiven(true);
-          }
-          oneSignalClient = OneSignal;
-          resolve(OneSignal);
-        } catch (error) {
-          reject(error);
-        }
-      });
-
-      if (!document.querySelector('script[data-onesignal-sdk]')) {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
-        script.defer = true;
-        script.dataset.onesignalSdk = 'true';
-        script.onerror = () => reject(new Error('تعذر تحميل OneSignal. تحقق من اتصال الإنترنت.'));
-        document.head.append(script);
-      }
-    });
+    return config;
   })();
-  return oneSignalInitialization;
+  return publicConfigLoad;
 }
 
-function syncOneSignalIdentity(userId) {
-  void initializeOneSignal().then(async (OneSignal) => {
-    if (!OneSignal || localStorage.getItem('riwaq.onesignal.consent') !== 'true') return;
-    if (userId) {
-      await OneSignal.login(userId);
-      await OneSignal.User.setLanguage(appLanguage());
-    }
-    else await OneSignal.logout();
-  }).catch((error) => console.error('OneSignal identity sync failed:', error));
+const WEB_PUSH_TOKEN = 'ons.push.token';
+const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.14.1';
+
+/** A notification token for this browser, from Firebase, or null when the browser cannot get one. */
+async function browserPushToken(webPush) {
+  if (!webPush || !('serviceWorker' in navigator) || !('Notification' in window) || !('PushManager' in window)) return null;
+  const registration = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
+  const [{ initializeApp, getApps }, { getMessaging, getToken }] = await Promise.all([
+    import(`${FIREBASE_SDK}/firebase-app.js`),
+    import(`${FIREBASE_SDK}/firebase-messaging.js`),
+  ]);
+  const { vapidKey, ...options } = webPush;
+  const app = getApps()[0] || initializeApp(options);
+  return getToken(getMessaging(app), { vapidKey, serviceWorkerRegistration: registration });
+}
+
+/** Tells the server which account this browser's notifications belong to. */
+async function registerBrowserPush(token) {
+  await api('/api/account/push/devices', {
+    method: 'POST',
+    body: { token, platform: 'web', device: navigator.userAgentData?.brands?.at(-1)?.brand || navigator.platform || 'متصفح' },
+  });
+  localStorage.setItem(WEB_PUSH_TOKEN, token);
+}
+
+/** After sign-in: a browser that already allowed notifications keeps getting them for the new account. */
+function syncBrowserPush() {
+  void loadPublicConfig().then(async (config) => {
+    if (!state.user || state.user.is_guest || !config?.webPush || Notification?.permission !== 'granted') return;
+    if (state.user.push_enabled === false) return;
+    const token = await browserPushToken(config.webPush);
+    if (token) await registerBrowserPush(token);
+  }).catch((error) => console.error('Browser notifications could not be renewed:', error));
+}
+
+/** Before sign-out, so the next person on this browser does not get this account's notifications. */
+async function forgetBrowserPush() {
+  const token = localStorage.getItem(WEB_PUSH_TOKEN);
+  if (!token) return;
+  localStorage.removeItem(WEB_PUSH_TOKEN);
+  await api('/api/account/push/devices', { method: 'DELETE', body: { token } }).catch(() => null);
 }
 
 async function enablePushNotifications() {
-  const OneSignal = await initializeOneSignal();
-  if (!OneSignal || !state.user) throw new Error('إعداد إشعارات OneSignal غير مكتمل أو انتهت الجلسة.');
-  await OneSignal.setConsentGiven(true);
-  localStorage.setItem('riwaq.onesignal.consent', 'true');
-  await OneSignal.login(state.user.id);
-  await OneSignal.User.setLanguage(appLanguage());
-  await OneSignal.Notifications.requestPermission();
-  if (!OneSignal.Notifications.permission) {
-    throw new Error('لم يُسمح بإشعارات المتصفح. راجع إذن الإشعارات في إعدادات المتصفح.');
-  }
-  await OneSignal.User.PushSubscription.optIn();
+  const config = await loadPublicConfig();
+  if (!config?.webPush || !state.user) throw new Error('إشعارات المتصفح غير مفعّلة في المنصة حاليًا، أو انتهت الجلسة.');
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) throw new Error('هذا المتصفح لا يدعم الإشعارات. جرّب Chrome أو Edge أو Firefox، أو ثبّت تطبيق أنس.');
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('لم يُسمح بإشعارات المتصفح. راجع إذن الإشعارات في إعدادات المتصفح.');
+  const token = await browserPushToken(config.webPush);
+  if (!token) throw new Error('تعذر تجهيز الإشعارات في هذا المتصفح. حدّث الصفحة وحاول مرة أخرى.');
+  await registerBrowserPush(token);
   await api('/api/account/push', { method: 'PUT', body: { enabled: true } });
   state.user.push_enabled = true;
   toast('تم تفعيل إشعارات المتصفح.');
@@ -5132,8 +5132,6 @@ async function enablePushNotifications() {
 async function disablePushNotifications() {
   await api('/api/account/push', { method: 'PUT', body: { enabled: false } });
   state.user.push_enabled = false;
-  const OneSignal = await initializeOneSignal().catch(() => null);
-  if (OneSignal && localStorage.getItem('riwaq.onesignal.consent') === 'true') await OneSignal.User.PushSubscription.optOut();
   toast('أُوقفت الإشعارات خارج الموقع. تبقى ظاهرة في صفحة الإشعارات.');
   render();
 }
@@ -5439,7 +5437,6 @@ document.addEventListener('change', (event) => {
     saveCustomerPreference('language', event.target.value);
     render();
     toast('حُفظ تفضيل اللغة.');
-    if (state.user) syncOneSignalIdentity(state.user.id);
   }
   if (event.target.matches('#customer-country')) {
     saveCustomerPreference('market', event.target.value);

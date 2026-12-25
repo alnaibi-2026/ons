@@ -31,7 +31,7 @@ import { createAdminTwoFactor, ensureAdminTwoFactorSchema } from './admin-two-fa
 import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } from './owner-packages.js';
 import { createTestData, SAMPLE_IMAGES } from './test-data.js';
 import { AUDIENCES as PUSH_AUDIENCES, createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
-import { createFirebasePush } from './firebase-push.js';
+import { createFirebasePush, readWebPushConfig } from './firebase-push.js';
 
 export { HttpError };
 
@@ -1890,6 +1890,7 @@ function renderStaticFile(res, pathname, host = '', versioned = false) {
     '/ons-logo-transparent.png': ['ons-logo-transparent.png', 'image/png'],
     ...Object.fromEntries(SAMPLE_IMAGES.map((name) => [`/samples/${name}`, [`samples/${name}`, 'image/jpeg']])),
     '/OneSignalSDKWorker.js': ['OneSignalSDKWorker.js', 'application/javascript; charset=utf-8'],
+    '/push-sw.js': ['push-sw.js', 'application/javascript; charset=utf-8'],
   };
   // With RIWAQ_ADMIN_HOST set, the panel lives only on that host (served at "/");
   // without it, it is served at /admin on the main host.
@@ -1910,7 +1911,7 @@ function renderStaticFile(res, pathname, host = '', versioned = false) {
     // browsers may keep a versioned copy for good instead of asking again on every page.
     if (versioned && /^text\/(javascript|css)/.test(file[1])) headers['Cache-Control'] = 'public, max-age=31536000, immutable';
     if (file[1].startsWith('image/')) headers['Cache-Control'] = 'public, max-age=86400';
-    if (pathname === '/OneSignalSDKWorker.js') headers['Service-Worker-Allowed'] = '/';
+    if (/^\/(push-sw|OneSignalSDKWorker)\.js$/.test(pathname)) headers['Service-Worker-Allowed'] = '/';
     res.writeHead(200, headers);
     res.end(contents);
   }).catch((error) => {
@@ -1954,12 +1955,7 @@ export async function createRiwaqApp({
     messagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID || '',
   },
   twilioFetch = fetch,
-  oneSignalConfig = {
-    appId: process.env.ONESIGNAL_APP_ID || '',
-    apiKey: process.env.ONESIGNAL_REST_API_KEY || '',
-    publicUrl: process.env.RIWAQ_PUBLIC_URL || '',
-  },
-  oneSignalFetch = fetch,
+  publicUrl = process.env.RIWAQ_PUBLIC_URL || '',
   firebaseServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT || '',
   firebaseFetch = fetch,
   emailSender = process.env.NODE_ENV === 'production' ? sendEmail : null,
@@ -2036,17 +2032,16 @@ export async function createRiwaqApp({
   const adminTwoFactor = createAdminTwoFactor(db, adminTwoFactorKey, HttpError, clock);
   const loginAttempts = new Map();
   const twoFactorAttempts = new Map();
-  const oneSignalAppId = String(oneSignalConfig.appId || '').trim();
-  const oneSignalApiKey = String(oneSignalConfig.apiKey || '').trim();
-  const oneSignalEnabled = Boolean(oneSignalApiKey)
-    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(oneSignalAppId);
-  if ((oneSignalAppId || oneSignalApiKey) && !oneSignalEnabled) {
-    log('OneSignal push disabled: set a valid ONESIGNAL_APP_ID and ONESIGNAL_REST_API_KEY.');
-  }
-  // Phones get notifications straight from Firebase; OneSignal is kept only for website browsers.
+  // Phones and browsers get notifications straight from Firebase, with no third party in between.
   const firebase = createFirebasePush({ serviceAccount: firebaseServiceAccount, fetchImpl: firebaseFetch, now: () => clock().getTime(), log });
-  const pushConfigured = firebase.enabled || oneSignalEnabled;
-  const NO_DEVICE = 'لا يوجد جوال مشترك في الإشعارات لهذا الحساب: يجب أن يثبّت المستخدم آخر نسخة من التطبيق ويسجّل الدخول ويسمح بالإشعارات.';
+  const pushConfigured = firebase.enabled;
+  /** What browsers need to get a notification token: set by the admin, and only once Firebase can send. */
+  const webPushConfig = () => {
+    if (!firebase.enabled) return null;
+    const row = db.prepare("SELECT value FROM platform_settings WHERE key='firebase_web'").get();
+    try { return row ? JSON.parse(row.value) : null; } catch { return null; }
+  };
+  const NO_DEVICE = 'لا يوجد جهاز مشترك في الإشعارات لهذا الحساب: يجب أن يسجّل المستخدم الدخول في التطبيق أو الموقع ويسمح بالإشعارات.';
   const deliverVerificationCode = verificationCodeSender || (async ({ channel, identifier, code, purpose }) => {
     // Phone codes go on WhatsApp, from the number connected in the admin panel.
     if (channel === 'phone') return whatsapp.sendCode(identifier, code);
@@ -2061,37 +2056,13 @@ export async function createRiwaqApp({
     return sendEmailOtp({ identifier, code, purpose, fetchImpl: globalThis.fetch });
   });
 
-  /** OneSignal refuses a message without English text, so the Arabic text stands in for it. */
-  async function sendOneSignalPush(userIds, title, detail) {
-    const body = {
-      app_id: oneSignalAppId,
-      include_aliases: { external_id: Array.isArray(userIds) ? userIds : [userIds] },
-      target_channel: 'push',
-      headings: { ar: title, en: title },
-      contents: { ar: detail, en: detail },
-    };
-    // A web link only for browsers: on a phone, tapping the notification opens the app.
-    if (oneSignalConfig.publicUrl) body.web_url = oneSignalConfig.publicUrl;
-    const response = await oneSignalFetch('https://api.onesignal.com/notifications', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Key ${oneSignalApiKey}` },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const result = typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
-    if (!response.ok) throw new Error(oneSignalProblem(result) || `OneSignal returned HTTP ${response.status}.`);
-    // OneSignal answers 200 with no notification id when none of the accounts has a subscribed device.
-    if (!result.id && result.errors) throw new Error(oneSignalProblem(result));
-    return result;
-  }
-
   /**
-   * Sends one phone notification to every phone (Firebase) and browser (OneSignal) of these accounts.
-   * Phones whose app was removed are forgotten; other failures are kept on the device for the administrator.
+   * Sends one notification to every phone and browser of these accounts, through Firebase.
+   * Devices whose app or permission was removed are forgotten; other failures are kept on the device for the administrator.
    */
   async function deliverPush(userIds, title, detail) {
     const ids = [...new Set((Array.isArray(userIds) ? userIds : [userIds]).map(String))];
-    const outcome = { phones: 0, delivered: 0, browsers: false, problems: [] };
+    const outcome = { phones: 0, delivered: 0, problems: [] };
     if (firebase.enabled && ids.length) {
       const tokens = [];
       for (let index = 0; index < ids.length; index += 500) {
@@ -2101,7 +2072,7 @@ export async function createRiwaqApp({
       }
       outcome.phones = tokens.length;
       try {
-        const results = await firebase.send(tokens, title, detail, { link: oneSignalConfig.publicUrl || '' });
+        const results = await firebase.send(tokens, title, detail, { link: publicUrl || '' });
         const at = getNow().toISOString();
         for (const result of results) {
           if (result.ok) {
@@ -2118,44 +2089,7 @@ export async function createRiwaqApp({
         outcome.problems.push(error.message);
       }
     }
-    if (oneSignalEnabled && ids.length) {
-      try {
-        await sendOneSignalPush(ids, title, detail);
-        outcome.browsers = true;
-      } catch (error) {
-        if (!firebase.enabled) outcome.problems.push(error.message);
-      }
-    }
     return outcome;
-  }
-
-  /** OneSignal's reason in words the administrator can act on. */
-  function oneSignalProblem(result) {
-    const errors = result?.errors;
-    if (!errors) return '';
-    const text = JSON.stringify(errors);
-    if (/not subscribed|invalid_aliases|invalid_external_user_ids|invalid_player_ids/i.test(text)) {
-      return 'لا يوجد جهاز مشترك في الإشعارات لهذا الحساب: يجب أن يفتح المستخدم التطبيق أو الموقع ويسمح بالإشعارات.';
-    }
-    if (/access denied|api key|authorization|unauthorized/i.test(text)) return 'مفتاح OneSignal غير صحيح. أنشئ مفتاحًا جديدًا وحدّثه في إعدادات الاستضافة.';
-    return (Array.isArray(errors) ? errors.join(' · ') : text).slice(0, 200);
-  }
-
-  /** The phones and browsers OneSignal has for an account, to explain why notifications do or do not arrive. */
-  async function oneSignalDevices(userId) {
-    const response = await oneSignalFetch(`https://api.onesignal.com/apps/${oneSignalAppId}/users/by/external_id/${encodeURIComponent(userId)}`, {
-      headers: { Authorization: `Key ${oneSignalApiKey}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status === 404) return [];
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new HttpError(502, oneSignalProblem(result) || `OneSignal returned HTTP ${response.status}.`, 'onesignal_failed');
-    return (result.subscriptions || []).map((item) => ({
-      type: String(item.type || ''),
-      enabled: item.enabled !== false && Number(item.notification_types ?? 1) > 0,
-      device: [item.device_model, item.device_os].filter(Boolean).join(' · '),
-      app_version: String(item.app_version || ''),
-    }));
   }
 
   function createNotification(dbConnection, userId, title, detail, setting = '', { email = false } = {}) {
@@ -2524,8 +2458,8 @@ export async function createRiwaqApp({
 
     if (method === 'GET' && pathname === '/api/public-config') {
       return jsonResponse(res, 200, {
-        oneSignalAppId: oneSignalEnabled ? oneSignalAppId : '',
         firebasePush: firebase.enabled,
+        webPush: webPushConfig(),
         phoneSignup: phoneSignupOpen(settings),
         phoneVerificationRequired: phoneRequired(settings),
         whatsappCodes: phoneCodesReady(),
@@ -3322,7 +3256,7 @@ export async function createRiwaqApp({
         db.prepare('DELETE FROM push_devices WHERE token=? AND user_id=?').run(token, user.id);
         return jsonResponse(res, 200, { ok: true });
       }
-      const platform = body.platform === 'ios' ? 'ios' : 'android';
+      const platform = ['ios', 'web'].includes(body.platform) ? body.platform : 'android';
       const device = String(body.device || '').replace(/[\u0000-\u001f]/g, '').slice(0, 80);
       const appVersion = String(body.app_version || '').replace(/[^0-9A-Za-z.+-]/g, '').slice(0, 20);
       const at = getNow().toISOString();
@@ -3345,14 +3279,29 @@ export async function createRiwaqApp({
       const target = db.prepare('SELECT id,name,push_enabled FROM users WHERE id=?').get(String(new URL(req.url, 'http://local').searchParams.get('user_id') || ''));
       httpErrorIf(!target, 404, 'الحساب غير موجود.', 'not_found');
       const devices = db.prepare('SELECT platform,device,app_version,last_seen_at,last_sent_at,last_error FROM push_devices WHERE user_id=? ORDER BY last_seen_at DESC').all(target.id)
-        .map((row) => ({ type: row.platform === 'ios' ? 'iOSPush' : 'AndroidPush', enabled: true, device: row.device, app_version: row.app_version,
+        .map((row) => ({ type: { ios: 'iOSPush', web: 'WebPush' }[row.platform] || 'AndroidPush', enabled: true, device: row.device, app_version: row.app_version,
           last_seen_at: row.last_seen_at, last_sent_at: row.last_sent_at, error: row.last_error }));
-      if (oneSignalEnabled) {
-        // Only browsers: OneSignal no longer sends to phones.
-        const browsers = await oneSignalDevices(target.id).catch(() => []);
-        devices.push(...browsers.filter((item) => !['AndroidPush', 'iOSPush'].includes(item.type)));
-      }
       return jsonResponse(res, 200, { name: target.name, push_enabled: target.push_enabled !== 0, devices });
+    }
+
+    // The web app settings browsers use to get a token; they are public, so the admin pastes them here.
+    if (pathname === '/api/admin/push/web-config' && ['PUT', 'DELETE'].includes(method)) {
+      requireRole(user, ['admin']);
+      httpErrorIf(!firebase.enabled, 409, 'أضف إعدادات Firebase في الاستضافة أولًا.', 'push_not_configured');
+      if (method === 'DELETE') {
+        db.prepare("DELETE FROM platform_settings WHERE key='firebase_web'").run();
+        saveAudit(db, user.id, 'إيقاف إشعارات المتصفح');
+        return jsonResponse(res, 200, { web: false });
+      }
+      const body = await readJson(req);
+      const read = readWebPushConfig(body.config, body.vapid_key, firebase.projectId);
+      httpErrorIf(read.problem === 'other_project', 400, `هذه الإعدادات لمشروع Firebase آخر. افتح المشروع ${firebase.projectId} وانسخ إعدادات تطبيق الويب منه.`, 'web_push_other_project');
+      httpErrorIf(read.problem === 'android_app', 400, 'هذه إعدادات تطبيق أندرويد. أضف تطبيق ويب (</>) في Firebase وانسخ إعداداته.', 'web_push_android');
+      httpErrorIf(read.problem, 400, `تحقق مما نسخته: ${read.fields?.map((key) => (key === 'vapidKey' ? 'مفتاح Web Push' : key)).join('، ')}.`, 'web_push_invalid');
+      db.prepare(`INSERT INTO platform_settings(key,value,updated_at) VALUES('firebase_web',?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(JSON.stringify(read.config), getNow().toISOString());
+      saveAudit(db, user.id, 'ربط إشعارات المتصفح بـ Firebase');
+      return jsonResponse(res, 200, { web: true });
     }
 
     if (method === 'POST' && pathname === '/api/admin/push/broadcast') {
@@ -3380,15 +3329,13 @@ export async function createRiwaqApp({
       void (async () => {
         try {
           let delivered = 0;
-          let browsers = false;
           const problems = [];
           for (let index = 0; index < recipients.length; index += 2000) {
             const outcome = await deliverPush(recipients.slice(index, index + 2000).map((item) => item.id), title, message);
             delivered += outcome.delivered;
-            browsers ||= outcome.browsers;
             problems.push(...outcome.problems);
           }
-          if (delivered || browsers) {
+          if (delivered) {
             db.prepare("UPDATE push_broadcasts SET status='sent',delivered=?,error=? WHERE id=?").run(delivered, String(problems[0] || '').slice(0, 200), id);
           } else {
             db.prepare("UPDATE push_broadcasts SET status='failed',delivered=0,error=? WHERE id=?").run(String(problems[0] || NO_DEVICE).slice(0, 200), id);
@@ -3484,6 +3431,8 @@ export async function createRiwaqApp({
         pushAdmin: user.role === 'admin' ? {
           configured: pushConfigured,
           firebase: firebase.enabled,
+          project: firebase.projectId,
+          web: Boolean(webPushConfig()),
           audiences: Object.fromEntries(Object.keys(PUSH_AUDIENCES).map((key) => [key, pushAudience(key).length])),
           broadcasts: db.prepare('SELECT id,title,message,audience,recipients,delivered,status,error,created_at FROM push_broadcasts ORDER BY created_at DESC,rowid DESC LIMIT 20').all(),
         } : undefined,
@@ -6088,7 +6037,7 @@ export async function createRiwaqApp({
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.onesignal.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://api.onesignal.com https://*.onesignal.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://fcm.googleapis.com; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     const productionMode = process.env.NODE_ENV === 'production';
     if (productionMode) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     if (restoring) {

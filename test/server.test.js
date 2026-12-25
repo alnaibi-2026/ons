@@ -1355,56 +1355,6 @@ test('phone OTP is refused without a WhatsApp number, without sending an SMS or 
   assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM verification_codes').get().count, 0);
 });
 
-test('OneSignal sends new in-app notifications to the intended external user ID', async (t) => {
-  const appId = '123e4567-e89b-12d3-a456-426614174000';
-  const apiKey = 'test-onesignal-rest-key';
-  let pushRequest;
-  let resolvePush;
-  const pushSent = new Promise((resolve) => { resolvePush = resolve; });
-  const fixture = await createFixture({
-    oneSignalConfig: { appId, apiKey, publicUrl: 'http://127.0.0.1:4173' },
-    oneSignalFetch: async (url, options) => {
-      pushRequest = { url, options };
-      resolvePush();
-      return { ok: true, status: 200 };
-    },
-  });
-  t.after(fixture.close);
-
-  const publicConfig = await fetch(`${fixture.baseUrl}/api/public-config`).then((response) => response.json());
-  assert.equal(publicConfig.oneSignalAppId, appId);
-  assert.equal(JSON.stringify(publicConfig).includes(apiKey), false);
-  const workerResponse = await fetch(`${fixture.baseUrl}/OneSignalSDKWorker.js`);
-  assert.equal(workerResponse.status, 200);
-  assert.match(workerResponse.headers.get('content-type'), /javascript/);
-  assert.match(await workerResponse.text(), /cdn\.onesignal\.com\/sdks\/web\/v16\/OneSignalSDK\.sw\.js/);
-  assert.match(workerResponse.headers.get('content-security-policy'), /cdn\.onesignal\.com/);
-
-  const customer = fixture.client();
-  const registered = await customer.request('/api/auth/register', {
-    method: 'POST',
-    body: { name: 'سارة', email: 'push-customer@example.test', password: 'a-private-passphrase-27', role: 'customer' },
-  });
-  assert.equal(registered.status, 201);
-  const adminId = fixture.db.prepare('SELECT id FROM users WHERE email=?').get(ADMIN_EMAIL).id;
-  assert.equal((await customer.request('/api/contact', {
-    method: 'POST',
-    body: { message: 'أحتاج إلى مساعدة بخصوص الحجز.' },
-  })).status, 201);
-  await pushSent;
-
-  assert.equal(pushRequest.url, 'https://api.onesignal.com/notifications');
-  assert.equal(pushRequest.options.headers.Authorization, `Key ${apiKey}`);
-  const payload = JSON.parse(pushRequest.options.body);
-  assert.equal(payload.app_id, appId);
-  assert.deepEqual(payload.include_aliases, { external_id: [adminId] });
-  assert.equal(payload.target_channel, 'push');
-  assert.equal(payload.web_url, 'http://127.0.0.1:4173', 'a phone opens the app, only browsers open the site');
-  assert.equal(payload.url, undefined);
-  assert.equal(payload.headings.ar, 'رسالة تواصل جديدة');
-  assert.match(payload.contents.ar, /سارة$/);
-});
-
 test('password minimum setting accepts 8 characters and rejects invalid ranges', async (t) => {
   const fixture = await createFixture();
   t.after(fixture.close);

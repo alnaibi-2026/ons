@@ -966,35 +966,51 @@ test('a provider\'s new payout account waits for the administrator, who can also
   assert.equal((await provider.request(`/api/admin/provider-payout-account/${provider.id}`, account, 'PUT')).status, 403);
 });
 
+/** A Firebase project for tests: every message it is asked to send is kept in `sent`. */
+function fakeFirebase(sent) {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const key = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  return {
+    firebaseServiceAccount: JSON.stringify({ type: 'service_account', project_id: 'ons-test', client_email: 'push@ons-test.iam.gserviceaccount.com', private_key: key }),
+    firebaseFetch: async (url, request) => {
+      if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'google-access', expires_in: 3600 });
+      sent.push(JSON.parse(request.body).message);
+      return Response.json({ name: 'projects/ons-test/messages/1' });
+    },
+  };
+}
+/** Each test device token names its account, so a sent message shows who it reached. */
+const deviceToken = (id) => `tok_${id}_${'x'.repeat(30)}`;
+const tokenOwner = (token) => token.slice(4, token.lastIndexOf('_'));
+
 test('phone notifications reach only accounts that keep them on, and the administrator can send one to a group', async (t) => {
   const pushes = [];
-  const f = await setup(t, {
-    oneSignalConfig: { appId: '12345678-1234-1234-1234-123456789abc', apiKey: 'onesignal-test-key' },
-    oneSignalFetch: async (url, request) => { pushes.push(JSON.parse(request.body)); return new Response('{}', { status: 200 }); },
-  });
+  const f = await setup(t, fakeFirebase(pushes));
   const customer = await f.register('customer@example.test', 'customer');
   const quiet = await f.register('quiet@example.test', 'customer');
   const owner = await f.register('owner@example.test', 'owner');
+  for (const who of [customer, quiet, owner]) {
+    assert.equal((await who.request('/api/account/push/devices', { token: deviceToken(who.id), platform: 'android' })).status, 200);
+  }
   assert.equal((await customer.request('/api/bootstrap')).body.user.push_enabled, true);
   assert.equal((await quiet.request('/api/account/push', { enabled: 'no' }, 'PUT')).body.code, 'invalid_push_setting');
   assert.equal((await quiet.request('/api/account/push', { enabled: false }, 'PUT')).body.push_enabled, false);
   assert.equal((await quiet.request('/api/bootstrap')).body.user.push_enabled, false);
   const settle = () => new Promise((resolve) => { setTimeout(resolve, 50); });
+  const reached = (from) => new Set(pushes.slice(from).map((message) => tokenOwner(message.token)));
 
   const send = (body, request = f.admin) => request('/api/admin/push/broadcast', body);
   assert.equal((await send({ title: 'عرض', message: 'خصم', audience: 'customers' }, customer.request)).status, 403);
   assert.equal((await send({ title: 'عرض', message: 'خصم', audience: 'nobody' })).body.code, 'invalid_audience');
   assert.equal((await send({ title: '', message: 'خصم', audience: 'customers' })).status, 400);
+  let from = pushes.length;
   const sent = await send({ title: 'عرض الشتاء', message: 'خصم على حجوزات ديسمبر', audience: 'customers' });
   assert.equal(sent.status, 201, JSON.stringify(sent.body));
   await settle();
   const customerIds = f.app.db.prepare("SELECT id FROM users WHERE role='customer' AND active=1 AND push_enabled=1").all().map((item) => item.id);
   assert.equal(sent.body.recipients, customerIds.length);
-  const broadcast = pushes.at(-1);
-  assert.deepEqual(new Set(broadcast.include_aliases.external_id), new Set(customerIds));
-  assert.ok(!broadcast.include_aliases.external_id.includes(quiet.id), 'an account that turned notifications off is skipped');
-  assert.ok(!broadcast.include_aliases.external_id.includes(owner.id));
-  assert.deepEqual(broadcast.headings, { ar: 'عرض الشتاء', en: 'عرض الشتاء' });
+  assert.deepEqual(reached(from), new Set([customer.id]), 'an account that turned notifications off is skipped, and so are owners');
+  assert.equal(pushes.at(-1).notification.title, 'عرض الشتاء');
   const inbox = (await customer.request('/api/bootstrap')).body.notifications.map((item) => item.title);
   assert.ok(inbox.includes('عرض الشتاء'), 'it also lands in the in-app notifications');
   assert.equal((await send({ title: 'عرض الشتاء', message: 'خصم على حجوزات ديسمبر', audience: 'customers' })).body.code, 'duplicate_broadcast');
@@ -1003,13 +1019,15 @@ test('phone notifications reach only accounts that keep them on, and the adminis
   assert.equal(admin.broadcasts[0].status, 'sent');
   assert.equal(admin.audiences.customers, customerIds.length);
 
+  from = pushes.length;
   const chosen = await send({ title: 'تنبيه', message: 'حدّث بيانات القاعة', user_ids: [owner.id, quiet.id] });
   assert.deepEqual([chosen.body.recipients, chosen.body.left_out], [1, 1]);
   await settle();
-  assert.deepEqual(pushes.at(-1).include_aliases.external_id, [owner.id]);
+  assert.deepEqual(reached(from), new Set([owner.id]));
 
   // Everyday notices (bookings, approvals, payouts) follow the same choice.
   const provider = await f.register('provider@example.test', 'provider');
+  await provider.request('/api/account/push/devices', { token: deviceToken(provider.id), platform: 'web', device: 'Chrome' });
   f.app.db.prepare(`INSERT INTO provider_applications(id,user_id,provider_full_name,phone,service_type,bank_name,bank_account_number,
     bank_alias,bank_iban,account_holder_english,has_commercial_record,status,created_at)
     VALUES('PA-1',?,'مقدم','91234567','photography','بنك ظفار','222222222','alias','','Holder',0,'approved','2030-01-01')`).run(provider.id);
@@ -1018,7 +1036,7 @@ test('phone notifications reach only accounts that keep them on, and the adminis
     assert.equal((await f.admin(`/api/admin/provider-payout-account/${provider.id}`,
       { bank_name: 'بنك مسقط', account_name: 'Holder', account_number: number }, 'PUT')).status, 200);
     await settle();
-    return pushes.slice(before).filter((push) => push.include_aliases.external_id.includes(provider.id)).length;
+    return pushes.slice(before).filter((message) => tokenOwner(message.token) === provider.id).length;
   };
   assert.equal(await notify('333333333'), 1);
   await provider.request('/api/account/push', { enabled: false }, 'PUT');
@@ -1083,22 +1101,8 @@ test('customers see each provider with an introduction, the governorates served 
 });
 
 test('the administrator sees why a phone notification did not arrive, and which devices an account has', async (t) => {
-  const subscribed = new Set();
-  const f = await setup(t, {
-    oneSignalConfig: { appId: '12345678-1234-1234-1234-123456789abc', apiKey: 'onesignal-test-key', publicUrl: 'https://alaq.site' },
-    oneSignalFetch: async (url, request = {}) => {
-      if (url.includes('/users/by/external_id/')) {
-        const id = decodeURIComponent(url.split('/').at(-1));
-        return subscribed.has(id)
-          ? Response.json({ subscriptions: [{ type: 'AndroidPush', enabled: true, notification_types: 1, device_model: 'Pixel 8', device_os: '14' }, { type: 'ChromePush', enabled: false, notification_types: -2 }] })
-          : Response.json({ errors: [{ title: 'User not found' }] }, { status: 404 });
-      }
-      const ids = JSON.parse(request.body).include_aliases.external_id;
-      return ids.some((id) => subscribed.has(id))
-        ? Response.json({ id: 'notification-1' })
-        : Response.json({ id: '', errors: { invalid_aliases: { external_id: ids } } });
-    },
-  });
+  const pushes = [];
+  const f = await setup(t, fakeFirebase(pushes));
   const customer = await f.register('phone@example.test', 'customer');
   const settle = () => new Promise((resolve) => { setTimeout(resolve, 50); });
   const send = () => f.admin('/api/admin/push/broadcast', { title: `تجربة ${Math.random()}`, message: 'وصل؟', user_ids: [customer.id] });
@@ -1112,15 +1116,59 @@ test('the administrator sees why a phone notification did not arrive, and which 
   assert.equal((await customer.request(`/api/admin/push/devices?user_id=${customer.id}`)).status, 403);
   assert.equal((await devices('nobody')).status, 404);
 
-  subscribed.add(customer.id);
+  await customer.request('/api/account/push/devices', { token: deviceToken(customer.id), platform: 'web', device: 'Chrome' });
   assert.equal((await send()).status, 201);
   await settle();
   latest = (await f.admin('/api/bootstrap')).body.pushAdmin.broadcasts[0];
   assert.equal(latest.status, 'sent');
   const found = (await devices(customer.id)).body;
-  // OneSignal no longer sends to phones, so only its browsers are listed.
-  assert.deepEqual(found.devices.map((d) => [d.type, d.enabled, d.device]), [['ChromePush', false, '']]);
+  assert.deepEqual(found.devices.map((d) => [d.type, d.enabled, d.device]), [['WebPush', true, 'Chrome']]);
   assert.equal(found.push_enabled, true);
+});
+
+test('browsers get notifications from Firebase once the administrator pastes the web app settings', async (t) => {
+  const pushes = [];
+  const f = await setup(t, { ...fakeFirebase(pushes), publicUrl: 'https://ons-booking.com' });
+  const config = async () => (await (await fetch(`${f.baseUrl}/api/public-config`)).json()).webPush;
+  assert.equal(await config(), null, 'no browser button until the admin connects it');
+  assert.equal((await f.admin('/api/bootstrap')).body.pushAdmin.web, false);
+
+  const pasted = `const firebaseConfig = {
+    apiKey: "AIzaSyD-test_key_0123456789abcdefghijklmn",
+    authDomain: "ons-test.firebaseapp.com",
+    projectId: "ons-test",
+    storageBucket: "ons-test.appspot.com",
+    messagingSenderId: "123456789012",
+    appId: "1:123456789012:web:0123456789abcdef"
+  };`;
+  const vapid = `B${'A'.repeat(86)}`;
+  const save = (body, request = f.admin) => request('/api/admin/push/web-config', body, 'PUT');
+  const customer = await f.register('browser@example.test', 'customer');
+  assert.equal((await save({ config: pasted, vapid_key: vapid }, customer.request)).status, 403);
+  assert.equal((await save({ config: pasted, vapid_key: 'short' })).body.code, 'web_push_invalid');
+  assert.equal((await save({ config: pasted.replace(/ons-test"/, 'other-app"'), vapid_key: vapid })).body.code, 'web_push_other_project');
+  assert.equal((await save({ config: pasted.replace(':web:', ':android:'), vapid_key: vapid })).body.code, 'web_push_android');
+  assert.equal((await save({ config: pasted, vapid_key: vapid })).status, 200);
+  assert.deepEqual(await config(), {
+    apiKey: 'AIzaSyD-test_key_0123456789abcdefghijklmn', projectId: 'ons-test', messagingSenderId: '123456789012', appId: '1:123456789012:web:0123456789abcdef', vapidKey: vapid,
+  });
+  assert.equal((await f.admin('/api/bootstrap')).body.pushAdmin.web, true);
+
+  // The worker that shows them, allowed for the whole site; the old OneSignal worker removes itself.
+  const worker = await fetch(`${f.baseUrl}/push-sw.js`);
+  assert.equal(worker.headers.get('service-worker-allowed'), '/');
+  assert.match(await worker.text(), /showNotification/);
+  assert.match(worker.headers.get('content-security-policy'), /script-src 'self' https:\/\/www\.gstatic\.com/);
+  assert.doesNotMatch(worker.headers.get('content-security-policy'), /onesignal/);
+  assert.match(await (await fetch(`${f.baseUrl}/OneSignalSDKWorker.js`)).text(), /unregister\(\)/);
+
+  assert.equal((await customer.request('/api/account/push/devices', { token: deviceToken(customer.id), platform: 'web', device: 'Chrome' })).status, 200);
+  assert.equal((await f.admin('/api/admin/push/broadcast', { title: 'متصفح', message: 'وصل', user_ids: [customer.id] })).status, 201);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.deepEqual(pushes.at(-1).webpush, { headers: { Urgency: 'high' }, fcm_options: { link: 'https://ons-booking.com' } });
+
+  assert.equal((await f.admin('/api/admin/push/web-config', undefined, 'DELETE')).status, 200);
+  assert.equal(await config(), null);
 });
 
 test('phones get notifications straight from Firebase, and phones whose app was removed are forgotten', async (t) => {
@@ -1183,7 +1231,7 @@ test('phones get notifications straight from Firebase, and phones whose app was 
   // An account with no phone: the broadcast says why.
   latest = await broadcast([other.id]);
   assert.equal(latest.status, 'failed');
-  assert.match(latest.error, /لا يوجد جوال مشترك/);
+  assert.match(latest.error, /لا يوجد جهاز مشترك/);
 
   // A phone whose app was removed is forgotten; another failure is kept for the administrator.
   await register(other, `removed-${'b'.repeat(40)}`);
