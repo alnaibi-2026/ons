@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureEnterpriseSchema, handleEnterpriseApi } from './enterprise/enterprise.js';
 import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionKey } from './enterprise/thawani.js';
-import { HttpError } from './http-error.js';
+import { HttpError, failIf as httpErrorIf } from './http-error.js';
 import { sendEmail, sendEmailOtp } from './messaging.js';
 import { backupDatabase, databaseSnapshot } from './database-backup.js';
 import {
@@ -814,10 +814,6 @@ function seedVenueTypes(db) {
     existing.set(type, { name: type, active: 1, deleted: 0 });
     position += 1;
   }
-}
-
-function httpErrorIf(condition, status, message, code = 'request_error') {
-  if (condition) throw new HttpError(status, message, code);
 }
 
 function requireRole(user, roles) {
@@ -1948,13 +1944,6 @@ export async function createRiwaqApp({
   log = () => {},
   clock = () => new Date(),
   verificationCodeSender,
-  twilioConfig = {
-    accountSid: process.env.TWILIO_ACCOUNT_SID || '',
-    authToken: process.env.TWILIO_AUTH_TOKEN || '',
-    fromNumber: process.env.TWILIO_FROM_NUMBER || '',
-    messagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID || '',
-  },
-  twilioFetch = fetch,
   publicUrl = process.env.RIWAQ_PUBLIC_URL || '',
   firebaseServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT || '',
   firebaseFetch = fetch,

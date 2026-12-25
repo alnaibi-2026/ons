@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
-import { HttpError } from './http-error.js';
+import { HttpError, fail, failIf } from './http-error.js';
 
 /**
  * WhatsApp messages through Meta's WhatsApp Cloud API. Only the administrator connects the number; the access token is
@@ -151,8 +151,6 @@ export function ensureWhatsAppSchema(db) {
   );`);
 }
 
-const fail = (status, message, code) => { throw new HttpError(status, message, code); };
-const failIf = (condition, status, message, code) => { if (condition) fail(status, message, code); };
 
 /** Meta wants the number in international form without "+". Omani numbers saved as 8 digits get 968. */
 export function whatsappNumber(phone) {

@@ -1,7 +1,6 @@
-const VENUE_PATH = /^\/venues\/([A-Za-z0-9_-]{1,80})$/;
+import { escapeHtml } from './seo-pages.js';
 
-const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]));
+const VENUE_PATH = /^\/venues\/([A-Za-z0-9_-]{1,80})$/;
 
 export const venueIdFromPath = (pathname) => VENUE_PATH.exec(pathname)?.[1] || '';
 

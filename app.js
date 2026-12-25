@@ -2835,66 +2835,8 @@ function renderCustomerBookingsWithSupport() {
   return `${table}<article class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-heading"><h2>طلبات الدعم</h2><p>تابع استفساراتك المرتبطة بالحجز</p></div></div><div class="activity-list">${tickets || '<div class="panel-header"><p class="help-text">لا توجد طلبات دعم.</p></div>'}</div></article>`;
 }
 
-function renderOwnerBookingsWithCalendar() {
-  return renderOwnerBookings();
-}
-
-function renderPaymentsForOwner() {
-  return renderOwnerPayments();
-}
-
-function renderCalendarFallback() {
-  return renderOwnerCalendar();
-}
-
-function renderBookingsHome() {
-  return renderAdminBookings();
-}
-
-function renderDashboardFallback() {
-  return renderAdminDashboard();
-}
-
-function renderVenuesFallback() {
-  return state.user.role === 'admin' ? renderAdminVenues() : renderOwnerVenues();
-}
-
-function renderCustomersFallback() {
-  return state.user.role === 'admin' ? renderCustomers() : renderCustomerDiscovery();
-}
-
 function renderCustomerBookingFallback() {
   return renderCustomerBookingsWithSupport();
-}
-
-function renderCustomerMarketFallback() {
-  return renderMarkets();
-}
-
-function renderSavedFallback() {
-  return renderSavedVenues();
-}
-
-function renderPages() {
-  return {
-    dashboard: renderDashboardFallback,
-    bookings: renderBookingsHome,
-    venues: renderVenuesFallback,
-    customers: renderCustomersFallback,
-    payments: renderPayments,
-    markets: renderCustomerMarketFallback,
-    reports: renderReports,
-    support: renderSupport,
-    'owner-home': renderOwnerDashboard,
-    'owner-bookings': renderOwnerBookingsWithCalendar,
-    'owner-calendar': renderCalendarFallback,
-    'owner-venues': renderOwnerVenues,
-    'owner-reviews': renderOwnerReviews,
-    'owner-payments': renderPaymentsForOwner,
-    discover: renderCustomerDiscovery,
-    'my-bookings': renderCustomerBookingFallback,
-    saved: renderSavedFallback,
-  };
 }
 
 function renderFormField(label, name, value = '', options = {}) {

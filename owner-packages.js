@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { HttpError } from './http-error.js';
+import { fail, failIf } from './http-error.js';
 
 /**
  * Paid packages for venue owners and service providers: ad slots, subscriptions that feature a venue and rank it higher,
@@ -89,8 +89,6 @@ export function ensureOwnerPackagesSchema(db) {
   db.exec("CREATE INDEX IF NOT EXISTS package_orders_renews ON package_orders(renews_order_id) WHERE renews_order_id<>''");
 }
 
-const fail = (status, message, code) => { throw new HttpError(status, message, code); };
-const failIf = (condition, status, message, code) => { if (condition) fail(status, message, code); };
 
 function text(value, label, { min = 1, max = 160 } = {}) {
   const result = String(value ?? '').trim();

@@ -2,42 +2,6 @@ import { Configuration, SendApi } from 'hostinger-mail-api-sdk';
 import nodemailer from 'nodemailer';
 import { HttpError } from './http-error.js';
 
-export async function sendTwilioSms({ identifier, code, config, fetchImpl, allowDevelopmentCode }) {
-  const { accountSid = '', authToken = '', fromNumber = '', messagingServiceSid = '' } = config;
-  const hasConfiguration = Boolean(accountSid || authToken || fromNumber || messagingServiceSid);
-  if (!hasConfiguration && allowDevelopmentCode) return { sent: false, development: true };
-  if (!accountSid || !authToken || Boolean(fromNumber) === Boolean(messagingServiceSid)) {
-    throw new HttpError(503, 'خدمة إرسال SMS غير مفعّلة. استخدم البريد الإلكتروني للتسجيل أو فعّل Twilio في إعدادات الاستضافة.', 'sms_not_configured');
-  }
-  if (!/^AC[0-9a-f]{32}$/i.test(accountSid)
-      || (fromNumber && !/^\+[1-9]\d{7,14}$/.test(fromNumber))
-      || (messagingServiceSid && !/^MG[0-9a-f]{32}$/i.test(messagingServiceSid))) {
-    throw new HttpError(503, 'إعدادات Twilio غير صالحة. تحققي من معرّف الحساب والمرسل.', 'sms_configuration_error');
-  }
-
-  const form = new URLSearchParams({ To: identifier, Body: `رمز التحقق الخاص بك في أنس هو ${code}. صالح لمدة 10 دقائق.` });
-  if (messagingServiceSid) form.set('MessagingServiceSid', messagingServiceSid);
-  else form.set('From', fromNumber);
-  let response;
-  try {
-    response = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
-      method: 'POST',
-      headers: {
-        authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString('base64')}`,
-        'content-type': 'application/x-www-form-urlencoded',
-      },
-      body: form,
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    throw new HttpError(502, 'تعذر الاتصال بخدمة إرسال SMS. حاول مرة أخرى.', 'sms_delivery_failed');
-  }
-  if (!response.ok) {
-    throw new HttpError(502, 'رفضت خدمة SMS إرسال الرمز. تحقق من إعداد Twilio وحاول مرة أخرى.', 'sms_delivery_failed');
-  }
-  return { sent: true, development: false };
-}
-
 export async function sendEmail({ to, subject, text, fetchImpl = globalThis.fetch }) {
   const mailApiToken = String(process.env.HOSTINGER_MAIL_API_TOKEN || '').trim();
   const mailboxResourceId = String(process.env.HOSTINGER_MAILBOX_RESOURCE_ID || '').trim();

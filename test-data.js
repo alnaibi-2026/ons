@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { HttpError } from './http-error.js';
+import { fail } from './http-error.js';
 
 /** Drawn sample pictures served from /samples (marked "صورة تجريبية"); JPEG so the app can show them too. */
 export const SAMPLE_IMAGES = [...Array.from({ length: 10 }, (_, index) => `venue-${index + 1}.jpg`), ...Array.from({ length: 10 }, (_, index) => `service-${index + 1}.jpg`)];
@@ -43,7 +43,6 @@ const SERVICES = [
   ['wedding_cars', 'موكب زفة ٣ سيارات', 'ثلاث سيارات مزينة لموكب العروسين.', 420, 'دفع رباعي', 'زينة موحدة للموكب'],
 ];
 
-const fail = (status, message, code) => { throw new HttpError(status, message, code); };
 
 export function createTestData({ db, getNow, transaction, passwordHash, nextVenueNumber, randomId, audit, livePayments }) {
   /** The saved ids, plus any venue or service the test accounts added themselves while trying the site. */

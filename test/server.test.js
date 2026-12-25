@@ -1336,12 +1336,8 @@ test('OTP rejects incorrect, exhausted, and expired codes', async (t) => {
   assert.equal(expired.status, 400);
 });
 
-test('phone OTP is refused without a WhatsApp number, without sending an SMS or storing a code', async (t) => {
-  let smsRequests = 0;
-  const fixture = await createFixture({
-    twilioConfig: { accountSid: `AC${'a'.repeat(32)}`, authToken: 'test-auth-token', fromNumber: '+15005550006', messagingServiceSid: '' },
-    twilioFetch: async () => { smsRequests += 1; return { ok: true, status: 201 }; },
-  });
+test('phone OTP is refused without a WhatsApp number, without storing a code', async (t) => {
+  const fixture = await createFixture();
   t.after(fixture.close);
   const client = fixture.client();
   for (const purpose of ['login', 'register', 'verify']) {
@@ -1351,7 +1347,6 @@ test('phone OTP is refused without a WhatsApp number, without sending an SMS or 
     assert.equal(result.status, 409);
     assert.equal(result.body.code, 'whatsapp_codes_unavailable');
   }
-  assert.equal(smsRequests, 0);
   assert.equal(fixture.db.prepare('SELECT COUNT(*) AS count FROM verification_codes').get().count, 0);
 });
 
