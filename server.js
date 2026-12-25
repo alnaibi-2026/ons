@@ -6211,6 +6211,14 @@ function validateProductionConfiguration() {
   if (process.env.RIWAQ_PAYMENT_MODE === 'thawani' && !isThawaniEncryptionKey(process.env.RIWAQ_THAWANI_ENCRYPTION_KEY)) {
     throw new Error('RIWAQ_THAWANI_ENCRYPTION_KEY must be 32 random bytes in base64 when RIWAQ_PAYMENT_MODE is thawani.');
   }
+  // Shared demo logins never run next to real payments, even if a switch was left on; the site still starts.
+  if (process.env.RIWAQ_PAYMENT_MODE === 'thawani') {
+    for (const name of ['RIWAQ_ALLOW_DEMO_ACCOUNTS', 'RIWAQ_ALLOW_DEMO_PROVIDER']) {
+      if (process.env[name] !== 'true') continue;
+      console.warn(`${name} is ignored: demo accounts stay off while real payments are on.`);
+      process.env[name] = 'false';
+    }
+  }
   if (!process.env.RIWAQ_DATA_DIR || !path.isAbsolute(process.env.RIWAQ_DATA_DIR)
     || !process.env.RIWAQ_UPLOADS_DIR || !path.isAbsolute(process.env.RIWAQ_UPLOADS_DIR)) {
     throw new Error('Set absolute persistent RIWAQ_DATA_DIR and RIWAQ_UPLOADS_DIR paths in production.');

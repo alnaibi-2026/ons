@@ -550,6 +550,12 @@ test('production accepts real payments only with a valid encryption key', () => 
   for (const RIWAQ_PAYMENT_MODE of ['sandbox', 'thawani']) {
     assert.match(start({ RIWAQ_PAYMENT_MODE, RIWAQ_THAWANI_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64') }), /RIWAQ_DATA_DIR/);
   }
+  // Demo logins left switched on are turned off once payments are real, without stopping the site.
+  const demos = { RIWAQ_ALLOW_DEMO_ACCOUNTS: 'true', RIWAQ_ALLOW_DEMO_PROVIDER: 'true', RIWAQ_THAWANI_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64') };
+  const live = start({ ...demos, RIWAQ_PAYMENT_MODE: 'thawani' });
+  assert.match(live, /RIWAQ_ALLOW_DEMO_ACCOUNTS is ignored/);
+  assert.match(live, /RIWAQ_ALLOW_DEMO_PROVIDER is ignored/);
+  assert.doesNotMatch(start({ ...demos, RIWAQ_PAYMENT_MODE: 'sandbox' }), /is ignored/);
 });
 
 const DEPOSIT_TERMS = { deposit: 41, cancellation_policy: 'non_refundable', cancellation_days: 1 };
