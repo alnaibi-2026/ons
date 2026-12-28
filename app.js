@@ -2362,7 +2362,7 @@ function commissionRateForBooking(booking) {
 }
 
 function rentalAmount(booking) {
-  return Number(booking.total) - Number(booking.deposit || 0) - Number(booking.rental_refund || 0);
+  return Number(booking.total) - Number(booking.rental_refund || 0);
 }
 
 function ownerCalendarDate() {
@@ -2952,37 +2952,40 @@ function bookingDeadlineMarkup(booking) {
   return row(booking.status === 'pending' ? 'ينتهي الطلب دون رد في' : 'آخر موعد للدفع', time);
 }
 
+const canRequestReschedule = (booking) => state.user?.role === 'customer' && booking.customer_id === state.user.id
+  && booking.status === 'confirmed' && booking.payment_status === 'paid' && !booking.refund_status
+  && Number(booking.reschedule_days) > 0 && !Number(booking.reschedule_count) && booking.reschedule_status !== 'pending';
+
+function rescheduleMarkup(booking) {
+  const row = (text) => `<p class="help-text">${text}</p>`;
+  if (booking.reschedule_status === 'pending') return row(`طلب تغيير الموعد إلى ${dateLabel(booking.reschedule_date)} بانتظار رد صاحب القاعة.`);
+  if (booking.reschedule_status === 'approved') return row(`غُيّر موعد الحجز من ${dateLabel(booking.reschedule_from)}.`);
+  if (booking.reschedule_status === 'rejected') return row(`رُفض طلب تغيير الموعد: ${h(booking.reschedule_reason)}`);
+  if (booking.reschedule_status === 'expired') return row('انتهت مهلة الرد على طلب تغيير الموعد، وبقي الموعد كما هو.');
+  if (state.user?.role !== 'customer' || booking.status !== 'confirmed') return '';
+  return Number(booking.reschedule_days) > 0
+    ? row(`يمكن تغيير الموعد مرة واحدة بموافقة صاحب القاعة، بطلب قبل المناسبة بـ${number(booking.reschedule_days)} أيام على الأقل.`)
+    : row('لا تسمح القاعة بتغيير موعد هذا الحجز.');
+}
+
 function displayBooking(booking) {
   const buttons = [{ label: 'إغلاق', action: 'close' }];
   const canApprove = ['admin', 'owner'].includes(state.user.role) && booking.status === 'pending';
   const canPay = state.user.role === 'customer' && booking.customer_id === state.user.id && booking.status === 'awaiting_payment';
   const canReviewPayment = ['admin', 'owner'].includes(state.user.role) && booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review';
-  const canDecideDeposit = (state.user.role === 'owner' && booking.owner_id === state.user.id || state.user.role === 'admin' && !booking.owner_id)
-    && booking.status === 'confirmed' && booking.payment_status === 'paid' && booking.deposit_status === 'awaiting_owner';
-  if (canDecideDeposit) {
-    buttons.push({ label: 'الموافقة على إرجاع التأمين', action: `deposit-approve:${booking.id}` });
-    buttons.push({ label: 'الاعتراض على التأمين', className: 'button-danger', action: `deposit-object:${booking.id}` });
-  }
-  if (state.user.role === 'admin' && booking.deposit_status === 'disputed') {
-    buttons.push({ label: 'مراجعة الاعتراض', className: 'button-primary', action: `deposit-review:${booking.id}` });
-  }
   if (state.user.role === 'admin' && booking.refund_status === 'due') {
-    buttons.push({ label: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), className: 'button-primary', action: `deposit-refund:${booking.id}` });
+    buttons.push({ label: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), className: 'button-primary', action: `record-refund:${booking.id}` });
   }
   if (canDispute(booking)) buttons.push({ label: 'الاعتراض على الحجز', action: `dispute:${booking.id}` });
-  const depositLabels = {
-    awaiting_owner: 'لصاحب القاعة 48 ساعة بعد انتهاء المناسبة للاعتراض على التأمين، ثم يتقرر إرجاعه',
-    disputed: 'اعتراض بانتظار مراجعة الإدارة',
-    refund_due: paymentText('مبلغ الإرجاع بانتظار التسجيل التجريبي', 'مبلغ الإرجاع بانتظار الإدارة'),
-    settled: paymentText('اكتملت التسوية التجريبية', 'اكتملت التسوية'),
-  };
-  const depositDetails = booking.deposit > 0
-    ? `<div class="calculated-line"><span>التأمين</span><span>${money(booking.deposit, booking.currency)}</span></div>
-      <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}</p>`
-    : booking.cash_deposit > 0
-      ? `<div class="calculated-line"><span>التأمين (نقدًا لصاحب القاعة)</span><span>${money(booking.cash_deposit, booking.currency)}</span></div>
-        <p class="help-text">${CASH_DEPOSIT_NOTE}</p>`
-      : '';
+  if (canRequestReschedule(booking)) buttons.push({ label: 'طلب تغيير الموعد', action: `reschedule:${booking.id}` });
+  if (['admin', 'owner'].includes(state.user.role) && booking.status === 'confirmed' && booking.reschedule_status === 'pending') {
+    buttons.push({ label: 'رفض تغيير الموعد', className: 'button-danger', action: `reschedule-reject:${booking.id}` });
+    buttons.push({ label: 'الموافقة على الموعد الجديد', className: 'button-primary', action: `reschedule-approve:${booking.id}` });
+  }
+  const depositDetails = booking.cash_deposit > 0
+    ? `<div class="calculated-line"><span>التأمين (نقدًا لصاحب القاعة)</span><span>${money(booking.cash_deposit, booking.currency)}</span></div>
+      <p class="help-text">${CASH_DEPOSIT_NOTE}</p>`
+    : '';
   const refundDetails = booking.refund_due > 0
     ? `<p class="help-text"><span>${booking.refund_status === 'recorded' ? paymentText('الإرجاع التجريبي', 'المبلغ المعاد') : 'المبلغ المستحق إرجاعه'}</span>: ${money(booking.refund_due, booking.currency)}</p>`
     : '';
@@ -3032,7 +3035,7 @@ function displayBooking(booking) {
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${rescheduleMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
     buttons,
   });
 }
@@ -3171,7 +3174,7 @@ function createBooking(venue) {
   openDialog({
     title: 'أرسل طلب الحجز',
     eyebrow: `${h(venue.name)} · ${h(venue.city)}`,
-    body: `<div class="form-grid"><label class="form-field"><span>الباقة</span><select name="package" id="package-select">${packageOptions}</select></label><div class="form-field full"><span>ماذا تشمل الباقة؟</span><div class="feature-pills" id="booking-package-includes">${packageIncludes}</div></div><label class="form-field"><span>التاريخ <b>*</b></span><input name="date" type="date" min="${bookingDateMin}" ${bookingDateMax} required /></label><label class="form-field"><span>عدد الضيوف (حتى ${number(venue.capacity)}) <b>*</b></span><input name="guests" type="number" min="1" max="${venue.capacity}" value="${Math.min(150, venue.capacity)}" required /></label><label class="form-field"><span>وقت الدخول</span><input name="start" type="time" value="${h(venue.booking_start)}" readonly /></label><label class="form-field"><span>وقت الخروج</span><input name="end" type="time" value="${h(venue.booking_end)}" readonly /></label><p class="help-text form-field full">أوقات الدخول والخروج محددة من صاحب القاعة ولا يمكن تعديلهما.</p><label class="form-field full"><span>ملاحظات</span><textarea name="note" maxlength="1000" placeholder="اكتب أي تفاصيل تساعد القاعة."></textarea></label><div class="calculated-summary form-field full" id="booking-estimate" data-booking-venue="${h(venue.id)}">${bookingEstimate(venue, market, basePrice)}</div>${venue.deposit > 0 && venue.cancellation_allowed !== false ? `<p class="help-text form-field full">التأمين يُدفع مع الحجز، وتراجعه الإدارة بعد معاينة صاحب القاعة. عند الإلغاء قبل الموعد يُعاد التأمين كاملًا؛ ${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا أُلغي الحجز قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل` : 'الإيجار غير قابل للاسترداد'}.</p>` : ''}${renderBookingDisclaimer()}<p class="help-text form-field full">يؤكد الخادم توافر الموعد والضريبة والسعر. لا يخصم الطلب أي مبلغ.</p></div>`,
+    body: `<div class="form-grid"><label class="form-field"><span>الباقة</span><select name="package" id="package-select">${packageOptions}</select></label><div class="form-field full"><span>ماذا تشمل الباقة؟</span><div class="feature-pills" id="booking-package-includes">${packageIncludes}</div></div><label class="form-field"><span>التاريخ <b>*</b></span><input name="date" type="date" min="${bookingDateMin}" ${bookingDateMax} required /></label><label class="form-field"><span>عدد الضيوف (حتى ${number(venue.capacity)}) <b>*</b></span><input name="guests" type="number" min="1" max="${venue.capacity}" value="${Math.min(150, venue.capacity)}" required /></label><label class="form-field"><span>وقت الدخول</span><input name="start" type="time" value="${h(venue.booking_start)}" readonly /></label><label class="form-field"><span>وقت الخروج</span><input name="end" type="time" value="${h(venue.booking_end)}" readonly /></label><p class="help-text form-field full">أوقات الدخول والخروج محددة من صاحب القاعة ولا يمكن تعديلهما.</p><label class="form-field full"><span>ملاحظات</span><textarea name="note" maxlength="1000" placeholder="اكتب أي تفاصيل تساعد القاعة."></textarea></label><div class="calculated-summary form-field full" id="booking-estimate" data-booking-venue="${h(venue.id)}">${bookingEstimate(venue, market, basePrice)}</div>${renderBookingDisclaimer()}<p class="help-text form-field full">يؤكد الخادم توافر الموعد والضريبة والسعر. لا يخصم الطلب أي مبلغ.</p></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الطلب', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const dialog = activeDialog;
@@ -3407,7 +3410,7 @@ function payBooking(id) {
   const booking = state.data.bookings.find((item) => item.id === id);
   const venue = state.data.venues.find((item) => item.id === booking?.venue_id);
   const preferredMethod = localStorage.getItem(`${customerPreferenceKey()}paymentMethod`) || 'bank_card';
-  const savedMethod = booking?.deposit > 0 && preferredMethod === 'bank_transfer' ? 'bank_card' : preferredMethod;
+  const savedMethod = preferredMethod;
   const thawani = cardThroughThawani();
   // Until the administrator opens real checkout, cards stay unavailable instead of falling back to a simulation.
   const cardOpen = Boolean(state.data.thawaniCheckout) || !thawani;
@@ -3420,7 +3423,7 @@ function payBooking(id) {
       <label class="payment-method"><input type="radio" name="payment_method" value="digital_wallet" ${savedMethod === 'digital_wallet' ? 'checked' : ''}><span class="payment-method-icon">◉</span><span><strong>محفظة رقمية</strong><small>محفظة تجريبية عامة</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="apple_pay" ${savedMethod === 'apple_pay' ? 'checked' : ''}><span class="payment-method-icon">●</span><span><strong>Apple Pay</strong><small>دفع تجريبي عبر آيفون أو متصفح آبل</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="samsung_pay" ${savedMethod === 'samsung_pay' ? 'checked' : ''}><span class="payment-method-icon">S</span><span><strong>Samsung Pay</strong><small>دفع تجريبي عبر أجهزة سامسونج</small></span></label>`}
-      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${savedMethod === 'bank_transfer' ? 'checked' : ''} ${booking?.deposit > 0 ? 'disabled' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${booking?.deposit > 0 ? 'غير متاح لحجوزات التأمين حتى إعداد حساب الإدارة' : paymentText('إيداع تجريبي دون بيانات حساب حقيقي', 'حوّل المبلغ إلى حساب القاعة وأرفق الإيصال')}</small></span></label>
+      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${savedMethod === 'bank_transfer' ? 'checked' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${booking?.deposit > 0 ? 'غير متاح لحجوزات التأمين حتى إعداد حساب الإدارة' : paymentText('إيداع تجريبي دون بيانات حساب حقيقي', 'حوّل المبلغ إلى حساب القاعة وأرفق الإيصال')}</small></span></label>
     </div><div id="bank-transfer-details" class="bank-transfer-details" ${savedMethod === 'bank_transfer' ? '' : 'hidden'}><div class="bank-account-card"><strong>بيانات حساب القاعة للتحويل</strong><dl><div><dt>البنك</dt><dd>${h(venue?.bank_name || 'غير متوفر')}</dd></div><div><dt>اسم صاحب الحساب</dt><dd>${h(venue?.bank_account_name || 'غير متوفر')}</dd></div><div><dt>IBAN</dt><dd dir="ltr">${h(venue?.bank_iban || 'غير متوفر')}</dd></div></dl></div><label class="form-field"><span>صورة إيصال التحويل <b>*</b></span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" ${savedMethod === 'bank_transfer' ? 'required' : ''}></label><small class="help-text">JPEG أو PNG أو WebP · حتى ١٠ ميغابايت</small></div><p class="help-text payment-note">${paymentText('لا تُجمع تفاصيل البطاقة ولا تُخصم أموال حقيقية في وضع التجربة.', 'تُدخل بيانات البطاقة في صفحة بوابة الدفع فقط، ولا يراها أنس ولا يحفظها.')}</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: paymentText('تأكيد الدفع التجريبي', 'متابعة الدفع'), className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
@@ -3463,7 +3466,7 @@ function payBooking(id) {
 function cancelBooking(id) {
   const booking = findBooking(id);
   const policy = booking?.status === 'confirmed' && booking.payment_status === 'paid'
-    ? `${booking.deposit > 0 ? 'قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ' : ''}${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل، وإلا فلا يُسترد.` : 'الإيجار غير قابل للاسترداد.'}${booking.deposit > 0 || booking.cancellation_policy === 'deadline' ? ` ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ المستحق إلى حسابك البنكي؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}` : ''}`
+    ? `${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل، وإلا فلا يُسترد.` : 'الإيجار غير قابل للاسترداد.'}${booking.cancellation_policy === 'deadline' ? ` ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ المستحق إلى حسابك البنكي؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}` : ''}`
     : 'سيُلغى الطلب ويُتاح التاريخ لغيرك.';
   confirmAction('إلغاء طلب الحجز', policy, 'تأكيد الإلغاء', async () => {
     await api(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
@@ -3473,32 +3476,68 @@ function cancelBooking(id) {
   });
 }
 
-function depositAction(id, type) {
+async function requestReschedule(id) {
   const booking = bookingByIdOrToast(id);
   if (!booking) return;
-  if (type === 'deposit-approve') {
-    return confirmAction('الموافقة على إرجاع التأمين', paymentText('تؤكد سلامة القاعة بعد انتهاء الحجز. سيُسجل مبلغ الإرجاع مستحقًا للمراجعة التجريبية، دون تحويل حقيقي.', 'تؤكد سلامة القاعة بعد انتهاء الحجز، وتعيد الإدارة التأمين إلى العميل.'), 'الموافقة', async () => {
-      await api(`/api/bookings/${encodeURIComponent(id)}/deposit-owner`, { method: 'POST', body: { decision: 'approve' } });
-      closeDialog();
-      await refresh({ message: 'سُجلت الموافقة وبات الإرجاع بانتظار الإدارة.' });
-    });
-  }
-  const isReview = type === 'deposit-review';
-  const isRefund = type === 'deposit-refund';
-  const title = isRefund ? paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ') : isReview ? 'مراجعة اعتراض التأمين' : 'الاعتراض على التأمين';
-  const body = isRefund
-    ? `<p class="help-text">المبلغ ${money(booking.refund_due, booking.currency)}. ${paymentText('هذا تسجيل لمحاكاة فقط ولا ينفذ تحويلًا.', 'حوّل المبلغ إلى حساب العميل البنكي ثم اكتب مرجع التحويل.')}</p><label class="form-field"><span>مرجع التسجيل *</span><input name="reference" minlength="2" maxlength="100" required /></label>`
-    : `<p class="help-text">${isReview ? `الخصم المطلوب: ${money(booking.damage_claim, booking.currency)}. حدد المبلغ المعتمد من صفر حتى المطلوب.` : `حدد قيمة الضرر حتى ${money(booking.deposit, booking.currency)} واشرح السبب للإدارة.`}</p><label class="form-field"><span>مبلغ الضرر *</span><input name="amount" type="number" min="${isReview ? 0 : 0.01}" max="${isReview ? booking.damage_claim : booking.deposit}" step="0.01" required /></label><label class="form-field"><span>السبب *</span><textarea name="reason" minlength="5" maxlength="500" required></textarea></label>`;
+  const { services = [] } = await api(`/api/customer/events/${encodeURIComponent(id)}`);
+  const active = services.filter((item) => ['pending', 'awaiting_payment', 'confirmed'].includes(item.status));
+  const servicePolicy = (item) => item.cancellation_policy === 'deadline'
+    ? `يسمح بالإلغاء واسترداد المبلغ قبل الموعد بـ${number(item.cancellation_days)} أيام`
+    : 'لا يسمح بالإلغاء واسترداد المبلغ';
+  const warning = active.length
+    ? `<div class="receipt-review"><strong>لديك خدمات محجوزة في ${dateLabel(booking.date)}</strong><ul>${active.map((item) => `<li>${h(item.service_name)} · ${h(item.provider_name)} · ${servicePolicy(item)}</li>`).join('')}</ul><small>تبقى هذه الخدمات على موعدها الحالي ولا تنتقل مع القاعة. تغيير موعدها أو إلغاؤها مسؤوليتك وفق سياسة كل مقدم خدمة.</small></div><label class="checkbox-field"><input type="checkbox" name="accept_services" required> <span>قرأت سياسات الخدمات وأتحمل مسؤولية تغيير موعدها</span></label>`
+    : '';
   openDialog({
-    title, eyebrow: paymentText('تسوية تجريبية', 'تسوية التأمين'), body,
+    title: 'طلب تغيير موعد الحجز', eyebrow: h(booking.venue),
+    body: `<p class="help-text">موعدك الحالي ${dateLabel(booking.date)}. يُسمح بتغيير واحد فقط، ويصبح نافذًا بعد موافقة صاحب القاعة. يبقى المبلغ المدفوع كما هو.</p><label class="form-field"><span>التاريخ الجديد <b>*</b></span><input name="date" type="date" min="${localFutureDate(1)}" required /></label>${warning}`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الطلب', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const date = String(form.get('date') || '');
+      if (!date) return toast('اختر التاريخ الجديد من التقويم.', true);
+      if (active.length && !form.get('accept_services')) return toast('أكد أنك قرأت سياسات الخدمات المرتبطة.', true);
+      await api(`/api/bookings/${encodeURIComponent(id)}/reschedule`, { method: 'POST', body: { date, accept_services: Boolean(form.get('accept_services')) } });
+      closeDialog();
+      await refresh({ message: 'أُرسل طلب تغيير الموعد إلى صاحب القاعة.' });
+    },
+  });
+  initializeBookingCalendar({ id: booking.venue_id, name: booking.venue });
+}
+
+function rejectReschedule(id) {
+  openDialog({
+    title: 'رفض تغيير الموعد', eyebrow: 'يبقى الحجز على موعده الحالي',
+    body: '<label class="form-field"><span>سبب الرفض <b>*</b></span><textarea name="reason" minlength="5" maxlength="500" required></textarea></label>',
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'رفض الطلب', className: 'button-danger', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      await api(`/api/bookings/${encodeURIComponent(id)}/reschedule-reject`, { method: 'POST', body: { reason: form.get('reason') } });
+      closeDialog();
+      await refresh({ message: 'رُفض طلب تغيير الموعد وأُبلغ العميل.' });
+    },
+  });
+}
+
+function approveReschedule(id) {
+  const booking = bookingByIdOrToast(id);
+  if (!booking) return;
+  confirmAction('الموافقة على الموعد الجديد', `ينتقل الحجز من ${dateLabel(booking.date)} إلى ${dateLabel(booking.reschedule_date)}، ويُتاح التاريخ القديم لغيره.`, 'الموافقة', async () => {
+    await api(`/api/bookings/${encodeURIComponent(id)}/reschedule-approve`, { method: 'POST', body: {} });
+    state.confirmAction = null;
+    closeDialog();
+    await refresh({ message: 'تغير موعد الحجز وأُبلغ العميل.' });
+  });
+}
+
+function recordRefund(id) {
+  const booking = bookingByIdOrToast(id);
+  if (!booking) return;
+  openDialog({
+    title: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), eyebrow: paymentText('تسوية تجريبية', 'إرجاع مبلغ'),
+    body: `<p class="help-text">المبلغ ${money(booking.refund_due, booking.currency)}. ${paymentText('هذا تسجيل لمحاكاة فقط ولا ينفذ تحويلًا.', 'حوّل المبلغ إلى حساب العميل البنكي ثم اكتب مرجع التحويل.')}</p><label class="form-field"><span>مرجع التسجيل *</span><input name="reference" minlength="2" maxlength="100" required /></label>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'تسجيل', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
-      const endpoint = isRefund ? 'record-refund' : isReview ? 'deposit-review' : 'deposit-owner';
-      const payload = isRefund ? { reference: String(form.get('reference') || '') }
-        : { ...(isReview ? {} : { decision: 'object' }), amount: Number(form.get('amount')), reason: String(form.get('reason') || '') };
-      await api(`/api/bookings/${encodeURIComponent(id)}/${endpoint}`, { method: 'POST', body: payload });
+      await api(`/api/bookings/${encodeURIComponent(id)}/record-refund`, { method: 'POST', body: { reference: String(form.get('reference') || '') } });
       closeDialog();
-      await refresh({ message: 'حُفظت التسوية.' });
+      await refresh({ message: 'سُجل الإرجاع.' });
     },
   });
 }
@@ -3648,7 +3687,7 @@ function addOrEditVenue(venue = null) {
   const depositField = `${renderFormField('مبلغ التأمين', 'deposit', venue?.deposit ?? 0, { type: 'number', min: 0, max: 1000000, step: 0.01 })}
     ${cancellationItem ? '' : `<label class="form-field"><span>سياسة استرداد الإيجار عند الإلغاء</span><select name="cancellation_policy"><option value="non_refundable" ${venue?.cancellation_policy !== 'deadline' ? 'selected' : ''}>غير قابل للاسترداد</option><option value="deadline" ${venue?.cancellation_policy === 'deadline' ? 'selected' : ''}>استرداد كامل قبل الموعد بفترة محددة</option></select></label>
     ${renderFormField('الحد الأدنى للأيام قبل الموعد', 'cancellation_days', venue?.cancellation_days ?? 1, { type: 'number', min: 1, max: 365, step: 1 })}`}
-    <p class="help-text form-field full">يدفع العميل التأمين نقدًا لك، وتعيده له بعد المناسبة وفق اتفاقكما؛ لا يدخل في مبلغ الحجز ولا تستلمه المنصة. يسري الإعداد على الحجوزات الجديدة، والإيجار غير المسترد عند الإلغاء تستحقه بعد الرسوم.</p>`;
+    <p class="help-text form-field full">تستلم التأمين نقدًا من العميل، وتعيده له بعد المناسبة إذا لم يكن هناك ضرر. لا يدخل التأمين في مبلغ الحجز، ولا تستلمه المنصة. أي تغيير هنا يُطبّق على الحجوزات الجديدة فقط، وإذا ألغى العميل حجزًا لا يُسترد إيجاره يبقى الإيجار لك بعد خصم عمولة المنصة.</p>`;
   const policyFields = `${policyAnswersSection(venue)}<label class="form-field full"><span>ملاحظات إضافية عن سياسات القاعة</span><textarea name="policies" maxlength="2000" placeholder="مثل قواعد الضيافة واستخدام المرافق.">${h(venue?.policies || '')}</textarea></label>`;
   const adminFields = state.user.role === 'admin'
     ? `<div class="form-field"><span>رقم القاعة الإلكتروني</span><strong dir="ltr">${h(venue?.venue_number || 'يُنشأ تلقائيًا عند الحفظ')}</strong></div>${renderFormField('رقم الترخيص', 'license_number', venue?.license_number || '', { required: false })}<label class="form-field full"><span>سياسة تعديل الحجز</span><textarea name="change_policy" maxlength="1000">${h(venue?.change_policy || '')}</textarea></label><label class="form-field full"><span>معلومات التقسيط (للعرض فقط)</span><textarea name="installment_details" maxlength="500" placeholder="تظهر للعميل كمعلومة، ولا تفعّل تقسيطًا داخل النظام.">${h(venue?.installment_details || '')}</textarea></label>`
@@ -5192,7 +5231,10 @@ document.addEventListener('click', (event) => {
       const booking = bookingByIdOrToast(id);
       return booking && openDispute(booking, 'bookings', booking.venue);
     }
-    if (['deposit-approve', 'deposit-object', 'deposit-review', 'deposit-refund'].includes(type)) return depositAction(id, type);
+    if (type === 'record-refund') return recordRefund(id);
+    if (type === 'reschedule') return void run(() => requestReschedule(id));
+    if (type === 'reschedule-reject') return rejectReschedule(id);
+    if (type === 'reschedule-approve') return approveReschedule(id);
   }
   if (target.dataset.page) {
     window.clearTimeout(ownerBookingsSearchTimer);

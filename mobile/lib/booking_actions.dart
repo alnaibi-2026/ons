@@ -73,10 +73,97 @@ Future<void> cancelBooking(BuildContext context, AppState state, Map<String, dyn
   final policy = booking['cancellation_policy'] == 'deadline'
       ? 'يُسترد المبلغ إذا كان الإلغاء قبل الموعد بـ${booking['cancellation_days']} أيام على الأقل.'
       : 'الإيجار غير قابل للاسترداد بعد الدفع.';
-  final deposit = !service && numberOf(booking['deposit']) > 0 ? ' يُعاد التأمين كاملًا عند الإلغاء قبل الموعد.' : '';
-  final ok = await confirmDialog(context, 'إلغاء الحجز', '$policy$deposit', action: 'تأكيد الإلغاء', danger: true);
+  final ok = await confirmDialog(context, 'إلغاء الحجز', policy, action: 'تأكيد الإلغاء', danger: true);
   if (!ok) return;
   await state.act(() => state.api.post(_path(service ? 'service-bookings' : 'bookings', booking['id'], 'cancel')), success: 'أُلغي الحجز.');
+}
+
+/// One date change per paid booking, when the owner's policy allows it; the owner approves it.
+bool canRequestReschedule(Map<String, dynamic> booking, String userId) =>
+    booking['customer_id'] == userId &&
+    booking['status'] == 'confirmed' &&
+    booking['payment_status'] == 'paid' &&
+    text(booking['refund_status']).isEmpty &&
+    numberOf(booking['reschedule_days']) > 0 &&
+    numberOf(booking['reschedule_count']) == 0 &&
+    booking['reschedule_status'] != 'pending';
+
+Future<void> rescheduleBooking(BuildContext context, AppState state, Map<String, dynamic> booking) async {
+  List<Map<String, dynamic>> services;
+  try {
+    final event = await state.api.get('/api/customer/events/${Uri.encodeComponent(text(booking['id']))}');
+    services = listOf(event['services'])
+        .where((item) => ['pending', 'awaiting_payment', 'confirmed'].contains(item['status']))
+        .toList();
+  } catch (failure) {
+    state.onMessage?.call('$failure', error: true);
+    return;
+  }
+  if (!context.mounted) return;
+  final now = DateTime.now();
+  final picked = await showDatePicker(
+    context: context,
+    initialDate: now.add(const Duration(days: 1)),
+    firstDate: now.add(const Duration(days: 1)),
+    lastDate: now.add(const Duration(days: 730)),
+    helpText: tr('اختر التاريخ الجديد'),
+  );
+  if (picked == null || !context.mounted) return;
+  final date = isoDate(picked);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('طلب تغيير موعد الحجز'),
+      content: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          InfoRow('الموعد الحالي', dateLabel(booking['date'])),
+          InfoRow('التاريخ الجديد', dateLabel(date), strong: true),
+          const SizedBox(height: 8),
+          const Text('يُسمح بتغيير واحد فقط، ويصبح نافذًا بعد موافقة صاحب القاعة. يبقى المبلغ المدفوع كما هو.',
+              style: TextStyle(color: muted, fontSize: 13)),
+          if (services.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('لديك خدمات محجوزة في الموعد الحالي', style: TextStyle(fontWeight: FontWeight.w700, color: bad)),
+            for (final item in services) ...[
+              const SizedBox(height: 6),
+              Text('${item['service_name']} · ${item['provider_name']}'),
+              Text(
+                  item['cancellation_policy'] == 'deadline'
+                      ? 'يسمح بالإلغاء واسترداد المبلغ قبل الموعد بـ${item['cancellation_days']} أيام'
+                      : 'لا يسمح بالإلغاء واسترداد المبلغ',
+                  style: const TextStyle(color: muted, fontSize: 13)),
+            ],
+            const SizedBox(height: 8),
+            const Text('تبقى هذه الخدمات على موعدها الحالي ولا تنتقل مع القاعة. تغيير موعدها أو إلغاؤها مسؤوليتك وفق سياسة كل مقدم خدمة.',
+                style: TextStyle(fontSize: 13)),
+          ],
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(services.isEmpty ? 'إرسال الطلب' : 'أتحمل المسؤولية وأرسل الطلب'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await state.act(
+    () => state.api.post(_path('bookings', booking['id'], 'reschedule'), {'date': date, 'accept_services': services.isNotEmpty}),
+    success: 'أُرسل طلب تغيير الموعد إلى صاحب القاعة.',
+  );
+}
+
+/// The date-change state of a venue booking, for customers and owners.
+List<Widget> rescheduleLines(Map<String, dynamic> booking) {
+  final status = text(booking['reschedule_status']);
+  return [
+    if (status == 'pending') InfoRow('طلب تغيير الموعد بانتظار صاحب القاعة', dateLabel(booking['reschedule_date'])),
+    if (status == 'approved') InfoRow('الموعد السابق', dateLabel(booking['reschedule_from'])),
+    if (status == 'rejected') InfoRow('رُفض تغيير الموعد', text(booking['reschedule_reason'])),
+    if (status == 'expired') const InfoRow('طلب تغيير الموعد', 'انتهت مهلة الرد'),
+  ];
 }
 
 Future<void> disputeBooking(BuildContext context, AppState state, Map<String, dynamic> booking, {bool service = false}) async {
@@ -211,6 +298,9 @@ List<Widget> customerVenueActions(BuildContext context, AppState state, Map<Stri
       OutlinedButton.icon(onPressed: () => reviewVenueBooking(context, state, booking), icon: const Icon(Icons.star_outline), label: const Text('تقييم')),
     if (canDispute(booking, userId))
       OutlinedButton.icon(onPressed: () => disputeBooking(context, state, booking), icon: const Icon(Icons.report_outlined), label: const Text('اعتراض')),
+    if (canRequestReschedule(booking, userId))
+      OutlinedButton.icon(
+          onPressed: () => rescheduleBooking(context, state, booking), icon: const Icon(Icons.edit_calendar_outlined), label: const Text('تغيير الموعد')),
     if (_cancellable(booking) && (['pending', 'awaiting_payment'].contains(status) || status == 'confirmed' && booking['payment_status'] == 'paid' && text(booking['refund_status']).isEmpty))
       TextButton(onPressed: () => cancelBooking(context, state, booking), child: const Text('إلغاء الحجز', style: TextStyle(color: bad))),
   ];
@@ -239,6 +329,7 @@ List<Widget> settlementLines(Map<String, dynamic> booking) {
   final currency = booking['currency'];
   final dispute = text(booking['dispute_status']);
   return [
+    ...rescheduleLines(booking),
     if (numberOf(booking['refund_due']) > 0)
       InfoRow(booking['refund_status'] == 'refunded' ? 'المبلغ المُرجع' : 'المبلغ المستحق إرجاعه', money(booking['refund_due'], currency)),
     if (numberOf(booking['refund_amount']) > 0)

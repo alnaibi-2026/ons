@@ -33,6 +33,7 @@ You are responsible for keeping your password secret and for everything done thr
 - Rentals follow the cancellation policy shown for each venue or service before booking: either non-refundable, or fully refundable if cancelled the stated number of days before the date.
 - The deposit is not part of refunds made through the platform; if a booking is cancelled after it was handed over, the venue owner returns it directly.
 - If the partner cancels the booking or cannot provide it, the customer receives a full refund of the amount paid.
+- If the venue's policy allows date changes, the customer may ask once to move a confirmed booking, at least the stated number of days before the event; the date changes only with the venue owner's approval. Services booked with the venue keep their original date, and changing or cancelling them is the customer's responsibility under each provider's policy.
 - Refunds are made to the original payment method; banks may take several working days to show them.
 - These terms do not affect consumer rights under the Consumer Protection Law issued by Royal Decree No. 66/2014.
 

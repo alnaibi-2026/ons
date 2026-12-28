@@ -15,12 +15,7 @@
     'قرار الإدارة': 'Administration decision',
     'سبب الاعتراض': 'Objection reason',
     'انتهت المناسبة: عاين القاعة': 'The event has ended: inspect the venue',
-    'بقيت 24 ساعة للاعتراض على التأمين': '24 hours left to object to the deposit',
-    'تقرر إرجاع التأمين': 'Your deposit will be returned',
-    'انتهت مهلة الاعتراض على التأمين': 'The time to object to the deposit has ended',
-    'التأمين بانتظار الإرجاع': 'Deposit awaiting return',
     'اعتراض عميل ينتظر قرارك': 'A customer objection needs your decision',
-    'تعذر إرجاع التأمين تلقائيًا': 'The deposit could not be returned automatically',
     'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.': 'Dues become payable 48 hours after the event ends unless the customer objects.',
     'اعترض العميل على الحجز': 'The customer objected to the booking',
     'استلمنا اعتراضك': 'We received your objection',
@@ -35,7 +30,6 @@
     'أُرسل اعتراضك إلى الإدارة.': 'Your objection was sent to the administration.',
     'اعتراض العميل بانتظار قرار الإدارة': 'Customer objection awaiting the administration',
     'أُغلق اعتراض العميل': 'Customer objection closed',
-    'لصاحب القاعة 48 ساعة بعد انتهاء المناسبة للاعتراض على التأمين، ثم يتقرر إرجاعه': 'The venue owner has 48 hours after the event to object to the deposit; then its return is decided',
     'تابع مستحقاتك وما حوّلته الإدارة إلى حسابك.': 'Track your dues and what the administration transferred to your account.',
     'الاعتراض متاح للحجوزات المؤكدة والمدفوعة عبر المنصة.': 'Objections are available for confirmed bookings paid through the platform.',
     'سبق تسجيل اعتراض على هذا الحجز.': 'An objection was already recorded for this booking.',
@@ -137,12 +131,11 @@
     'البطاقة أو التحويل البنكي': 'Card or bank transfer',
     'مبلغ الإرجاع بانتظار الإدارة': 'The refund is awaiting the administration',
     'اكتملت التسوية': 'Settlement completed',
-    'يُدفع التأمين ضمن الإجمالي': 'The deposit is included in the total',
     'يُدفع التأمين نقدًا لصاحب القاعة، ولا يدخل في مبلغ الحجز.': 'The deposit is paid in cash to the venue owner and is not part of the booking amount.',
     'التأمين (نقدًا لصاحب القاعة)': 'Deposit (cash to the venue owner)',
     'الإيجار غير قابل للاسترداد عند الإلغاء.': 'The rental is not refunded on cancellation.',
     'سيُلغى الطلب ويُتاح التاريخ لغيرك.': 'The request will be cancelled and the date opened to others.',
-    'يدفع العميل التأمين نقدًا لك، وتعيده له بعد المناسبة وفق اتفاقكما؛ لا يدخل في مبلغ الحجز ولا تستلمه المنصة. يسري الإعداد على الحجوزات الجديدة، والإيجار غير المسترد عند الإلغاء تستحقه بعد الرسوم.': 'The customer pays the deposit to you in cash, and you return it after the event as you agree; it is not part of the booking amount and the platform does not receive it. The setting applies to new bookings, and rental not refunded on cancellation is yours after fees.',
+    'تستلم التأمين نقدًا من العميل، وتعيده له بعد المناسبة إذا لم يكن هناك ضرر. لا يدخل التأمين في مبلغ الحجز، ولا تستلمه المنصة. أي تغيير هنا يُطبّق على الحجوزات الجديدة فقط، وإذا ألغى العميل حجزًا لا يُسترد إيجاره يبقى الإيجار لك بعد خصم عمولة المنصة.': 'You receive the deposit in cash from the customer and return it after the event if there is no damage. The deposit is not part of the booking amount, and the platform does not receive it. Changes here apply to new bookings only, and if a customer cancels a booking whose rental is not refunded, the rental stays yours after the platform\'s commission.',
     'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.': 'Pay after the venue approves, by card or by bank transfer.',
     'دفع آمن': 'Secure payment',
     'تنتقل إلى صفحة الدفع الآمنة لإتمام الدفع': 'Continue to the secure payment page to pay',
@@ -151,9 +144,7 @@
     'تُدخل بيانات البطاقة في صفحة بوابة الدفع فقط، ولا يراها أنس ولا يحفظها.': 'Card details are entered only on the payment gateway’s page. Ons never sees or stores them.',
     'متابعة الدفع': 'Continue to payment',
     'اختر طريقة دفع متاحة.': 'Choose an available payment method.',
-    'تسوية التأمين': 'Deposit settlement',
     'حُفظت التسوية.': 'Settlement saved.',
-    'تؤكد سلامة القاعة بعد انتهاء الحجز، وتعيد الإدارة التأمين إلى العميل.': 'You confirm the venue is undamaged after the booking, and the administration returns the deposit to the customer.',
     'سُجلت الموافقة وبات الإرجاع بانتظار الإدارة.': 'Approval recorded. The refund is awaiting the administration.',
     'عبر صفحة الدفع الآمنة': 'Through the secure payment page',
     'تحويل إلى حساب القاعة مع الإيصال': 'Transfer to the venue’s account with a receipt',
@@ -539,6 +530,29 @@
     'إلغاء الحجز': 'Cancel booking',
     'سبب الرفض': 'Rejection reason',
     'سبب الإلغاء': 'Cancellation reason',
+    'طلب تغيير الموعد': 'Request a date change',
+    'رفض تغيير الموعد': 'Decline the date change',
+    'الموافقة على الموعد الجديد': 'Approve the new date',
+    'طلب تغيير موعد الحجز': 'Request a booking date change',
+    'التاريخ الجديد': 'New date',
+    'إرسال الطلب': 'Send request',
+    'اختر التاريخ الجديد من التقويم.': 'Choose the new date on the calendar.',
+    'أكد أنك قرأت سياسات الخدمات المرتبطة.': 'Confirm that you have read the policies of the linked services.',
+    'أُرسل طلب تغيير الموعد إلى صاحب القاعة.': 'Your date change request was sent to the venue owner.',
+    'يبقى الحجز على موعده الحالي': 'The booking keeps its current date',
+    'رُفض طلب تغيير الموعد وأُبلغ العميل.': 'The date change was declined and the customer was told.',
+    'تغير موعد الحجز وأُبلغ العميل.': 'The booking date changed and the customer was told.',
+    'الموافقة': 'Approve',
+    'انتهت مهلة الرد على طلب تغيير الموعد، وبقي الموعد كما هو.': 'The date change request was not answered in time; the date stays the same.',
+    'لا تسمح القاعة بتغيير موعد هذا الحجز.': 'The venue does not allow changing the date of this booking.',
+    'تبقى هذه الخدمات على موعدها الحالي ولا تنتقل مع القاعة. تغيير موعدها أو إلغاؤها مسؤوليتك وفق سياسة كل مقدم خدمة.': 'These services keep their current date and do not move with the venue. Changing or cancelling them is your responsibility, under each provider\'s policy.',
+    'قرأت سياسات الخدمات وأتحمل مسؤولية تغيير موعدها': 'I have read the service policies and take responsibility for changing their dates',
+    'لا يسمح بالإلغاء واسترداد المبلغ': 'No cancellation refund',
+    'طلب تغيير موعد حجز': 'Booking date change request',
+    'وافق صاحب القاعة على تغيير الموعد': 'The venue owner approved the date change',
+    'تعذر تغيير موعد الحجز': 'The booking date could not be changed',
+    'انتهت مهلة الرد على طلب تغيير الموعد': 'The date change request was not answered in time',
+    'السماح بتغيير موعد الحجز': 'Booking date change allowed',
     'تفاصيل الحجز': 'Booking details',
     'طريقة الدفع': 'Payment method',
     'تحويل بنكي': 'Bank transfer',
@@ -1219,6 +1233,14 @@
     result = result.replace(/^([0-9٠-٩]+) صور أعمال$/u, '$1 work photos');
     result = result.replace(/^يُسترد المبلغ عند الإلغاء قبل الموعد بـ([0-9٠-٩]+) أيام على الأقل\.$/u, 'Refunded if cancelled at least $1 days before.');
     result = result.replace(/^مقدم خدمة · (.+)$/u, 'Service provider · $1');
+    result = result.replace(/^طلب تغيير الموعد إلى (.+) بانتظار رد صاحب القاعة\.$/u, 'Date change to $1 is waiting for the venue owner.');
+    result = result.replace(/^غُيّر موعد الحجز من (.+)\.$/u, 'The booking date was changed from $1.');
+    result = result.replace(/^رُفض طلب تغيير الموعد: /u, 'The date change was declined: ');
+    result = result.replace(/^يمكن تغيير الموعد مرة واحدة بموافقة صاحب القاعة، بطلب قبل المناسبة بـ([0-9٠-٩]+) أيام على الأقل\.$/u, 'The date can be changed once with the owner\'s approval, if requested at least $1 days before the event.');
+    result = result.replace(/^موعدك الحالي (.+)\. يُسمح بتغيير واحد فقط، ويصبح نافذًا بعد موافقة صاحب القاعة\. يبقى المبلغ المدفوع كما هو\.$/u, 'Your current date is $1. Only one change is allowed, and it applies once the venue owner approves. The amount paid stays the same.');
+    result = result.replace(/^لديك خدمات محجوزة في (.+)$/u, 'You have services booked on $1');
+    result = result.replace(/^يسمح بالإلغاء واسترداد المبلغ قبل الموعد بـ([0-9٠-٩]+) أيام$/u, 'Refundable if cancelled $1 days before');
+    result = result.replace(/^ينتقل الحجز من (.+) إلى (.+)، ويُتاح التاريخ القديم لغيره\.$/u, 'The booking moves from $1 to $2, and the old date opens to others.');
     result = result.replace(/حتى\s*([0-9٠-٩٬,]+)\s*ضيف(?:ة)?/gu, (_, count) => {
       const westernCount = count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
       return `Up to ${westernCount} guests`;

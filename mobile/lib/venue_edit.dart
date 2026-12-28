@@ -491,7 +491,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
               _field(_deposit, 'مبلغ التأمين', number: true),
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
-                child: Text('يدفعه العميل نقدًا لك، وتعيده له بعد المناسبة وفق اتفاقكما. لا يدخل في مبلغ الحجز ولا تستلمه المنصة.', style: TextStyle(color: muted, fontSize: 12)),
+                child: Text('تستلم التأمين نقدًا من العميل، وتعيده له بعد المناسبة إذا لم يكن هناك ضرر. لا يدخل التأمين في مبلغ الحجز، ولا تستلمه المنصة. أي تغيير هنا يُطبّق على الحجوزات الجديدة فقط، وإذا ألغى العميل حجزًا لا يُسترد إيجاره يبقى الإيجار لك بعد خصم عمولة المنصة.', style: TextStyle(color: muted, fontSize: 12)),
               ),
               if (!hasCancellationItem) ...[
                 Padding(
@@ -509,7 +509,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
                 ),
                 if (_cancellationPolicy == 'deadline') _field(_cancellationDays, 'الحد الأدنى للأيام قبل الموعد', number: true),
               ],
-              const Text('التأمين يُعاد كاملًا عند الإلغاء قبل بدء الموعد، والإيجار غير المسترد يستحقه المالك بعد الرسوم.',
+              const Text('إذا ألغى العميل حجزًا لا يُسترد إيجاره، يبقى الإيجار لك بعد خصم عمولة المنصة.',
                   style: TextStyle(color: muted, fontSize: 12)),
             ]),
             _section('سياسات القاعة', [

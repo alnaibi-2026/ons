@@ -10,9 +10,6 @@ import { generateKeyPairSync } from 'node:crypto';
 import { createRiwaqApp } from '../server.js';
 import { readServiceAccount } from '../firebase-push.js';
 
-/** Bookings made before the deposit moved to cash had the platform hold it; the old settlement still serves them. */
-const holdDepositOnPlatform = (db, id) => db.prepare(`UPDATE bookings SET deposit=cash_deposit,total=ROUND(total+cash_deposit,2),cash_deposit=0
-  WHERE id=? AND cash_deposit>0`).run(id);
 
 const PASSWORD = 'TsBirxOlrE2c#7q-Wn';
 const HOUR = 60 * 60 * 1000;
@@ -262,7 +259,6 @@ async function thawaniSetup(t, { live = false } = {}) {
     const created = await customer.request('/api/bookings', { venue_id: venue.id, date, guests: 10, package: 'أساسية', ...extra });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const { id } = created.body.booking;
-    holdDepositOnPlatform(f.app.db, id);
     assert.equal((await owner.request(`/api/bookings/${id}/approve`, {})).status, 200);
     return id;
   };
@@ -436,27 +432,31 @@ test('customers keep a bank account for refunds, and only administrators see it'
   assert.deepEqual(listed.map((item) => [item.user_id, item.account_name]), [[f.customer.id, 'عميل أنس']]);
 });
 
-test('deposits are returned by bank transfer: the kept part, or all of it when the administration cancels', async (t) => {
+test('refunds go back by bank transfer: the rental the policy returns, or all of it when the administration cancels', async (t) => {
   const f = await thawaniSetup(t, { live: true });
-  f.app.db.prepare("UPDATE venues SET deposit=41,cancellation_policy='non_refundable' WHERE id=?").run(f.venue.id);
-  const terms = { deposit: 41, cancellation_policy: 'non_refundable', cancellation_days: 1 };
-  const kept = await f.paid('2030-02-10', terms);
-  assert.equal((await f.customer.request(`/api/bookings/${kept.id}/cancel`, {})).status, 200);
-  assert.equal(f.row(kept.id).refund_due, 41);
-  const settle = (reference = 'TRF-2001') => f.admin(`/api/bookings/${kept.id}/record-refund`, { reference });
+  f.app.db.prepare("UPDATE venues SET cancellation_policy='deadline',cancellation_days=1 WHERE id=?").run(f.venue.id);
+  const refundable = await f.paid('2030-02-10', { deposit: 0, cancellation_policy: 'deadline', cancellation_days: 1 });
+  assert.equal((await f.customer.request(`/api/bookings/${refundable.id}/cancel`, {})).status, 200);
+  const total = f.row(refundable.id).total;
+  assert.equal(f.row(refundable.id).refund_due, total);
+  const settle = (reference = 'TRF-2001') => f.admin(`/api/bookings/${refundable.id}/record-refund`, { reference });
   assert.equal((await settle('')).body.code, 'refund_reference_required');
   assert.equal((await settle()).body.status, 'done');
-  assert.equal(f.refunded(kept.id), 41_000);
-  assert.equal(f.row(kept.id).refund_status, 'recorded');
-  assert.equal(f.row(kept.id).deposit_status, 'settled');
+  assert.equal(f.refunded(refundable.id), Math.round(total * 1000));
+  assert.equal(f.row(refundable.id).refund_status, 'recorded');
   assert.equal((await settle()).status, 409);
+  assert.equal(await f.balance(), 0, 'a returned rental earns the venue nothing');
+
+  f.app.db.prepare("UPDATE venues SET cancellation_policy='non_refundable' WHERE id=?").run(f.venue.id);
+  const kept = await f.paid('2030-02-12', { deposit: 0, cancellation_policy: 'non_refundable', cancellation_days: 1 });
+  assert.equal((await f.customer.request(`/api/bookings/${kept.id}/cancel`, {})).status, 200);
+  assert.deepEqual([f.row(kept.id).refund_due, f.row(kept.id).refund_status], [0, '']);
   const rental = await f.balance();
   assert.ok(rental > 0, 'the venue keeps the non-refundable rental');
 
-  const cancelled = await f.paid('2030-02-11', terms);
+  const cancelled = await f.paid('2030-02-11', { deposit: 0, cancellation_policy: 'non_refundable', cancellation_days: 1 });
   assert.equal((await f.admin(`/api/bookings/${cancelled.id}/refund`, { reason: 'تعذر استقبال المناسبة', reference: 'TRF-2002' })).body.status, 'done');
   assert.equal(f.refunded(cancelled.id), cancelled.payment.amount);
-  assert.equal(f.row(cancelled.id).deposit_status, 'settled');
   assert.equal(await f.balance(), rental, 'a fully returned booking earns the venue nothing');
   assert.equal(f.thawani.fetchImpl.refundRequests.length, 0);
 });
@@ -563,13 +563,13 @@ test('production accepts real payments only with a valid encryption key', () => 
   assert.doesNotMatch(start({ ...demos, RIWAQ_PAYMENT_MODE: 'sandbox' }), /is ignored/);
 });
 
-const DEPOSIT_TERMS = { deposit: 41, cancellation_policy: 'non_refundable', cancellation_days: 1 };
+const PAID_TERMS = { deposit: 0, cancellation_policy: 'non_refundable', cancellation_days: 1 };
 
-/** A paid booking with a deposit on 3 January 2030; `at(hours)` moves the clock relative to its end and runs the due work. */
-async function depositSetup(t) {
+/** A paid booking on 3 January 2030; `at(hours)` moves the clock relative to its end and runs the due work. */
+async function paidSetup(t) {
   const f = await thawaniSetup(t, { live: true });
-  f.app.db.prepare("UPDATE venues SET deposit=41,cancellation_policy='non_refundable' WHERE id=?").run(f.venue.id);
-  const booking = await f.paid('2030-01-03', DEPOSIT_TERMS);
+  f.app.db.prepare("UPDATE venues SET cancellation_policy='non_refundable' WHERE id=?").run(f.venue.id);
+  const booking = await f.paid('2030-01-03', PAID_TERMS);
   const end = Date.parse(`2030-01-03T${f.row(booking.id).end}:00+04:00`);
   const at = async (hours) => { f.time.now = new Date(end + hours * HOUR); await f.app.runDueWork(); };
   const told = (userId, title) => f.app.db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND title LIKE ?').get(userId, `${title}%`).n;
@@ -577,60 +577,8 @@ async function depositSetup(t) {
   return { ...f, ...booking, at, told, dues, sent: f.thawani.fetchImpl.refundRequests, booking: () => f.row(booking.id) };
 }
 
-test('a deposit nobody objects to waits for the administrator\'s transfer 48 hours after the event, with an alert a day before', async (t) => {
-  const f = await depositSetup(t);
-  const admin = f.app.db.prepare("SELECT id FROM users WHERE role='admin'").get().id;
-  await f.at(-1);
-  assert.equal(f.told(f.owner.id, 'انتهت المناسبة'), 0);
-  await f.at(0.1);
-  await f.at(0.2);
-  assert.equal(f.told(f.owner.id, 'انتهت المناسبة'), 1);
-  await f.at(24.1);
-  await f.at(25);
-  assert.equal(f.told(f.owner.id, 'بقيت 24 ساعة'), 1);
-  await f.at(47.9);
-  assert.equal(f.booking().deposit_status, 'awaiting_owner');
-  await f.at(48.2);
-  await f.at(49);
-  assert.equal(f.booking().refund_status, 'due');
-  assert.equal(f.told(admin, 'التأمين بانتظار الإرجاع'), 1);
-  assert.equal(f.sent.length, 0, 'nothing goes back without the administrator');
-  assert.equal((await f.admin(`/api/bookings/${f.id}/record-refund`, { reference: 'TRF-5001' })).body.status, 'done');
-  assert.equal(f.booking().deposit_status, 'settled');
-  assert.equal(f.booking().refund_status, 'recorded');
-  assert.equal(f.booking().status, 'confirmed');
-  assert.equal(f.refunded(f.id), 41_000);
-  assert.equal(f.told(f.customer.id, 'حوّلنا المبلغ المسترد إلى حسابك البنكي'), 1);
-});
-
-test('an owner always gets a full day after the alert, even if the server was asleep', async (t) => {
-  const f = await depositSetup(t);
-  await f.at(60);
-  await f.at(83);
-  assert.equal(f.told(f.owner.id, 'بقيت 24 ساعة'), 1);
-  assert.equal(f.told(f.owner.id, 'انتهت المناسبة'), 0);
-  assert.equal(f.booking().deposit_status, 'awaiting_owner');
-  await f.at(84.1);
-  assert.equal(f.booking().refund_status, 'due');
-  assert.equal(f.sent.length, 0);
-});
-
-test('an owner objection holds the deposit until the administration decides', async (t) => {
-  const f = await depositSetup(t);
-  await f.at(30);
-  assert.equal((await f.owner.request(`/api/bookings/${f.id}/deposit-owner`, { decision: 'object', amount: 10, reason: 'تلف في الإضاءة' })).status, 200);
-  await f.at(80);
-  assert.equal(f.booking().deposit_status, 'disputed');
-  assert.notEqual(f.booking().refund_status, 'due');
-  assert.equal((await f.admin(`/api/bookings/${f.id}/deposit-review`, { amount: 10, reason: 'ثبت التلف' })).status, 200);
-  await f.at(81);
-  assert.equal((await f.admin(`/api/bookings/${f.id}/record-refund`, { reference: 'TRF-6001' })).body.status, 'done');
-  assert.equal(f.refunded(f.id), 31_000);
-  assert.equal(f.sent.length, 0);
-});
-
-test('a customer objection holds the dues, and what the administration grants returns together with the deposit', async (t) => {
-  const f = await depositSetup(t);
+test('a customer objection holds the dues, and what the administration grants goes back to the customer', async (t) => {
+  const f = await paidSetup(t);
   const object = (request = f.customer.request) => request(`/api/bookings/${f.id}/dispute`, { reason: 'انقطعت الكهرباء ساعة كاملة' });
   const resolve = (body, request = f.admin) => request(`/api/bookings/${f.id}/resolve-dispute`, body);
   await f.at(-20);
@@ -642,22 +590,21 @@ test('a customer objection holds the dues, and what the administration grants re
   const other = await f.register('other@example.test', 'customer');
   assert.equal((await object(other.request)).status, 403);
   assert.equal((await resolve({ amount: 0, reason: 'قرار مبكر' })).body.code, 'dispute_not_open');
-  assert.equal((await f.owner.request(`/api/bookings/${f.id}/deposit-owner`, { decision: 'approve' })).status, 200);
   assert.equal((await object()).status, 200);
   assert.equal((await object()).body.code, 'duplicate_dispute');
   await f.at(60);
   assert.equal(f.sent.length, 0, 'nothing goes back without the administrator');
-  assert.equal(f.booking().refund_due, 41);
+  assert.equal(f.booking().refund_due, 0);
   assert.equal((await f.dues()).remaining, 0);
 
-  const rental = Number((f.booking().total - 41).toFixed(2));
+  const rental = f.booking().total;
   assert.equal((await resolve({ amount: 20, reason: 'انقطاع مثبت' }, f.owner.request)).status, 403);
   assert.equal((await resolve({ amount: rental + 1, reason: 'انقطاع مثبت' })).body.code, 'invalid_dispute_amount');
   assert.equal((await resolve({ amount: 20, reason: 'انقطاع مثبت' })).status, 200);
   await f.at(61);
-  assert.equal(f.booking().refund_due, 61);
+  assert.equal(f.booking().refund_due, 20);
   assert.equal((await f.admin(`/api/bookings/${f.id}/record-refund`, { reference: 'TRF-7001' })).body.status, 'done');
-  assert.equal(f.refunded(f.id), 61_000);
+  assert.equal(f.refunded(f.id), 20_000);
   assert.equal(f.sent.length, 0);
   const after = await f.dues();
   const net = rental - 20 - Number(((rental - 20) * f.booking().commission_rate / 100).toFixed(2));
@@ -666,8 +613,8 @@ test('a customer objection holds the dues, and what the administration grants re
 });
 
 test('objections close after 48 hours and rejecting one releases the full dues', async (t) => {
-  const f = await depositSetup(t);
-  const second = await f.paid('2030-01-04', DEPOSIT_TERMS);
+  const f = await paidSetup(t);
+  const second = await f.paid('2030-01-04', PAID_TERMS);
   await f.at(2);
   assert.equal((await f.customer.request(`/api/bookings/${f.id}/dispute`, { reason: 'لم يعجبني مستوى الخدمة' })).status, 200);
   assert.equal((await f.admin(`/api/bookings/${f.id}/resolve-dispute`, { amount: 0, reason: 'لا يوجد ما يثبت' })).status, 200);
@@ -1632,4 +1579,70 @@ test('restoring a backup takes an upload check, a review of what is lost, and a 
   before.close();
   assert.ok(kept, 'the data from before the restore is kept');
   assert.equal(await applyPendingRestore(path.dirname(dbFile), dbFile), null, 'nothing is swapped twice');
+});
+
+test('a customer moves a paid booking once, under the owner policy and with the owner approval; linked services stay behind', async (t) => {
+  const f = await thawaniSetup(t, { live: true });
+  const allow = (answer) => f.app.db.prepare('UPDATE venues SET policy_answers=? WHERE id=?')
+    .run(JSON.stringify({ 'vp-change': answer }), f.venue.id);
+  allow({ allowed: true, days: 3 });
+  const { id } = await f.paid('2030-01-10', PAID_TERMS);
+  assert.equal(f.row(id).reschedule_days, 3);
+  const move = (body, bookingId = id, request = f.customer.request) => request(`/api/bookings/${bookingId}/reschedule`, body);
+
+  // A service booked for the same day is warned about before the request goes in.
+  const provider = await f.register('provider@example.test', 'provider');
+  await provider.request('/api/provider/categories', { categories: ['photography'] }, 'PUT');
+  const definition = { category: 'photography', name: 'تصوير', description: '', price: 50, start: '17:00', end: '20:00', cancellation_policy: 'non_refundable', cancellation_days: 1 };
+  const { service } = (await provider.request('/api/provider/services', { ...definition, active: true })).body;
+  await f.admin(`/api/admin/provider-commissions/${provider.id}`, { rate: 10 }, 'PUT');
+  const linked = await f.customer.request('/api/service-bookings', { ...definition, service_id: service.id, service_name: service.name,
+    vehicle_type: '', decoration_package: '', date: '2030-01-10', venue_booking_id: id });
+  assert.equal(linked.status, 201, JSON.stringify(linked.body));
+  const event = await f.customer.request(`/api/customer/events/${id}`);
+  assert.equal(event.body.services[0].cancellation_policy, 'non_refundable');
+
+  const taken = await f.approved('2030-01-12');
+  assert.equal((await move({ date: '2030-01-15' }, id, f.owner.request)).status, 403);
+  assert.equal((await move({ date: '2030-01-15' })).body.code, 'services_ack_required');
+  assert.equal((await move({ date: '2030-01-12', accept_services: true })).body.code, 'booking_conflict');
+  assert.equal((await move({ date: '2030-01-10', accept_services: true })).body.code, 'invalid_date');
+  assert.equal((await move({ date: '2030-01-15', accept_services: true })).status, 200);
+  assert.equal((await move({ date: '2030-01-16', accept_services: true })).body.code, 'reschedule_pending');
+  // The requested day is held while the owner decides.
+  const calendar = await f.customer.request(`/api/venues/${f.venue.id}/availability?month=2030-01`);
+  assert.ok(calendar.body.unavailableDates.includes('2030-01-15'));
+  assert.ok(calendar.body.unavailableDates.includes('2030-01-10'));
+  const other = await f.register('other@example.test', 'customer');
+  assert.equal((await other.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-15', guests: 10, package: 'أساسية' })).body.code, 'booking_conflict');
+  const owners = await f.owner.request('/api/owner/bookings?status=action_required');
+  assert.ok(owners.body.bookings.some((item) => item.id === id), JSON.stringify(owners.body));
+
+  // A refusal does not use up the one change.
+  assert.equal((await f.customer.request(`/api/bookings/${id}/reschedule-reject`, { reason: 'محاولة من العميل' })).status, 403);
+  assert.equal((await f.owner.request(`/api/bookings/${id}/reschedule-reject`, { reason: 'التاريخ محجوز لصيانة' })).status, 200);
+  assert.deepEqual([f.row(id).reschedule_status, f.row(id).reschedule_count, f.row(id).date], ['rejected', 0, '2030-01-10']);
+  assert.equal((await move({ date: '2030-01-15', accept_services: true })).status, 200);
+  assert.equal((await f.owner.request(`/api/bookings/${id}/reschedule-approve`, {})).status, 200);
+  const moved = f.row(id);
+  assert.deepEqual([moved.date, moved.reschedule_from, moved.reschedule_status, moved.reschedule_count, moved.reschedule_date],
+    ['2030-01-15', '2030-01-10', 'approved', 1, '']);
+  const serviceRow = f.app.db.prepare('SELECT date,venue_booking_id,status FROM service_bookings WHERE id=?').get(linked.body.id);
+  assert.deepEqual({ ...serviceRow }, { date: '2030-01-10', venue_booking_id: null, status: serviceRow.status });
+  assert.equal((await move({ date: '2030-01-20' })).body.code, 'reschedule_used');
+  assert.equal((await f.owner.request(`/api/bookings/${id}/reschedule-approve`, {})).body.code, 'reschedule_not_pending');
+
+  // Too close to the event, an unanswered request, and a venue that does not allow changes.
+  const soon = await f.paid('2030-01-03', PAID_TERMS);
+  assert.equal((await move({ date: '2030-01-25' }, soon.id)).body.code, 'reschedule_too_late');
+  const later = await f.paid('2030-01-20', PAID_TERMS);
+  assert.equal((await move({ date: '2030-01-22' }, later.id)).status, 200);
+  f.time.now = new Date(f.time.now.getTime() + 49 * HOUR);
+  await f.app.runDueWork();
+  assert.deepEqual([f.row(later.id).reschedule_status, f.row(later.id).date, f.row(later.id).reschedule_date], ['expired', '2030-01-20', '']);
+  allow({ allowed: false });
+  const fixed = await f.paid('2030-01-28', PAID_TERMS);
+  assert.equal(f.row(fixed.id).reschedule_days, 0);
+  assert.equal((await move({ date: '2030-01-29' }, fixed.id)).body.code, 'reschedule_not_allowed');
+  assert.ok(taken);
 });

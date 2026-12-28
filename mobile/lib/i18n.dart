@@ -6,6 +6,7 @@ import 'i18n_en.dart';
 
 /// Templates for strings built with values, matched after the exact dictionary.
 final List<(RegExp, String)> _patterns = [
+  (RegExp(r'^يسمح بالإلغاء واسترداد المبلغ قبل الموعد بـ(\d+) أيام$'), r'Refundable if cancelled $1 days before'),
   (RegExp(r'^(\d+) غير مقروءة$'), r'$1 unread'),
   (RegExp(r'^رُفض آخر طلب تغيير: (.+)$'), r'Your last change request was declined: $1'),
   (RegExp(r'^يُسترد المبلغ عند الإلغاء قبل الموعد بـ(\d+) أيام على الأقل\.$'), r'Refunded if cancelled at least $1 days before.'),

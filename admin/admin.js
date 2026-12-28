@@ -17,21 +17,9 @@ const ENGLISH = {
   'المبلغ المعاد': 'Amount returned',
   'قرار الإدارة': 'Administration decision',
   'انتهت المناسبة: عاين القاعة': 'The event has ended: inspect the venue',
-  'بقيت 24 ساعة للاعتراض على التأمين': '24 hours left to object to the deposit',
-  'تقرر إرجاع التأمين': 'Your deposit will be returned',
-  'انتهت مهلة الاعتراض على التأمين': 'The time to object to the deposit has ended',
-  'التأمين بانتظار الإرجاع': 'Deposit awaiting return',
   'اعتراض عميل ينتظر قرارك': 'A customer objection needs your decision',
-  'تعذر إرجاع التأمين تلقائيًا': 'The deposit could not be returned automatically',
   'تصبح المستحقات قابلة للتحويل بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض العميل.': 'Dues become payable 48 hours after the event ends unless the customer objects.',
   'كشف التحويل (Excel)': 'Transfer statement (Excel)',
-  'الإرجاع التلقائي للتأمين': 'Automatic deposit return',
-  'يعود التأمين إلى بطاقة العميل تلقائيًا بعد 48 ساعة من انتهاء المناسبة إذا لم يعترض أحد.': 'The deposit goes back to the customer’s card automatically 48 hours after the event if nobody objects.',
-  'بعد 48 ساعة من انتهاء المناسبة دون اعتراض يصلك تنبيه، وتعيد التأمين بنفسك من صفحة الحجز.': 'After 48 hours without an objection you are notified and return the deposit yourself from the booking.',
-  'إيقاف الإرجاع التلقائي': 'Turn off automatic return',
-  'تفعيل الإرجاع التلقائي': 'Turn on automatic return',
-  'توقف الإرجاع التلقائي للتأمين.': 'Automatic deposit return is off.',
-  'بعد التفعيل يعود التأمين إلى بطاقات العملاء تلقائيًا دون مراجعتك. فعّله بعد نجاح إرجاع حقيقي واحد على الأقل. هل تريد المتابعة؟': 'Once on, deposits return to customers’ cards without your review. Turn it on only after at least one real refund has worked. Continue?',
   'الحساب البنكي': 'Bank account',
   'المتاح للتحويل': 'Payable now',
   'بيانات الحساب ناقصة': 'Bank details missing',
@@ -206,7 +194,7 @@ const ENGLISH = {
   'عمولات مقدمي الخدمات': 'Service provider commissions', 'بوابات وعمليات الدفع': 'Payments',
   'المستندات القانونية': 'Legal documents', 'سجل النشاط': 'Activity log',
   'مؤكد': 'Confirmed',
-  'مرفوض': 'Rejected', 'ملغي': 'Cancelled', 
+  'مرفوض': 'Rejected', 'ملغي': 'Cancelled',
   'بطاقة بنكية': 'Bank card', 'محفظة رقمية': 'Digital wallet',
   'تحويل بنكي': 'Bank transfer', 'عميل': 'Customer', 'صاحب قاعة': 'Venue owner',
   'مقدم خدمات': 'Service provider', 'مدير': 'Admin', 'أعلى نتائج البحث': 'Search top',
@@ -218,13 +206,13 @@ const ENGLISH = {
   'تعذر قراءة الملف.': 'Unable to read the file.', 'انتهت الجلسة. سجّل الدخول مجددًا.': 'Your session has expired. Please sign in again.',
   'تم تنفيذ الإجراء.': 'Action completed.', 'تم التحديث.': 'Updated.', 'تم الحفظ.': 'Saved.',
   'تم تحديث الحالة.': 'Status updated.', 'تم اعتماد القاعة.': 'Venue approved.',
-  'تم حفظ الإعلان.': 'Ad saved.', 'تم حفظ القاعة.': 'Venue saved.', 
+  'تم حفظ الإعلان.': 'Ad saved.', 'تم حفظ القاعة.': 'Venue saved.',
   'تم قبول الإيصال.': 'Receipt accepted.', 'تمت المعالجة.': 'Resolved.',
-  'تمت الموافقة على الطلب.': 'Booking approved.', 
+  'تمت الموافقة على الطلب.': 'Booking approved.',
   'لوحة إدارة أنس': 'Ons Admin Panel', 'تسجيل دخول المدير. هذه اللوحة مستقلة عن موقع العملاء.': 'Administrator sign-in. This panel is separate from the customer website.',
   'البريد الإلكتروني': 'Email address', 'كلمة المرور': 'Password', 'تسجيل الدخول': 'Sign in',
   'دخول تجريبي (محليًا)': 'Demo sign-in (local only)', 'مساحة الإدارة': 'Administration',
-  'تسجيل الخروج': 'Sign out', 
+  'تسجيل الخروج': 'Sign out',
   'طلبات الدعم المفتوحة': 'Open support requests', 'إجمالي الحجوزات': 'Total bookings',
   'حجوزات مؤكدة': 'Confirmed bookings', 'إجمالي المدفوعات': 'Total payments',
   'قاعات بانتظار المراجعة': 'Venues awaiting review', 'إيصالات تحويل للمراجعة': 'Transfer receipts to review',
@@ -233,7 +221,7 @@ const ENGLISH = {
   'الحجز': 'Booking', 'العميل': 'Customer', 'فتح': 'Open', 'لا توجد إيصالات بانتظار المراجعة.': 'No transfer receipts awaiting review.',
   'التاريخ': 'Date', 'لا توجد طلبات معلّقة.': 'No pending requests.',
   'مميزة': 'Featured', 'المالك': 'Owner', 'السعة': 'Capacity',
-  'السعر': 'Price', 'العمولة': 'Commission', 'الحالة': 'Status', 'إيقاف': 'Deactivate', 
+  'السعر': 'Price', 'العمولة': 'Commission', 'الحالة': 'Status', 'إيقاف': 'Deactivate',
   'الرقم': 'Number', 'القاعة والعميل': 'Venue & customer', 'الإجمالي': 'Total',
   'الخدمة': 'Service', 'المزوّد والعميل': 'Provider & customer', 'لا توجد حجوزات خدمات.': 'No service bookings.',
   'الاسم': 'Name', 'البريد': 'Email', 'الدور': 'Role', 'التسجيل': 'Registered', 'نشط': 'Active',
@@ -257,7 +245,7 @@ const ENGLISH = {
   'تم الاعتماد وأُبلغ مقدم الخدمة.': 'Approved, and the provider was told.',
   'طلب المقدم أن تظهر للعملاء فور الاعتماد.': 'The provider asked for it to show to customers once approved.',
   'طلب المقدم أن تبقى متوقفة بعد الاعتماد.': 'The provider asked for it to stay paused after approval.',
-  'في دفعات OMPAY يعود الإيجار للبطاقة تلقائيًا من صفحة الحجز، ويُحوَّل التأمين وحده يدويًا مع مرجعه.': 'For OMPAY payments the rental goes back to the card automatically from the booking page; only the deposit is transferred by hand with its reference.',
+  'في دفعات OMPAY يعود المبلغ للبطاقة تلقائيًا من صفحة الحجز.': 'For OMPAY payments the money goes back to the card automatically from the booking page.',
   'الدفع بالبطاقة': 'Card payments', 'البوابة المستخدمة:': 'Gateway in use:', 'دفع حقيقي': 'Real payments', 'بيئة الاختبار': 'Test environment',
   'الدفع بالبطاقة مفعّل': 'Card payments enabled', 'الدفع بالبطاقة متوقف': 'Card payments disabled',
   'تفعيل الدفع بالبطاقة': 'Enable card payments', 'إيقاف الدفع بالبطاقة': 'Disable card payments', 'تم تحديث الدفع بالبطاقة.': 'Card payments updated.',
@@ -266,8 +254,8 @@ const ENGLISH = {
   'للتحويل إلى OMPAY احفظ مفاتيحها أولًا.': 'Save the OMPAY keys first to switch to it.', 'للتحويل إلى ثواني احفظ مفاتيحها أولًا.': 'Save the Thawani keys first to switch to it.',
   'ثواني لا تعيد الأموال تلقائيًا: كل استرداد تحويل بنكي من حساب المنصة يُسجَّل بمرجعه.': 'Thawani does not return money automatically: each refund is a bank transfer from the platform account, recorded with its reference.',
   'OMPAY - دفع حقيقي': 'OMPAY - real payments', 'OMPAY - بيئة الاختبار': 'OMPAY - test environment',
-  'تُقسَم كل دفعة عند الدفع: صافي صاحب القاعة أو مقدم الخدمة (الإيجار بعد العمولة، دون التأمين) يذهب إلى حسابه في OMPAY ويصله بعد يوم عمل. العمولة والتأمين يبقيان في حساب المنصة.': 'Each payment is split when it is made: the owner’s or provider’s net share (rental after commission, without the deposit) goes to their OMPAY account and reaches them after one working day. The commission and the deposit stay in the platform account.',
-  'التأمين يُعاد للعميل يدويًا بتحويل بنكي مع مرجعه، أما استرداد الإيجار عند الإلغاء فيعود للبطاقة تلقائيًا ويُخصم من تسويات صاحبه القادمة.': 'The deposit is returned to the customer by hand with a bank transfer and its reference; a rental refund on cancellation goes back to the card automatically and is deducted from its owner’s next settlements.',
+  'تُقسَم كل دفعة عند الدفع: صافي صاحب القاعة أو مقدم الخدمة (الإيجار بعد العمولة) يذهب إلى حسابه في OMPAY ويصله بعد يوم عمل، وتبقى العمولة في حساب المنصة.': 'Each payment is split when it is made: the venue owner\'s or provider\'s net (the rental after commission) goes to their OMPAY account and reaches them after one working day, and the commission stays in the platform account.',
+  'استرداد الإيجار عند الإلغاء يعود للبطاقة تلقائيًا ويُخصم من تسويات صاحبه القادمة.': 'A rental refund on cancellation goes back to the card automatically and is taken from its owner\'s next settlements.',
   'من ليس له حساب في OMPAY تبقى مستحقاته في حساب المنصة وتُحوَّل له بملف بنك مسقط كالمعتاد. الحسابات المربوطة:': 'Anyone without an OMPAY account keeps their earnings in the platform account, paid out through the Bank Muscat file as usual. Linked accounts:',
   'عنوان الإشعارات:': 'Notification address:',
   'إعداد مفاتيح OMPAY': 'Set up OMPAY keys', 'إعداد مفاتيح OMPAY الحقيقية': 'Set up live OMPAY keys', 'إعداد مفاتيح OMPAY التجريبية': 'Set up test OMPAY keys',
@@ -495,15 +483,16 @@ const ENGLISH = {
   'لا توجد بوابات.': 'No payment gateways.', 'آخر عمليات الدفع': 'Recent payment attempts',
   'لا توجد عمليات.': 'No payment attempts.', 'المستند': 'Document', 'آخر تحديث': 'Last updated',
   'لم يُنشر بعد': 'Not published', 'تحرير': 'Edit', 'المنفّذ': 'Performed by', 'الوقت': 'Time',
-  'النظام': 'System', 'الضيوف': 'Guests', 'الباقة': 'Package', 'التأمين': 'Deposit',
+  'النظام': 'System', 'الضيوف': 'Guests', 'الباقة': 'Package', 'التأمين': 'Deposit', 'التأمين (نقدًا لصاحب القاعة)': 'Deposit (cash to the venue owner)',
   'حالة الدفع': 'Payment status', 'مدفوع': 'Paid', 'مُسترد': 'Refunded', 'غير مدفوع': 'Unpaid',
   'طريقة الدفع': 'Payment method', 'سبب الرفض': 'Rejection reason', 'سبب الإلغاء': 'Cancellation reason',
-  'حالة التأمين': 'Deposit status', 'مبلغ الاعتراض': 'Disputed amount', 'سبب الاعتراض': 'Dispute reason',
-  'مبلغ الإرجاع': 'Refund amount', 'تقييم العميل': 'Customer rating', 'قبول الطلب': 'Approve booking',
+  'مبلغ الاعتراض': 'Disputed amount', 'سبب الاعتراض': 'Dispute reason',
+  'مبلغ الإرجاع': 'Refund amount', 'تقييم العميل': 'Customer rating', 'قبول الطلب': 'Approve booking', 'مرتبط بتغيير الموعد': 'Drives date changes',
+  'طلب تغيير الموعد': 'Date change request', 'الموعد السابق': 'Previous date', 'رفض تغيير الموعد': 'Decline date change',
+  'الموافقة على الموعد الجديد': 'Approve the new date', 'تغير موعد الحجز.': 'The booking date changed.',
   'رفض الطلب': 'Reject booking', 'قبول الإيصال': 'Accept receipt', 'رفض الإيصال': 'Reject receipt',
-  'إرجاع التأمين كاملًا': 'Refund full deposit', 'اعتراض على التأمين': 'Dispute deposit',
-  'مراجعة اعتراض التأمين': 'Review deposit dispute', 'تسجيل الإرجاع التجريبي': 'Record test refund',
-  'استرداد الحجز': 'Refund booking', 
+  'تسجيل الإرجاع التجريبي': 'Record test refund',
+  'استرداد الحجز': 'Refund booking',
   'اسم القاعة': 'Venue name', 'اسم النوع': 'Type name',
   'اسم البنك': 'Bank name', 'اسم صاحب الحساب': 'Account holder name', 'المحافظة': 'Governorate',
   'الولاية / المدينة': 'Region / city', 'المنطقة / الحي': 'Area / neighborhood', 'نوع القاعة': 'Venue type',
@@ -546,9 +535,8 @@ const ENGLISH = {
   'ينتهي في': 'Ends on', 'اكتب كل بند بعنوان في سطر يبدأ بـ # يليه نص البند.': 'Enter each section with a heading on a line starting with #, followed by its text.',
   'النص': 'Text', 'أضف بندًا واحدًا على الأقل بعنوان يبدأ بـ #.': 'Add at least one section with a heading starting with #.',
   'رفض الطلب (5 أحرف على الأقل)': 'Rejection reason (at least 5 characters)', 'سبب رفض الإيصال': 'Receipt rejection reason',
-  'سبب الاسترداد': 'Refund reason', 'الموافقة على إرجاع التأمين كاملًا للعميل؟': 'Approve a full deposit refund to the customer?',
-  'مبلغ الضرر': 'Damage amount', 'قرار الإدارة في الاعتراض': 'Admin decision on dispute',
-  'المبلغ المخصوم': 'Deducted amount', 'مرجع التسجيل': 'Transaction reference',
+  'سبب الاسترداد': 'Refund reason',
+  'مرجع التسجيل': 'Transaction reference',
   'كلمة المرور الجديدة (12 حرفًا على الأقل)': 'New password (at least 12 characters)',
   'حذف هذا الإعلان؟': 'Delete this ad?', 'تحويل لمالك': 'Payout to owner', 'المبلغ (المتبقي': 'Amount (remaining',
   'تاريخ التحويل': 'Transfer date', 'مرجع التحويل': 'Payout reference', 'تحويل لمقدم الخدمة': 'Payout to service provider',
@@ -765,7 +753,7 @@ function readPolicyFields(form) {
 function policies() {
   const items = state.data.venuePolicyItems || [];
   return `${head('بنود سياسات القاعات', btn('إضافة بند', 'add-policy-item'))}${panel('', `<p style="color:var(--muted)">تظهر هذه البنود لصاحب القاعة عند التسجيل وعند تعديل قاعته، ويجيب عن كل بند بنعم أو لا، ثم تظهر إجاباته للعملاء في صفحة القاعة. بند إلغاء الحجز مرتبط باسترداد المبلغ، فلا يمكن حذفه أو إيقافه، ويمكن تعديل نصه.</p>${table(['الترتيب', 'البند', 'English', 'النوع', 'الحالة', ''], items.map((item) =>
-    `<tr><td>${h(item.position)}</td><td>${h(item.label_ar)}${item.system_key ? ` ${pill('مرتبط بالاسترداد', 'info')}` : ''}</td><td dir="ltr">${h(item.label_en || '—')}</td><td>${h(POLICY_KINDS[item.kind] || item.kind)}</td>
+    `<tr><td>${h(item.position)}</td><td>${h(item.label_ar)}${item.system_key ? ` ${pill(item.system_key === 'reschedule' ? 'مرتبط بتغيير الموعد' : 'مرتبط بالاسترداد', 'info')}` : ''}</td><td dir="ltr">${h(item.label_en || '—')}</td><td>${h(POLICY_KINDS[item.kind] || item.kind)}</td>
       <td>${item.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
       <td class="actions">${btn('تعديل', 'edit-policy-item', { id: item.id })}${item.system_key ? '' : `${btn(item.active ? 'إخفاء' : 'إظهار', 'toggle-policy-item', { id: item.id, active: item.active ? '0' : '1' })}${btn('حذف', 'delete-policy-item', { id: item.id }, 'danger')}`}</td></tr>`), 'لا توجد بنود.')}`)}`;
 }
@@ -1335,7 +1323,7 @@ function venueExportRows() {
       'السعة': Number(v.capacity) || 0,
       'السعر': Number(v.price) || 0,
       'العملة': currencyOf(v),
-      'العربون': Number(v.deposit) || 0,
+      'التأمين': Number(v.deposit) || 0,
       'العمولة %': Number(v.commission_rate) || 0,
       'مميزة': v.is_featured ? 'نعم' : 'لا',
       'التقييم': v.rating ? Number(v.rating) : '',
@@ -2231,7 +2219,7 @@ function payouts() {
   const payable = payoutStatementRows().length > 0;
   return `${head('التحويلات المالية', payable ? '<button class="btn primary" type="button" data-action="export-payouts">كشف التحويل (Excel)</button>' : '')}
     ${panel('استرداد المبالغ للعملاء', `<p>ثواني لا تُرجع المبالغ تلقائيًا. عندما يصبح للعميل مبلغ مستحق، حوّله من حساب المنصة إلى حسابه البنكي، ثم سجّل مرجع التحويل من صفحة الحجز.</p>
-      <p>في دفعات OMPAY يعود الإيجار للبطاقة تلقائيًا من صفحة الحجز، ويُحوَّل التأمين وحده يدويًا مع مرجعه.</p>
+      <p>في دفعات OMPAY يعود المبلغ للبطاقة تلقائيًا من صفحة الحجز.</p>
       <p>${pill(`${refundsDue()} بانتظار التحويل`, refundsDue() ? 'warn' : 'ok')}</p>`)}
     ${payoutRequestsPanel()}
     ${bankFilesPanel()}
@@ -2414,8 +2402,8 @@ function ompayPanel() {
   const { configured = false, live = false, webhook_url: hook = '' } = state.ompay || {};
   const linked = (state.data.ompayPayees || []).length;
   return panel(live ? 'OMPAY - دفع حقيقي' : 'OMPAY - بيئة الاختبار', `<p>${configured ? pill('المفاتيح محفوظة', 'ok') : pill('المفاتيح غير محفوظة', 'warn')}</p>
-      <p>تُقسَم كل دفعة عند الدفع: صافي صاحب القاعة أو مقدم الخدمة (الإيجار بعد العمولة، دون التأمين) يذهب إلى حسابه في OMPAY ويصله بعد يوم عمل. العمولة والتأمين يبقيان في حساب المنصة.</p>
-      <p>التأمين يُعاد للعميل يدويًا بتحويل بنكي مع مرجعه، أما استرداد الإيجار عند الإلغاء فيعود للبطاقة تلقائيًا ويُخصم من تسويات صاحبه القادمة.</p>
+      <p>تُقسَم كل دفعة عند الدفع: صافي صاحب القاعة أو مقدم الخدمة (الإيجار بعد العمولة) يذهب إلى حسابه في OMPAY ويصله بعد يوم عمل، وتبقى العمولة في حساب المنصة.</p>
+      <p>استرداد الإيجار عند الإلغاء يعود للبطاقة تلقائيًا ويُخصم من تسويات صاحبه القادمة.</p>
       <p>من ليس له حساب في OMPAY تبقى مستحقاته في حساب المنصة وتُحوَّل له بملف بنك مسقط كالمعتاد. الحسابات المربوطة: <b>${linked}</b></p>
       ${hook ? `<p>عنوان الإشعارات: <code dir="ltr">${h(hook)}</code></p>` : ''}
       <div class="actions"><button class="btn" type="button" data-action="configure-ompay">إعداد مفاتيح OMPAY</button>
@@ -2595,10 +2583,6 @@ function render() {
 
 // ---------- dialogs ----------
 
-const DEPOSIT_STATUS = {
-  awaiting_owner: 'بانتظار معاينة صاحب القاعة', disputed: 'اعترض صاحب القاعة', refund_due: 'بانتظار الإرجاع', settled: 'اكتملت التسوية',
-};
-
 /** The administrator grants the customer part of the rent or price, or nothing. */
 function disputeDialog(booking, max, currency, path) {
   openDialog({
@@ -2619,30 +2603,32 @@ function disputeDialog(booking, max, currency, path) {
 function bookingDialog(id) {
   const b = state.data.bookings.find((item) => item.id === id);
   if (!b) return;
-  const owned = Boolean(b.owner_id);
   const kv = [
     ['العميل', `${b.customer}${codeOf(b.customer_id, 'customer') ? ` · ${codeOf(b.customer_id, 'customer')}` : ''} (${b.customer_email})`], ['القاعة', b.venue], ['التاريخ', `${b.date} (${b.start} - ${b.end})`], ['الضيوف', b.guests], ['الباقة', b.package],
-    ['السعر', money(b.price, b.currency)], ['الضريبة', money(b.tax, b.currency)], ...(b.deposit > 0 ? [['التأمين', money(b.deposit, b.currency)]] : []),
+    ['السعر', money(b.price, b.currency)], ['الضريبة', money(b.tax, b.currency)], ...(b.cash_deposit > 0 ? [['التأمين (نقدًا لصاحب القاعة)', money(b.cash_deposit, b.currency)]] : []),
     ['الإجمالي', money(b.total, b.currency)], ['العمولة', b.commission_rate === undefined ? '—' : `${b.commission_rate}%`],
     ['حالة الدفع', b.payment_status === 'paid' ? 'مدفوع' : b.payment_status === 'refunded' ? 'مُسترد' : 'غير مدفوع'],
     ...(b.payment_method ? [['طريقة الدفع', PAYMENT_METHODS[b.payment_method] || b.payment_method]] : []),
     ...(b.rejection_reason ? [['سبب الرفض', b.rejection_reason]] : []), ...(b.cancellation_reason ? [['سبب الإلغاء', b.cancellation_reason]] : []),
-    ...(b.deposit_status ? [['حالة التأمين', DEPOSIT_STATUS[b.deposit_status] || b.deposit_status]] : []), ...(b.damage_claim > 0 ? [['مبلغ الاعتراض', money(b.damage_claim, b.currency)], ['سبب الاعتراض', b.damage_reason]] : []),
     ...(b.refund_due > 0 ? [[b.refund_status === 'recorded' ? 'المبلغ المعاد' : 'المبلغ المستحق إرجاعه', money(b.refund_due, b.currency)]] : []),
+    ...(b.reschedule_status === 'pending' ? [['طلب تغيير الموعد', b.reschedule_date]] : []),
+    ...(b.reschedule_status === 'approved' ? [['الموعد السابق', b.reschedule_from]] : []),
+    ...(b.reschedule_status === 'rejected' ? [['رفض تغيير الموعد', b.reschedule_reason]] : []),
     ...(b.dispute_status ? [['اعتراض العميل', b.dispute_reason]] : []), ...(b.dispute_resolution ? [['قرار الإدارة', b.dispute_resolution]] : []), ...(b.rating ? [['تقييم العميل', `${b.rating}/5 ${b.review || ''}`]] : []),
   ];
   const actions = [];
   if (b.status === 'pending') actions.push(btn('قبول الطلب', 'b-approve', { id }, 'primary'), btn('رفض الطلب', 'b-reject', { id }));
   if (b.payment_method === 'bank_transfer' && b.payment_review_status === 'pending_review') actions.push(btn('قبول الإيصال', 'b-verify', { id }, 'primary'), btn('رفض الإيصال', 'b-reject-payment', { id }));
-  if (b.status === 'confirmed' && b.deposit_status === 'awaiting_owner' && !owned) actions.push(btn('إرجاع التأمين كاملًا', 'b-deposit-approve', { id }), btn('اعتراض على التأمين', 'b-deposit-object', { id }));
-  if (b.deposit_status === 'disputed') actions.push(btn('مراجعة اعتراض التأمين', 'b-deposit-review', { id }, 'primary'));
   if (b.dispute_status === 'open') actions.push(btn('قرار اعتراض العميل', 'b-dispute', { id }, 'primary'));
+  if (b.status === 'confirmed' && b.reschedule_status === 'pending') {
+    actions.push(btn('الموافقة على الموعد الجديد', 'b-reschedule-approve', { id }, 'primary'), btn('رفض تغيير الموعد', 'b-reschedule-reject', { id }));
+  }
   const online = thawaniPayment(id);
   // A card payment is refunded through the gateway once, so a later amount is returned by hand and recorded here.
   const byHand = online?.refund_status === 'done';
   if (online?.refund_status === 'processing') actions.push(pill('الاسترداد قيد المعالجة', 'warn'));
   else if (b.refund_status === 'due' && b.refund_due > 0) actions.push(btn(online?.gateway === 'ompay' && !byHand ? 'إرجاع المبلغ للعميل' : 'تسجيل تحويل المبلغ للعميل', online && !byHand ? 'b-return-due' : 'b-record-refund', { id }, 'primary'));
-  else if (b.payment_status === 'paid' && !b.refund_status && (!(b.deposit > 0) || (online && b.deposit_status === 'awaiting_owner'))) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
+  else if (b.payment_status === 'paid' && !b.refund_status) actions.push(btn('استرداد الحجز', 'b-refund', { id }, 'danger'));
   openDialog({
     title: `الحجز ${b.id}`,
     body: `<dl class="kv">${kv.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join('')}</dl>
@@ -2693,15 +2679,12 @@ function refundAccountMarkup(customer) {
  * Thawani does not return money, so a refund of a card payment is a bank transfer the administrator
  * makes to the customer's account and then records here with its reference.
  */
-function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true, transfer = false, customer = null, deposit = 0 }) {
-  // OMPAY returns money to the card by itself; only the deposit, kept in the platform's account, is transferred by hand.
+function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online, bank = false, askForReason = true, transfer = false, customer = null }) {
+  // OMPAY returns money to the card by itself; Thawani refunds are bank transfers recorded by hand.
   const toCard = online?.gateway === 'ompay';
-  const handPart = toCard ? Math.min(amount, Math.max(0, Number(deposit) || 0)) : amount;
-  const cardPart = toCard ? Math.round((amount - handPart) * 1000) / 1000 : 0;
-  const byTransfer = (Boolean(online) || transfer) && handPart > 0;
+  const byTransfer = !toCard && (Boolean(online) || transfer);
   const explain = toCard
-    ? `<p>يعود <b>${money(cardPart, currency)}</b> إلى بطاقة العميل تلقائيًا عبر OMPAY، ويُخصم نصيب صاحب القاعة أو مقدم الخدمة منه من تسوياته القادمة لدى OMPAY.</p>
-      ${handPart > 0 ? `<p>أما التأمين <b>${money(handPart, currency)}</b> فهو في حساب المنصة: حوّله إلى حساب العميل أدناه ثم اكتب مرجع التحويل.</p>` : ''}
+    ? `<p>يعود <b>${money(amount, currency)}</b> إلى بطاقة العميل تلقائيًا عبر OMPAY، ويُخصم نصيب صاحب القاعة أو مقدم الخدمة منه من تسوياته القادمة لدى OMPAY.</p>
       <p>يُبلَّغ العميل فور التنفيذ، ولا يمكن التراجع.</p>`
     : `<p>${byTransfer ? 'حوّل المبلغ من حساب المنصة إلى حساب العميل أدناه، ثم اكتب مرجع التحويل. يُبلَّغ العميل فور التسجيل، ولا يمكن التراجع.'
       : bank ? 'دُفع هذا الحجز بتحويل بنكي إلى صاحب القاعة. سيُلغى الحجز ويُسجل الاسترداد فقط، ويُعيد صاحب القاعة المبلغ بنفسه.' : 'دُفع هذا الحجز بالمحاكاة. سيُسجل الاسترداد دون تحويل أموال.'}</p>`;
@@ -2710,7 +2693,7 @@ function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online
     body: `<p><span>المبلغ</span>: <b>${money(amount, currency)}</b></p>
       ${explain}
       ${byTransfer ? refundAccountMarkup(customer) : ''}
-      ${byTransfer ? field({ name: 'reference', label: toCard ? 'مرجع تحويل التأمين البنكي' : 'مرجع التحويل البنكي', required: true, placeholder: 'مثال: FT2412345678' }) : ''}
+      ${byTransfer ? field({ name: 'reference', label: 'مرجع التحويل البنكي', required: true, placeholder: 'مثال: FT2412345678' }) : ''}
       ${askForReason ? field({ name: 'reason', label: 'سبب الاسترداد (5 أحرف على الأقل)', type: 'textarea', required: true, rows: 3 }) : ''}`,
     submit: toCard ? 'تنفيذ الاسترداد' : byTransfer ? 'تسجيل التحويل' : 'تأكيد الاسترداد',
     preventCloseWhileSubmitting: true,
@@ -2722,15 +2705,6 @@ function refundDialog({ title, amount, currency = 'OMR', path, body = {}, online
       });
       toast(toCard ? 'طُلب الاسترداد من OMPAY وأُبلغ العميل.' : byTransfer ? 'سُجل التحويل وأُبلغ العميل.' : 'سُجل الاسترداد.');
     },
-  });
-}
-
-function amountReasonDialog(title, amountLabel, onSubmit) {
-  openDialog({
-    title,
-    body: `${field({ name: 'amount', label: amountLabel, type: 'number', step: '0.01', min: 0, required: true })}${field({ name: 'reason', label: 'السبب', type: 'textarea', required: true, rows: 3 })}`,
-    submit: 'تأكيد',
-    onSubmit: async (form) => { await onSubmit(Number(form.get('amount')), String(form.get('reason')).trim()); toast('تم تنفيذ الإجراء.'); },
   });
 }
 
@@ -4130,17 +4104,18 @@ const handlers = {
   booking: ({ id }) => bookingDialog(id),
   'b-approve': ({ id }) => { $('#dialog').close(); act(() => post(`/api/bookings/${id}/approve`), 'تمت الموافقة على الطلب.'); },
   'b-reject': ({ id }) => askReason('رفض الطلب', 'سبب الرفض (5 أحرف على الأقل)', `/api/bookings/${id}/reject`),
+  'b-reschedule-approve': ({ id }) => { $('#dialog').close(); act(() => post(`/api/bookings/${id}/reschedule-approve`), 'تغير موعد الحجز.'); },
+  'b-reschedule-reject': ({ id }) => askReason('رفض تغيير الموعد', 'سبب الرفض (5 أحرف على الأقل)', `/api/bookings/${id}/reschedule-reject`),
   'b-verify': ({ id }) => { $('#dialog').close(); act(() => post(`/api/bookings/${id}/verify-payment`), 'تم قبول الإيصال.'); },
   'b-reject-payment': ({ id }) => askReason('رفض الإيصال', 'سبب رفض الإيصال', `/api/bookings/${id}/reject-payment`),
   'b-refund': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer', customer: b, deposit: b.deposit });
+    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer', customer: b });
   },
   'b-return-due': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
     const online = thawaniPayment(id) || true;
-    refundDialog({ title: online.gateway === 'ompay' ? 'إرجاع المبلغ للعميل' : 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online, askForReason: false, customer: b,
-      deposit: Math.max(0, Number(((b.refund_due || 0) - (b.rental_refund || 0)).toFixed(3))) });
+    refundDialog({ title: online.gateway === 'ompay' ? 'إرجاع المبلغ للعميل' : 'تسجيل تحويل المبلغ للعميل', amount: b.refund_due, currency: b.currency, path: `/api/bookings/${id}/record-refund`, online, askForReason: false, customer: b });
   },
   'service-refund': ({ id }) => {
     const b = state.data.serviceBookings.find((item) => item.id === id);
@@ -4151,12 +4126,9 @@ const handlers = {
     const paidFor = [...state.data.bookings, ...(state.data.serviceBookings || [])].find((booking) => booking.id === item.booking_id);
     refundDialog({ title: 'إرجاع دفعة', amount: item.amount, path: '/api/admin/thawani/refund', body: { session_id: id }, online: true, customer: paidFor });
   },
-  'b-deposit-approve': ({ id }) => confirmDialog('الموافقة على إرجاع التأمين كاملًا للعميل؟', () => post(`/api/bookings/${id}/deposit-owner`, { decision: 'approve' })),
-  'b-deposit-object': ({ id }) => amountReasonDialog('اعتراض على التأمين', 'مبلغ الضرر', (amount, reason) => post(`/api/bookings/${id}/deposit-owner`, { decision: 'object', amount, reason })),
-  'b-deposit-review': ({ id }) => amountReasonDialog('قرار الإدارة في الاعتراض', 'المبلغ المخصوم', (amount, reason) => post(`/api/bookings/${id}/deposit-review`, { amount, reason })),
   'b-dispute': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    disputeDialog(b, Number((b.total - b.deposit).toFixed(2)), b.currency, `/api/bookings/${id}/resolve-dispute`);
+    disputeDialog(b, Number(b.total), b.currency, `/api/bookings/${id}/resolve-dispute`);
   },
   'service-dispute': ({ id }) => {
     const b = state.data.serviceBookings.find((item) => item.id === id);

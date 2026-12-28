@@ -874,7 +874,6 @@ const DEFAULT_PLATFORM_SETTINGS = {
   thawani_live_checkout: false,
   // Which gateway takes card payments: 'thawani' or 'ompay'. The two switches above turn card payments on.
   card_gateway: 'thawani',
-  auto_deposit_refund: false,
   // Days after an event before its dues can be paid out; at least the 48-hour objection window.
   payout_hold_days: 2,
   // The platform account bulk payout files are drawn from.
@@ -1377,16 +1376,15 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
     let held = 0;
     const holdDays = loadPlatformSettings(db).payout_hold_days;
     const earned = Math.round(bookings.reduce((sum, booking) => {
-      const eligible = booking.status === 'confirmed' && booking.payment_status === 'paid'
-        && (!booking.deposit || bookingHasEnded(booking, booking.time_zone, currentTime));
+      const eligible = booking.status === 'confirmed' && booking.payment_status === 'paid';
       // A paid booking the customer cancelled keeps whatever rental the cancellation policy did not return.
       const retainedCancellation = booking.status === 'cancelled' && booking.payment_status === 'paid';
       if (!eligible && !retainedCancellation) return sum;
-      const rental = Number((booking.total - booking.deposit - booking.rental_refund).toFixed(2));
+      const rental = Number((booking.total - booking.rental_refund).toFixed(2));
       const net = Number((rental - Number((rental * booking.commission_rate / 100).toFixed(2))).toFixed(2));
       // A share OMPAY paid to the owner at payment time is not owed again, nor are its later refunds: OMPAY takes
-      // those back from the same account. Only damages awarded from the deposit, which the platform holds, remain.
-      const due = (booking.gateway_share > 0 ? 0 : net) + (eligible ? Number(booking.damage_awarded) : 0);
+      // those back from the same account.
+      const due = booking.gateway_share > 0 ? 0 : net;
       if (duesHeld(booking, booking.time_zone, currentTime, holdDays)) held += due;
       return sum + due;
     }, 0) * 100) / 100;
@@ -1460,10 +1458,20 @@ function loadServicePayouts(db, user) {
     .map(({ amount_cents, ...payout }) => ({ ...payout, amount: amount_cents / 100 }));
 }
 
+// A date a customer asked to move to stays held until the owner answers.
 function bookingsConflict(db, venueId, date, start, end, ignoreId = '') {
-  return Boolean(db.prepare(`SELECT 1 FROM bookings WHERE venue_id=? AND date=? AND id<>?
-    AND status IN ('pending','awaiting_payment','confirmed') AND ? < end AND ? > start LIMIT 1`)
-    .get(venueId, date, ignoreId, start, end));
+  return Boolean(db.prepare(`SELECT 1 FROM bookings WHERE venue_id=? AND id<>?
+    AND status IN ('pending','awaiting_payment','confirmed') AND ? < end AND ? > start
+    AND (date=? OR (reschedule_status='pending' AND reschedule_date=?)) LIMIT 1`)
+    .get(venueId, ignoreId, start, end, date, date));
+}
+
+/** The owner's date-change answer: 0 when not allowed, otherwise the days before the event a request must come. */
+function venueRescheduleDays(db, venue) {
+  const item = db.prepare("SELECT id FROM venue_policy_items WHERE system_key='reschedule' AND active=1").get();
+  const answers = typeof venue.policy_answers === 'string' ? safeJson(venue.policy_answers, {}) : venue.policy_answers;
+  const answer = item && answers ? answers[item.id] : null;
+  return answer?.allowed ? Math.max(1, Number(answer.days) || 1) : 0;
 }
 
 function isVenueDateBlocked(db, venueId, date) {
@@ -2165,10 +2173,10 @@ export async function createRiwaqApp({
   /** The owner's or provider's share, paid by OMPAY into their own settlement account when the admin linked one. */
   function ompaySplit(kind, id) {
     if (kind === 'venue') {
-      const booking = db.prepare(`SELECT b.total,b.deposit,b.commission_rate,p.settlement_id FROM bookings b
+      const booking = db.prepare(`SELECT b.total,b.commission_rate,p.settlement_id FROM bookings b
         JOIN ompay_payees p ON p.kind='venue' AND p.subject_id=b.venue_id WHERE b.id=?`).get(id);
       if (!booking) return null;
-      const rental = Number((booking.total - booking.deposit).toFixed(2));
+      const rental = Number(booking.total);
       return { account: booking.settlement_id, amount: Number((rental - Number((rental * booking.commission_rate / 100).toFixed(2))).toFixed(2)) };
     }
     if (kind === 'service') {
@@ -2181,6 +2189,10 @@ export async function createRiwaqApp({
     return null;
   }
   lifecycle.backfillDeadlines();
+  // Bookings made before date changes were tied to the policy take the venue's current answer, once.
+  for (const row of db.prepare(`SELECT b.id,v.policy_answers FROM bookings b JOIN venues v ON v.id=b.venue_id WHERE b.reschedule_days<0`).all()) {
+    db.prepare('UPDATE bookings SET reschedule_days=? WHERE id=?').run(venueRescheduleDays(db, row), row.id);
+  }
   const serviceReview = createServiceReview({
     db, getNow, transaction: dbTransaction, notify: createNotification, notifyAdmins, audit: saveAudit, HttpError,
   });
@@ -2262,7 +2274,7 @@ export async function createRiwaqApp({
   function confirmVenuePayment(bookingId, { reference, paymentMethod, providerName, actorId = null }) {
     const timestamp = getNow().toISOString();
     const changed = db.prepare(`UPDATE bookings SET status='confirmed',payment_status='paid',provider_reference=?,payment_method=?,payment_receipt='',
-      payment_review_status='',payment_review_reason='',deposit_status=CASE WHEN deposit>0 THEN 'awaiting_owner' ELSE '' END,updated_at=?
+      payment_review_status='',payment_review_reason='',updated_at=?
       WHERE id=? AND status='awaiting_payment' AND payment_status='unpaid'`).run(reference, paymentMethod, timestamp, bookingId);
     httpErrorIf(!changed.changes, 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
     const booking = db.prepare('SELECT b.*,v.name AS venue,v.owner_id FROM bookings b JOIN venues v ON v.id=b.venue_id WHERE b.id=?').get(bookingId);
@@ -2289,7 +2301,7 @@ export async function createRiwaqApp({
   }
 
   /**
-   * Records money returned for a card payment: by bank transfer (Thawani, and an OMPAY deposit) or to the card
+   * Records money returned for a card payment: by bank transfer (Thawani) or to the card
    * (OMPAY). `toCard` and `byTransfer` split the amount when OMPAY sent part of it. Called inside a transaction.
    */
   function applyThawaniRefund({ kind, bookingId, amount, reference, reason, actorId, unapplied, toCard = 0, byTransfer = amount - toCard }) {
@@ -2312,14 +2324,11 @@ export async function createRiwaqApp({
         .run(amount, reference, reason, timestamp, bookingId);
       if (booking.status !== 'cancelled') createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true });
     } else if (!unapplied && booking.refund_status === 'due') {
-      db.prepare(`UPDATE bookings SET refund_status='recorded',refund_reference=?,
-        deposit_status=CASE WHEN deposit>0 THEN 'settled' ELSE '' END,updated_at=? WHERE id=?`)
-        .run(reference, timestamp, bookingId);
+      db.prepare("UPDATE bookings SET refund_status='recorded',refund_reference=?,updated_at=? WHERE id=?").run(reference, timestamp, bookingId);
     } else if (!unapplied) {
       db.prepare(`UPDATE bookings SET payment_status='refunded',status='cancelled',cancellation_reason=?,refund_status='recorded',refund_reference=?,
-        refund_due=CASE WHEN deposit>0 THEN total ELSE 0 END,rental_refund=CASE WHEN deposit>0 THEN ROUND(total-deposit,2) ELSE 0 END,
-        dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,
-        deposit_status=CASE WHEN deposit>0 THEN 'settled' ELSE '' END,updated_at=? WHERE id=?`)
+        refund_due=0,rental_refund=0,
+        dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,updated_at=? WHERE id=?`)
         .run(reason, reference, timestamp, bookingId);
       db.prepare("UPDATE payment_attempts SET status='refunded',updated_at=? WHERE booking_id=?").run(timestamp, bookingId);
       const venue = db.prepare('SELECT name,owner_id FROM venues WHERE id=?').get(booking.venue_id);
@@ -3479,7 +3488,7 @@ export async function createRiwaqApp({
         WHERE b.id=? AND b.customer_id=?`).get(customerEventMatch[1], user.id);
       httpErrorIf(!booking, 404, 'حجز القاعة غير موجود.', 'not_found');
       const services = db.prepare(`SELECT b.id,b.service_name,b.date,b.start,b.end,b.price,b.status,b.payment_status,
-        p.name AS provider_name FROM service_bookings b JOIN users p ON p.id=b.provider_id
+        b.cancellation_policy,b.cancellation_days,p.name AS provider_name FROM service_bookings b JOIN users p ON p.id=b.provider_id
         WHERE b.venue_booking_id=? AND b.customer_id=? ORDER BY b.created_at DESC,b.id DESC`)
         .all(booking.id, user.id);
       return jsonResponse(res, 200, { booking, services });
@@ -3527,7 +3536,6 @@ export async function createRiwaqApp({
         'auto_approve_venues', 'auto_approve_bookings', 'allow_guest_checkout', 'allow_cancellations',
         'service_booking_enabled', 'notify_admin_new_booking', 'notify_admin_new_venue', 'notify_admin_support',
         'notify_owner_booking', 'notify_customer_status', 'notify_email', 'thawani_checkout', 'thawani_live_checkout',
-        'auto_deposit_refund',
       ];
       for (const key of booleanFields) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
@@ -4359,7 +4367,7 @@ export async function createRiwaqApp({
       const readItem = (body, existing) => {
         const labelAr = validateText(body.label_ar ?? existing?.label_ar, 'نص البند بالعربية', { min: 2, max: 120 });
         const labelEn = validateText(body.label_en ?? existing?.label_en ?? '', 'نص البند بالإنجليزية', { min: 0, max: 120 });
-        // The cancellation item always asks for days: its answer sets the refund deadline.
+        // The cancellation and date-change items always ask for days: their answers set the deadlines.
         const kind = existing?.system_key ? existing.kind : body.kind ?? existing?.kind;
         httpErrorIf(!['yes_no', 'yes_no_days'].includes(kind), 400, 'نوع البند غير صالح.', 'invalid_policy_kind');
         const position = body.position === undefined ? existing?.position : Number(body.position);
@@ -4367,7 +4375,7 @@ export async function createRiwaqApp({
           400, 'ترتيب البند غير صالح.', 'invalid_position');
         httpErrorIf(body.active !== undefined && typeof body.active !== 'boolean', 400, 'حالة البند غير صالحة.', 'invalid_active');
         const active = body.active === undefined ? existing?.active ?? 1 : body.active ? 1 : 0;
-        httpErrorIf(existing?.system_key && !active, 400, 'بند الإلغاء مرتبط بالاسترداد ولا يمكن إيقافه.', 'system_policy_item');
+        httpErrorIf(existing?.system_key && !active, 400, 'هذا البند مرتبط بالإلغاء أو تغيير الموعد ولا يمكن إيقافه.', 'system_policy_item');
         return { labelAr, labelEn, kind, position, active };
       };
       if (method === 'POST' && !itemId) {
@@ -4390,7 +4398,7 @@ export async function createRiwaqApp({
         return jsonResponse(res, 200, { items: loadVenuePolicyItems(db, { includeInactive: true }) });
       }
       if (method === 'DELETE' && existing) {
-        httpErrorIf(Boolean(existing.system_key), 400, 'بند الإلغاء مرتبط بالاسترداد ولا يمكن حذفه؛ يمكنك تعديل نصه فقط.', 'system_policy_item');
+        httpErrorIf(Boolean(existing.system_key), 400, 'هذا البند مرتبط بالإلغاء أو تغيير الموعد ولا يمكن حذفه؛ يمكنك تعديل نصه فقط.', 'system_policy_item');
         db.prepare('DELETE FROM venue_policy_items WHERE id=?').run(existing.id);
         saveAudit(db, user.id, `حذف بند سياسة القاعات «${existing.label_ar}»`);
         return jsonResponse(res, 200, { items: loadVenuePolicyItems(db, { includeInactive: true }) });
@@ -4710,7 +4718,7 @@ export async function createRiwaqApp({
       httpErrorIf(!['all', 'action_required', 'pending', 'awaiting_payment', 'confirmed', 'rejected', 'cancelled'].includes(status),
         400, 'حالة الحجز غير صالحة.', 'invalid_status');
       httpErrorIf(!/^[1-9]\d{0,5}$/.test(pageText), 400, 'رقم الصفحة غير صالح.', 'invalid_page');
-      const actionRequired = "(b.status='pending' OR (b.payment_method='bank_transfer' AND b.payment_review_status='pending_review'))";
+      const actionRequired = "(b.status='pending' OR (b.payment_method='bank_transfer' AND b.payment_review_status='pending_review') OR (b.status='confirmed' AND b.reschedule_status='pending'))";
       const where = ['v.owner_id=?'];
       const args = [user.id];
       if (status === 'action_required') where.push(actionRequired);
@@ -4758,8 +4766,8 @@ export async function createRiwaqApp({
         COALESCE(SUM(CASE WHEN b.status='confirmed' AND b.payment_status='paid' THEN 1 ELSE 0 END),0) AS confirmed_paid
         ${from}`).get(...args);
       const currencies = db.prepare(`SELECT b.currency,COUNT(*) AS count,SUM(b.total) AS gross,
-          SUM((b.total-b.deposit-b.rental_refund)*b.commission_rate/100) AS commission,
-          SUM((b.total-b.deposit-b.rental_refund)*(1-b.commission_rate/100)+b.damage_awarded) AS estimated_net
+          SUM((b.total-b.rental_refund)*b.commission_rate/100) AS commission,
+          SUM((b.total-b.rental_refund)*(1-b.commission_rate/100)) AS estimated_net
         ${from} AND b.status='confirmed' AND b.payment_status='paid'
         GROUP BY b.currency ORDER BY b.currency`).all(...args);
       const page = Number(pageText);
@@ -4808,8 +4816,11 @@ export async function createRiwaqApp({
       const unavailableDates = db.prepare(`SELECT venue_id,date FROM bookings
         WHERE date>=? AND date<=? AND status IN ('pending','awaiting_payment','confirmed')
         UNION
+        SELECT venue_id,reschedule_date FROM bookings WHERE reschedule_status='pending'
+          AND reschedule_date>=? AND reschedule_date<=? AND status='confirmed'
+        UNION
         SELECT venue_id,date FROM venue_unavailable_dates WHERE date>=? AND date<=?`)
-        .all(range.start, range.end, range.start, range.end);
+        .all(range.start, range.end, range.start, range.end, range.start, range.end);
       const datesByVenue = new Map();
       for (const row of unavailableDates) {
         if (!datesByVenue.has(row.venue_id)) datesByVenue.set(row.venue_id, new Set());
@@ -4844,8 +4855,10 @@ export async function createRiwaqApp({
       const [year, monthNumber] = month.split('-').map(Number);
       const nextMonth = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
       const unavailableDates = new Set(db.prepare(`SELECT DISTINCT date FROM bookings
-        WHERE venue_id=? AND date>=? AND date<? AND status IN ('pending','awaiting_payment','confirmed')`)
-        .all(venue.id, `${month}-01`, nextMonth).map((row) => row.date));
+        WHERE venue_id=? AND date>=? AND date<? AND status IN ('pending','awaiting_payment','confirmed')
+        UNION SELECT reschedule_date FROM bookings WHERE venue_id=? AND reschedule_status='pending' AND status='confirmed'
+          AND reschedule_date>=? AND reschedule_date<?`)
+        .all(venue.id, `${month}-01`, nextMonth, venue.id, `${month}-01`, nextMonth).map((row) => row.date));
       for (const row of db.prepare('SELECT date FROM venue_unavailable_dates WHERE venue_id=? AND date>=? AND date<?')
         .all(venue.id, `${month}-01`, nextMonth)) unavailableDates.add(row.date);
       return jsonResponse(res, 200, { venue_id: venue.id, month, unavailableDates: [...unavailableDates].sort() });
@@ -5131,10 +5144,6 @@ export async function createRiwaqApp({
           const newOwner = body.owner_id
             ? db.prepare('SELECT id,role FROM users WHERE id=? AND active=1').get(body.owner_id) : null;
           httpErrorIf(body.owner_id && !(newOwner && hasUserRole(db, newOwner.id, newOwner.role, 'owner')), 400, 'حساب مالك القاعة غير صالح.', 'invalid_owner');
-          httpErrorIf((body.owner_id || null) !== venue.owner_id && Boolean(db.prepare(`SELECT 1 FROM bookings
-            WHERE venue_id=? AND deposit>0 AND (status IN ('pending','awaiting_payment','confirmed')
-              OR (status='cancelled' AND payment_status='paid')) LIMIT 1`).get(venue.id)),
-          409, 'لا يمكن تغيير مالك القاعة لوجود حجوزات تأمين أو تسويات مرتبطة بالمالك الحالي.', 'venue_has_deposit_bookings');
           ownerId = body.owner_id || null;
         }
         httpErrorIf(body.status === 'active' && venue.status !== 'active' && Boolean(loadVenueEdit(db, venue.id)),
@@ -5652,10 +5661,10 @@ export async function createRiwaqApp({
         if (isVenueDateBlocked(db, venue.id, date)) throw new HttpError(409, 'القاعة غير متاحة في هذا التاريخ. اختر يومًا آخر.', 'date_unavailable');
         if (bookingsConflict(db, venue.id, date, venue.booking_start, venue.booking_end)) throw new HttpError(409, 'يتعارض الموعد مع حجز قائم. اختر موعدًا آخر.', 'booking_conflict');
         const created = getNow().toISOString();
-        const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,cash_deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed,deadline)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?,?)`).run(
+        const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,cash_deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed,deadline,reschedule_days)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?,?,?)`).run(
           `pending-${randomId(12)}`, user.id, venue.id, date, venue.booking_start, venue.booking_end, guests, packageName, price, extra, tax, total, venue.deposit, venue.cancellation_policy, cancellationDays, market.currency_code, venue.commission_rate, instant ? 'awaiting_payment' : 'pending', note, created, created, settings.allow_cancellations ? 1 : 0,
-          instant ? lifecycle.paymentDeadline() : lifecycle.responseDeadline(),
+          instant ? lifecycle.paymentDeadline() : lifecycle.responseDeadline(), venueRescheduleDays(db, venue),
         ).lastInsertRowid);
         const id = `RW-${String(seq).padStart(4, '0')}`;
         db.prepare('UPDATE bookings SET id=? WHERE seq=?').run(id, seq);
@@ -5673,7 +5682,7 @@ export async function createRiwaqApp({
       return jsonResponse(res, 201, { booking: formatBooking(booking, false) });
     }
 
-    match = pathname.match(/^\/api\/bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|thawani-checkout|thawani-verify|cancel|support|verify-payment|reject-payment|refund|deposit-owner|deposit-review|record-refund|dispute|resolve-dispute)$/);
+    match = pathname.match(/^\/api\/bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|thawani-checkout|thawani-verify|cancel|support|verify-payment|reject-payment|refund|record-refund|dispute|resolve-dispute|reschedule|reschedule-approve|reschedule-reject)$/);
     if (match) {
       const [, bookingId, action] = match;
       const booking = db.prepare(`SELECT b.*,v.name AS venue,v.owner_id,v.market_code,v.bank_name,v.bank_account_name,v.bank_iban,u.name AS customer FROM bookings b
@@ -5688,80 +5697,41 @@ export async function createRiwaqApp({
             const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
             openDispute(user, 'bookings', current, market.time_zone, booking.owner_id, label, body.reason);
           } else {
-            const rental = Number((current.total - current.deposit).toFixed(2));
-            const amount = resolveDispute(user, 'bookings', current, rental, current.currency, booking.owner_id, label, body);
+            const amount = resolveDispute(user, 'bookings', current, Number(current.total), current.currency, booking.owner_id, label, body);
             if (amount > 0) {
               httpErrorIf(cards.refundInProgress(current.id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر بوابة الدفع.', 'refund_in_progress');
-              // While the deposit is undecided the amount waits for it, because a payment can be refunded only once.
-              const waits = ['awaiting_owner', 'disputed'].includes(current.deposit_status);
-              const due = waits ? 0 : Number((amount + (current.refund_status === 'due' ? current.refund_due : 0)).toFixed(2));
-              db.prepare('UPDATE bookings SET rental_refund=?,refund_due=?,refund_status=? WHERE id=?').run(amount, due, waits ? '' : 'due', current.id);
+              const due = Number((amount + (current.refund_status === 'due' ? current.refund_due : 0)).toFixed(2));
+              db.prepare("UPDATE bookings SET rental_refund=?,refund_due=?,refund_status='due' WHERE id=?").run(amount, due, current.id);
             }
           }
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
         });
         return jsonResponse(res, 200, { booking: formatBooking(result, user.role !== 'customer') });
       }
-      if (['deposit-owner', 'deposit-review', 'record-refund'].includes(action)) {
+      if (action === 'record-refund') {
+        requireRole(user, ['admin']);
         const body = await readJson(req);
-        const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
-        const paidOnline = action === 'record-refund' && user.role === 'admin' ? cards.paidSession(booking.id) : null;
-        // Thawani refunds a payment once; anything granted after that is returned by hand and recorded with its reference.
+        const paidOnline = cards.paidSession(booking.id);
+        // A gateway refunds a payment once; anything granted after that is returned by hand and recorded with its reference.
         const returnedBefore = Boolean(paidOnline) && cards.refundOf(paidOnline.session_id) === 'done';
         if (paidOnline && !returnedBefore) {
-          const current = db.prepare('SELECT refund_status,refund_due,rental_refund FROM bookings WHERE id=?').get(booking.id);
+          const current = db.prepare('SELECT refund_status,refund_due FROM bookings WHERE id=?').get(booking.id);
           httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر الإرجاع.', 'invalid_refund_state');
-          // What is owed back is the deposit returned plus any rental refund; the deposit part goes by bank transfer.
-          const deposit = Math.max(0, Number((current.refund_due - current.rental_refund).toFixed(2)));
-          return jsonResponse(res, 200, await cards.refund(paidOnline.session_id, { amount: current.refund_due, deposit, reason: `Ons settlement ${booking.id}`, actorId: user.id, reference: body.reference }));
+          return jsonResponse(res, 200, await cards.refund(paidOnline.session_id, { amount: current.refund_due, reason: `Ons settlement ${booking.id}`, actorId: user.id, reference: body.reference }));
         }
         const result = dbTransaction(db, () => {
           const current = db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
-          httpErrorIf((!current.deposit && action !== 'record-refund') || current.payment_status !== 'paid', 409, 'لا يوجد تأمين مدفوع لهذا الحجز.', 'deposit_not_available');
+          httpErrorIf(current.payment_status !== 'paid', 409, 'لا يوجد مبلغ مدفوع لهذا الحجز.', 'refund_not_allowed');
           httpErrorIf(cards.refundInProgress(current.id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر بوابة الدفع.', 'refund_in_progress');
-          if (action === 'deposit-owner') {
-            requireRole(user, ['owner', 'admin']);
-            assertVenueAccess(user, { id: booking.venue_id, owner_id: booking.owner_id });
-            httpErrorIf(user.role === 'admin' && booking.owner_id, 403, 'قرار المعاينة لصاحب القاعة.', 'owner_only');
-            httpErrorIf(current.status !== 'confirmed' || !bookingHasEnded(current, market.time_zone, getNow())
-              || current.deposit_status !== 'awaiting_owner', 409, 'التأمين ليس بانتظار قرار صاحب القاعة بعد انتهاء الحجز.', 'invalid_deposit_state');
-            httpErrorIf(!['approve', 'object'].includes(body.decision), 400, 'اختر الموافقة أو الاعتراض.', 'invalid_deposit_decision');
-            const claim = body.decision === 'object' ? validateVenueDeposit(body.amount) : 0;
-            httpErrorIf(body.decision === 'object' && (claim <= 0 || claim > current.deposit), 400, 'يجب أن يكون مبلغ الضرر موجبًا ولا يتجاوز التأمين.', 'invalid_damage_amount');
-            const reason = body.decision === 'object' ? validateText(body.reason, 'سبب الاعتراض', { min: 5, max: 500 }) : '';
-            db.prepare(`UPDATE bookings SET deposit_status=?,damage_claim=?,damage_reason=?,refund_due=?,refund_status=?,refund_auto=?,updated_at=? WHERE id=?`)
-              .run(body.decision === 'approve' ? 'refund_due' : 'disputed', claim, reason,
-                body.decision === 'approve' ? Number((current.deposit + current.rental_refund).toFixed(2)) : 0,
-                body.decision === 'approve' ? 'due' : '', body.decision === 'approve' ? 1 : 0, getNow().toISOString(), current.id);
-            notifyAdmins(db, body.decision === 'approve' ? livePayments ? 'التأمين بانتظار الإرجاع' : 'التأمين بانتظار الإرجاع التجريبي' : 'اعتراض على التأمين', current.id);
-            createNotification(db, current.customer_id, body.decision === 'approve' ? 'وافق صاحب القاعة على إرجاع التأمين' : 'اعترض صاحب القاعة على التأمين', `${current.id} · ${body.decision === 'approve' ? 'بانتظار الإدارة' : 'بانتظار مراجعة الإدارة'}`, 'notify_customer_status');
-            saveAudit(db, user.id, `قرار تأمين ${current.id}: ${body.decision} ${claim}`);
-          } else if (action === 'deposit-review') {
-            requireRole(user, ['admin']);
-            httpErrorIf(current.status !== 'confirmed' || current.deposit_status !== 'disputed', 409, 'لا يوجد اعتراض ينتظر المراجعة.', 'invalid_deposit_state');
-            const awarded = validateVenueDeposit(body.amount);
-            httpErrorIf(awarded > current.damage_claim, 400, 'لا يتجاوز الخصم مبلغ الاعتراض.', 'invalid_damage_amount');
-            const refund = Number((current.deposit - awarded + current.rental_refund).toFixed(2));
-            const reason = validateText(body.reason, 'قرار الإدارة', { min: 5, max: 500 });
-            db.prepare(`UPDATE bookings SET deposit_status=?,damage_awarded=?,refund_due=?,refund_status=?,updated_at=? WHERE id=?`)
-              .run(refund ? 'refund_due' : 'settled', awarded, refund, refund ? 'due' : '', getNow().toISOString(), current.id);
-            createNotification(db, current.customer_id, 'راجعت الإدارة التأمين', `${current.id} · خصم ${awarded} ${current.currency}؛ ${reason}`, 'notify_customer_status');
-            if (booking.owner_id) createNotification(db, booking.owner_id, 'راجعت الإدارة اعتراض التأمين', `${current.id} · المبلغ المعتمد ${awarded} ${current.currency}`, 'notify_owner_booking');
-            saveAudit(db, user.id, `مراجعة تأمين ${current.id}: خصم ${awarded}؛ ${reason}`);
-          } else {
-            requireRole(user, ['admin']);
-            httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر تسجيل الإرجاع.', 'invalid_refund_state');
-            const reference = validateText(body.reference, 'مرجع التسجيل', { min: 2, max: 100 });
-            db.prepare(`UPDATE bookings SET refund_status='recorded',refund_reference=?,
-              deposit_status=CASE WHEN deposit>0 THEN 'settled' ELSE '' END,updated_at=? WHERE id=?`)
-              .run(reference, getNow().toISOString(), current.id);
-            createNotification(db, current.customer_id, returnedBefore ? 'أُعيد لك مبلغ إضافي' : 'سُجل إرجاع تجريبي',
-              `${current.id} · ${current.refund_due} ${current.currency} · ${returnedBefore ? `المرجع ${reference}` : 'لا تحويل حقيقي'}`, 'notify_customer_status');
-            saveAudit(db, user.id, `${returnedBefore ? 'تسجيل إرجاع يدوي' : 'تسجيل إرجاع تجريبي'} ${current.id}: ${current.refund_due} ${current.currency} · ${reference}`);
-          }
+          httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر تسجيل الإرجاع.', 'invalid_refund_state');
+          const reference = validateText(body.reference, 'مرجع التسجيل', { min: 2, max: 100 });
+          db.prepare("UPDATE bookings SET refund_status='recorded',refund_reference=?,updated_at=? WHERE id=?").run(reference, getNow().toISOString(), current.id);
+          createNotification(db, current.customer_id, returnedBefore ? 'أُعيد لك مبلغ إضافي' : 'سُجل إرجاع تجريبي',
+            `${current.id} · ${current.refund_due} ${current.currency} · ${returnedBefore ? `المرجع ${reference}` : 'لا تحويل حقيقي'}`, 'notify_customer_status');
+          saveAudit(db, user.id, `${returnedBefore ? 'تسجيل إرجاع يدوي' : 'تسجيل إرجاع تجريبي'} ${current.id}: ${current.refund_due} ${current.currency} · ${reference}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
         });
-        return jsonResponse(res, 200, { booking: formatBooking(result, user.role !== 'customer') });
+        return jsonResponse(res, 200, { booking: formatBooking(result, true) });
       }
       if (action === 'approve' || action === 'reject') {
         requireRole(user, ['admin', 'owner']);
@@ -5823,14 +5793,12 @@ export async function createRiwaqApp({
       if (action === 'refund') {
         requireRole(user, ['admin']);
         const body = await readJson(req);
-        const current = db.prepare('SELECT status,payment_status,deposit_status,refund_status FROM bookings WHERE id=?').get(booking.id);
+        const current = db.prepare('SELECT status,payment_status,refund_status FROM bookings WHERE id=?').get(booking.id);
         const paidOnline = cards.paidSession(booking.id);
-        httpErrorIf(booking.deposit > 0 && !(paidOnline && current.deposit_status === 'awaiting_owner'),
-          409, 'استخدم تسوية التأمين أو إلغاء العميل لهذا الحجز.', 'deposit_refund_requires_settlement');
         httpErrorIf(current.payment_status !== 'paid', 409, 'لا يمكن استرداد حجز غير مدفوع.', 'refund_not_allowed');
         httpErrorIf(current.refund_status, 409, 'لهذا الحجز مبلغ إرجاع مقرر أو مسجل مسبقًا.', 'refund_not_allowed');
         const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 500 });
-        if (paidOnline) return jsonResponse(res, 200, await cards.refund(paidOnline.session_id, { deposit: booking.deposit, reason, actorId: user.id, reference: body.reference }));
+        if (paidOnline) return jsonResponse(res, 200, await cards.refund(paidOnline.session_id, { reason, actorId: user.id, reference: body.reference }));
         if (typeof payment.refund === 'function') {
           await payment.refund({
             bookingId: booking.id,
@@ -5866,8 +5834,6 @@ export async function createRiwaqApp({
           : 'bank_card';
         httpErrorIf(!['bank_card', 'digital_wallet', 'apple_pay', 'samsung_pay', 'bank_transfer'].includes(paymentMethod),
           400, 'طريقة الدفع غير مدعومة.', 'invalid_payment_method');
-        httpErrorIf(booking.deposit > 0 && (!platformCollects || paymentMethod === 'bank_transfer'),
-          409, 'حجز التأمين متاح بالدفع بالبطاقة فقط؛ التحويل البنكي غير متاح حتى إعداد حساب الإدارة.', 'deposit_payment_unavailable');
         httpErrorIf((livePayments || settings[thawaniSetting]) && paymentMethod !== 'bank_transfer', 409, 'الدفع بالبطاقة يتم عبر صفحة الدفع الآمنة. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
         const currentBeforePayment = db.prepare(`SELECT * FROM bookings WHERE id=?`).get(booking.id);
         httpErrorIf(currentBeforePayment.status !== 'awaiting_payment' || currentBeforePayment.payment_status !== 'unpaid', 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
@@ -5929,7 +5895,7 @@ export async function createRiwaqApp({
         httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن إلغاء حجز لحساب آخر.', 'forbidden');
         httpErrorIf(!booking.cancellation_allowed, 409, 'الإلغاء غير متاح وفق الشروط التي عُرضت عند الحجز.', 'cancellation_disabled');
         // A paid booking is cancelled under the policy the customer accepted: the rental comes back only when the owner
-        // allows refunds and enough days are left. A deposit the platform held (older bookings) always comes back.
+        // allows refunds and enough days are left.
         if (booking.status === 'confirmed' && booking.payment_status === 'paid') {
           httpErrorIf(cards.refundInProgress(booking.id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر بوابة الدفع.', 'refund_in_progress');
           httpErrorIf(booking.refund_status, 409, 'لهذا الحجز مبلغ إرجاع مقرر أو مسجل مسبقًا.', 'refund_not_allowed');
@@ -5938,13 +5904,12 @@ export async function createRiwaqApp({
           httpErrorIf(localNow >= `${booking.date}T${booking.start}:00`, 409, 'لا يمكن إلغاء الحجز بعد بدء الموعد.', 'cancellation_too_late');
           const days = (Date.parse(`${booking.date}T00:00:00Z`) - Date.parse(`${localNow.slice(0, 10)}T00:00:00Z`)) / 86400000;
           const rentalRefund = booking.cancellation_policy === 'deadline' && days >= booking.cancellation_days
-            ? Number((booking.total - booking.deposit).toFixed(2)) : 0;
-          const refundDue = Number((booking.deposit + rentalRefund).toFixed(2));
+            ? Number(booking.total) : 0;
+          const refundDue = rentalRefund;
           dbTransaction(db, () => {
             const changed = db.prepare(`UPDATE bookings SET status='cancelled',cancellation_reason='إلغاء بطلب العميل',
-              deposit_status=CASE WHEN deposit>0 THEN 'refund_due' ELSE deposit_status END,refund_status=?,refund_due=?,rental_refund=?,updated_at=?
-              WHERE id=? AND status='confirmed' AND payment_status='paid' AND refund_status=''
-                AND (deposit=0 OR deposit_status='awaiting_owner')`)
+              refund_status=?,refund_due=?,rental_refund=?,updated_at=?
+              WHERE id=? AND status='confirmed' AND payment_status='paid' AND refund_status=''`)
               .run(refundDue > 0 ? 'due' : '', refundDue, rentalRefund, getNow().toISOString(), booking.id);
             httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
             if (refundDue > 0) {
@@ -5965,6 +5930,78 @@ export async function createRiwaqApp({
         notifyAdmins(db, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue}`);
         saveAudit(db, user.id, `إلغاء الحجز ${booking.id}`);
         return jsonResponse(res, 200, { ok: true });
+      }
+      if (action === 'reschedule') {
+        requireRole(user, ['customer']);
+        httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن تغيير موعد حجز لحساب آخر.', 'forbidden');
+        const body = await readJson(req);
+        const venue = findVenue(db, booking.venue_id);
+        const allowedDays = booking.reschedule_days >= 0 ? booking.reschedule_days : venueRescheduleDays(db, venue);
+        httpErrorIf(!allowedDays, 409, 'لا تسمح سياسة القاعة بتغيير موعد الحجز.', 'reschedule_not_allowed');
+        httpErrorIf(booking.status !== 'confirmed' || booking.payment_status !== 'paid' || booking.refund_status,
+          409, 'يمكن طلب تغيير الموعد لحجز مؤكد ومدفوع فقط.', 'invalid_booking_state');
+        httpErrorIf(booking.reschedule_status === 'pending', 409, 'لديك طلب تغيير موعد ينتظر رد صاحب القاعة.', 'reschedule_pending');
+        httpErrorIf(booking.reschedule_count > 0, 409, 'غُيّر موعد هذا الحجز من قبل؛ يُسمح بتغيير واحد فقط.', 'reschedule_used');
+        const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
+        const localNow = localDateTime(market.time_zone, getNow());
+        const daysLeft = (Date.parse(`${booking.date}T00:00:00Z`) - Date.parse(`${localNow.slice(0, 10)}T00:00:00Z`)) / 86400000;
+        httpErrorIf(daysLeft < allowedDays, 409, `يُطلب تغيير الموعد قبل ${allowedDays} يوم على الأقل من المناسبة.`, 'reschedule_too_late');
+        const date = typeof body.date === 'string' ? body.date : '';
+        httpErrorIf(!isIsoDate(date) || date <= localNow.slice(0, 10) || date === booking.date, 400, 'اختر تاريخًا مستقبليًا جديدًا.', 'invalid_date');
+        httpErrorIf(!venue || venue.status !== 'active', 409, 'القاعة غير متاحة حاليًا.', 'venue_unavailable');
+        const services = db.prepare(`SELECT id FROM service_bookings WHERE venue_booking_id=? AND customer_id=?
+          AND status IN ('pending','awaiting_payment','confirmed')`).all(booking.id, user.id);
+        // Linked services keep their own date: the customer confirms they read each provider's policy and accept that.
+        httpErrorIf(services.length && body.accept_services !== true, 409,
+          'لديك خدمات مرتبطة بهذا الحجز في التاريخ الحالي. راجع سياساتها وأكد أنك تتحمل تغيير موعدها.', 'services_ack_required');
+        dbTransaction(db, () => {
+          httpErrorIf(isVenueDateBlocked(db, booking.venue_id, date), 409, 'القاعة غير متاحة في هذا التاريخ. اختر يومًا آخر.', 'date_unavailable');
+          httpErrorIf(bookingsConflict(db, booking.venue_id, date, booking.start, booking.end, booking.id), 409, 'يتعارض الموعد مع حجز قائم. اختر موعدًا آخر.', 'booking_conflict');
+          const changed = db.prepare(`UPDATE bookings SET reschedule_status='pending',reschedule_date=?,reschedule_reason='',
+            reschedule_deadline=?,updated_at=? WHERE id=? AND status='confirmed' AND reschedule_status<>'pending' AND reschedule_count=0`)
+            .run(date, lifecycle.responseDeadline(), getNow().toISOString(), booking.id);
+          httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
+          const detail = `${booking.id} · ${booking.venue} · ${booking.date} ← ${date} · يرجى الرد خلال ${settings.owner_response_hours} ساعة`;
+          if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب تغيير موعد حجز', detail, 'notify_owner_booking', { email: true });
+          notifyAdmins(db, 'طلب تغيير موعد حجز', detail, '', { email: !booking.owner_id });
+          saveAudit(db, user.id, `طلب تغيير موعد ${booking.id} إلى ${date}${services.length ? ` مع ${services.length} خدمة مرتبطة` : ''}`);
+        });
+        return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id), false) });
+      }
+      if (action === 'reschedule-approve' || action === 'reschedule-reject') {
+        requireRole(user, ['admin', 'owner']);
+        assertVenueAccess(user, { id: booking.venue_id, owner_id: booking.owner_id });
+        httpErrorIf(booking.reschedule_status !== 'pending' || booking.status !== 'confirmed', 409, 'لا يوجد طلب تغيير موعد ينتظر الرد.', 'reschedule_not_pending');
+        const body = await readJson(req);
+        const now = getNow().toISOString();
+        if (action === 'reschedule-approve') {
+          const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
+          const localNow = localDateTime(market.time_zone, getNow());
+          httpErrorIf(booking.reschedule_date <= localNow.slice(0, 10) || localNow >= `${booking.date}T${booking.start}:00`,
+            409, 'فات وقت الموافقة على هذا الطلب.', 'reschedule_too_late');
+          dbTransaction(db, () => {
+            httpErrorIf(isVenueDateBlocked(db, booking.venue_id, booking.reschedule_date), 409, 'القاعة أغلقت التاريخ الجديد؛ تعذر قبول الطلب.', 'date_unavailable');
+            httpErrorIf(bookingsConflict(db, booking.venue_id, booking.reschedule_date, booking.start, booking.end, booking.id), 409, 'التاريخ الجديد لم يعد متاحًا؛ راجع التقويم.', 'booking_conflict');
+            const changed = db.prepare(`UPDATE bookings SET reschedule_from=date,date=reschedule_date,reschedule_date='',
+              reschedule_status='approved',reschedule_count=reschedule_count+1,reminded=0,updated_at=?
+              WHERE id=? AND reschedule_status='pending' AND status='confirmed'`).run(now, booking.id);
+            httpErrorIf(!changed.changes, 409, 'لا يوجد طلب تغيير موعد ينتظر الرد.', 'reschedule_not_pending');
+            // Services stay on the old date under their providers' policies, so they no longer belong to this booking.
+            const unlinked = db.prepare(`UPDATE service_bookings SET venue_booking_id=NULL,updated_at=? WHERE venue_booking_id=?`).run(now, booking.id).changes;
+            createNotification(db, booking.customer_id, 'وافق صاحب القاعة على تغيير الموعد',
+              `${booking.venue} · ${booking.id} · ${booking.date} ← ${booking.reschedule_date}${unlinked ? ' · خدماتك المرتبطة باقية على موعدها السابق' : ''}`,
+              'notify_customer_status', { email: true });
+            saveAudit(db, user.id, `الموافقة على تغيير موعد ${booking.id} من ${booking.date} إلى ${booking.reschedule_date}`);
+          });
+        } else {
+          const reason = validateText(body.reason, 'سبب الرفض', { min: 5, max: 500 });
+          const changed = db.prepare(`UPDATE bookings SET reschedule_status='rejected',reschedule_reason=?,reschedule_date='',updated_at=?
+            WHERE id=? AND reschedule_status='pending'`).run(reason, now, booking.id);
+          httpErrorIf(!changed.changes, 409, 'لا يوجد طلب تغيير موعد ينتظر الرد.', 'reschedule_not_pending');
+          createNotification(db, booking.customer_id, 'تعذر تغيير موعد الحجز', `${booking.venue} · ${booking.id} · ${reason} · يبقى موعدك ${booking.date}`, 'notify_customer_status', { email: true });
+          saveAudit(db, user.id, `رفض تغيير موعد ${booking.id}: ${reason}`);
+        }
+        return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id)) });
       }
       if (action === 'support') {
         requireRole(user, ['customer']);

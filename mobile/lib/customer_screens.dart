@@ -1246,7 +1246,6 @@ class VenueBookingCard extends StatelessWidget {
               InfoRow('الوقت', '${booking['start']} – ${booking['end']}'),
               InfoRow('الضيوف', text(booking['guests'])),
               if (text(booking['package']).isNotEmpty) InfoRow('الباقة', text(booking['package'])),
-              if (numberOf(booking['deposit']) > 0) InfoRow('التأمين', money(booking['deposit'], currency)),
               InfoRow('الإجمالي', money(booking['total'], currency), strong: true),
               if (numberOf(booking['cash_deposit']) > 0) ...[
                 InfoRow('التأمين (نقدًا لصاحب القاعة)', money(booking['cash_deposit'], currency)),

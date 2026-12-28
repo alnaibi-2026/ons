@@ -32,6 +32,9 @@ The Partner must ensure that the details of the venue or service, its photos, ca
 - The venue owner returns the deposit to the customer after the event if there is no damage, and alone is responsible for receiving and returning it and for any deduction from it.
 - The platform does not decide disputes over the deposit; we advise documenting its handover and return.
 
+# Booking date changes
+If the Partner's venue policy allows date changes, the Partner receives the customer's request to move a booking once, and approves it or declines it with a reason within the response period. The new date stays held until the Partner answers; without an answer in time, the booking keeps its date. The setting applies to new bookings.
+
 # Cancellation by the Partner
 If the Partner cancels a confirmed booking or cannot provide it, the customer receives a full refund. If this recurs, the platform may suspend the venue, service or account and claim from the Partner any costs the platform incurred because of the cancellation.
 

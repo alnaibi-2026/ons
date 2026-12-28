@@ -6,9 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 
-/** Bookings made before the deposit moved to cash had the platform hold it; the old settlement still serves them. */
-const holdDepositOnPlatform = (db, id) => db.prepare(`UPDATE bookings SET deposit=cash_deposit,total=ROUND(total+cash_deposit,2),cash_deposit=0
-  WHERE id=? AND cash_deposit>0`).run(id);
 
 const PASSWORD = 'TsBirxOlrE2c#7q';
 const DAY = 24 * 60 * 60 * 1000;
@@ -111,7 +108,6 @@ async function setup(t) {
     const created = await customer.request('/api/bookings', { venue_id: venue.id, date, guests: 10, package: 'أساسية', ...terms });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const { id } = created.body.booking;
-    holdDepositOnPlatform(app.db, id);
     assert.equal((await owner.request(`/api/bookings/${id}/approve`, {})).status, 200);
     return id;
   };
@@ -192,10 +188,10 @@ test("an owner linked to OMPAY gets their share at payment time, and it is not o
   assert.equal((await f.admin('/api/bootstrap')).body.ompayPayees[0].settlement_id, 'sba_owner1234');
 });
 
-test('a refund goes back to the card through OMPAY, and a deposit part needs its bank transfer reference', async (t) => {
+test('a cancelled rental goes back to the card through OMPAY, and a refused refund changes nothing', async (t) => {
   const f = await setup(t);
-  f.app.db.prepare('UPDATE venues SET deposit=20,cancellation_policy=?,cancellation_days=1 WHERE id=?').run('deadline', f.venue.id);
-  const id = await f.approved('2030-03-10', { deposit: 20, cancellation_policy: 'deadline', cancellation_days: 1 });
+  f.app.db.prepare('UPDATE venues SET cancellation_policy=?,cancellation_days=1 WHERE id=?').run('deadline', f.venue.id);
+  const id = await f.approved('2030-03-10', { deposit: 0, cancellation_policy: 'deadline', cancellation_days: 1 });
   await f.pay(id);
   f.succeed('txn_1_abcdefgh');
   await f.verify(id);
@@ -206,24 +202,20 @@ test('a refund goes back to the card through OMPAY, and a deposit part needs its
   assert.equal(due.refund_status, 'due');
   assert.equal(due.refund_due, due.total);
 
-  const missing = await f.admin(`/api/bookings/${id}/record-refund`, {});
-  assert.equal(missing.body.code, 'refund_reference_required');
-  assert.equal(f.ompay.calls.filter((call) => call.route.endsWith('/refund')).length, 0, 'nothing is sent before the reference is given');
-
   f.ompay.fetchImpl.refuseRefund = true;
-  assert.equal((await f.admin(`/api/bookings/${id}/record-refund`, { reference: 'FT2030001' })).body.code, 'ompay_refund_failed');
+  assert.equal((await f.admin(`/api/bookings/${id}/record-refund`, {})).body.code, 'ompay_refund_failed');
   assert.equal(f.row(id).refund_status, 'due', 'a refused refund changes nothing');
   f.ompay.fetchImpl.refuseRefund = false;
 
-  const done = await f.admin(`/api/bookings/${id}/record-refund`, { reference: 'FT2030001' });
+  const done = await f.admin(`/api/bookings/${id}/record-refund`, {});
   assert.equal(done.status, 200, JSON.stringify(done.body));
   const sent = f.ompay.calls.filter((call) => call.route.endsWith('/refund')).at(-1);
   assert.equal(sent.route, '/transactions/txn_1_abcdefgh/refund');
-  assert.equal(sent.request.amount, Number((due.total - due.deposit).toFixed(3)), 'only the rental goes back to the card');
+  assert.equal(sent.request.amount, due.total, 'the whole rental goes back to the card');
   const after = f.row(id);
   assert.equal(after.refund_status, 'recorded');
-  assert.match(after.refund_reference, /OMPAY rf_txn_1_abcdefgh · FT2030001/);
-  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE title='أعدنا المبلغ المسترد'").get().n, 1);
+  assert.match(after.refund_reference, /OMPAY rf_txn_1_abcdefgh/);
+  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE title='أعدنا المبلغ المسترد إلى بطاقتك'").get().n, 1);
 });
 
 test('on the day of the payment a full refund is sent as a void', async (t) => {

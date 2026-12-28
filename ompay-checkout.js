@@ -6,8 +6,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
  * return or a webhook's body: a webhook only tells us which transaction to ask about.
  *
  * - The owner's or provider's share can be split to their own OMPAY settlement account when the payment is made.
- * - A refund goes back to the card through OMPAY. A deposit is held in the platform account and is returned by
- *   bank transfer, so the deposit part of a refund is recorded with the transfer reference instead.
+ * - A refund goes back to the card through OMPAY.
  */
 
 const API_ORIGINS = { sandbox: 'https://api.sandbox.truepay.ompay.om', live: 'https://api.truepay.ompay.om' };
@@ -226,32 +225,20 @@ export function createOmpayCheckout({
     });
   }
 
-  /**
-   * Returns money for a payment: `amount` (OMR, default all of it) of which `deposit` is the part held as a
-   * deposit. The deposit part is returned by bank transfer and needs its reference; the rest goes back to the card.
-   */
-  async function refund(transactionId, { amount, deposit = 0, reason, actorId, reference }) {
+  /** Returns `amount` (OMR, default all of it) of a payment to the card. */
+  async function refund(transactionId, { amount, reason, actorId }) {
     const row = db.prepare("SELECT * FROM ompay_transactions WHERE transaction_id=? AND live=? AND status IN ('paid','late','mismatch')").get(transactionId, mode);
     if (!row) throw new HttpError(404, 'لا توجد دفعة OMPAY قابلة للاسترداد.', 'ompay_payment_missing');
     const requested = amount === undefined ? row.amount : baisa(amount);
     if (!(requested > 0) || requested > row.amount) throw new HttpError(400, 'مبلغ الاسترداد غير صالح.', 'invalid_refund_amount');
-    const transferAmount = Math.min(requested, Math.max(0, baisa(deposit)));
-    const cardAmount = requested - transferAmount;
-    const transferReference = String(reference ?? '').trim();
-    if (transferAmount && (transferReference.length < 2 || transferReference.length > 100)) {
-      throw new HttpError(400, `اكتب مرجع التحويل البنكي لمبلغ التأمين (${transferAmount / 1000} OMR).`, 'refund_reference_required');
-    }
+    const cardAmount = requested;
     const active = db.prepare("SELECT status FROM ompay_refunds WHERE transaction_id=? AND status<>'failed'").get(transactionId);
     if (active) throw new HttpError(409, active.status === 'done' ? 'سبق استرداد هذه الدفعة.' : 'الاسترداد قيد المعالجة لدى OMPAY.', 'refund_in_progress');
-    const keys = cardAmount ? requireCredentials() : null;
+    const keys = requireCredentials();
     const timestamp = getNow().toISOString();
     const id = Number(db.prepare(`INSERT INTO ompay_refunds(transaction_id,amount,card_amount,transfer_amount,transfer_reference,reason,created_by,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?)`).run(transactionId, requested, cardAmount, transferAmount, transferAmount ? transferReference : '',
+      VALUES(?,?,?,0,'',?,?,?,?)`).run(transactionId, requested, cardAmount,
       String(reason || '').slice(0, 500), actorId, timestamp, timestamp).lastInsertRowid);
-    if (!cardAmount) {
-      settleRefund(id, 'done');
-      return { status: 'done' };
-    }
     // On the day of the payment some banks only accept a void of the whole amount.
     const sameDay = muscatDay(new Date(row.checked_at || row.created_at)) === muscatDay(getNow());
     const reverse = sameDay && cardAmount === row.amount;

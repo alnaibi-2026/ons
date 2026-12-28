@@ -8,6 +8,7 @@ import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'booking_actions.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'provider_extras.dart';
@@ -166,7 +167,6 @@ class BlockedDates extends StatelessWidget {
 
 List<Widget> ownerBookingActions(BuildContext context, AppState state, Map<String, dynamic> booking) {
   final status = text(booking['status']);
-  final canDecideDeposit = status == 'confirmed' && booking['payment_status'] == 'paid' && booking['deposit_status'] == 'awaiting_owner';
   final canReviewPayment = booking['payment_method'] == 'bank_transfer' && booking['payment_review_status'] == 'pending_review';
   return [
     if (status == 'pending') ...[
@@ -187,6 +187,27 @@ List<Widget> ownerBookingActions(BuildContext context, AppState state, Map<Strin
         child: const Text('رفض'),
       ),
     ],
+    if (status == 'confirmed' && booking['reschedule_status'] == 'pending') ...[
+      ...rescheduleLines(booking),
+      FilledButton(
+        onPressed: () async {
+          if (await confirmDialog(context, 'الموافقة على الموعد الجديد', 'ينتقل الحجز إلى التاريخ الجديد، ويُتاح التاريخ القديم لغيره.',
+              action: 'الموافقة')) {
+            await state.act(() => state.api.post(_path('bookings', booking['id'], 'reschedule-approve')), success: 'تغير موعد الحجز وأُبلغ العميل.');
+          }
+        },
+        child: const Text('قبول الموعد الجديد'),
+      ),
+      OutlinedButton(
+        onPressed: () async {
+          final values = await formDialog(context, 'رفض تغيير الموعد', [const FieldSpec('reason', 'سبب الرفض', lines: 3, minLength: 5)], action: 'رفض');
+          if (values == null) return;
+          await state.act(() => state.api.post(_path('bookings', booking['id'], 'reschedule-reject'), {'reason': values['reason']}),
+              success: 'رُفض طلب تغيير الموعد وأُبلغ العميل.');
+        },
+        child: const Text('رفض تغيير الموعد'),
+      ),
+    ],
     if (canReviewPayment) ...[
       FilledButton(
         onPressed: () async {
@@ -203,32 +224,6 @@ List<Widget> ownerBookingActions(BuildContext context, AppState state, Map<Strin
           await state.act(() => state.api.post(_path('bookings', booking['id'], 'reject-payment'), {'reason': values['reason']}), success: 'رُفض الإيصال.');
         },
         child: const Text('رفض الإيصال'),
-      ),
-    ],
-    if (canDecideDeposit) ...[
-      FilledButton(
-        onPressed: () async {
-          if (await confirmDialog(context, 'إرجاع التأمين', 'تؤكد سلامة القاعة بعد المناسبة، فيُعاد التأمين إلى العميل.', action: 'موافقة')) {
-            await state.act(() => state.api.post(_path('bookings', booking['id'], 'deposit-owner'), {'decision': 'approve'}),
-                success: 'سُجلت موافقتك على إرجاع التأمين.');
-          }
-        },
-        child: const Text('إرجاع التأمين'),
-      ),
-      OutlinedButton(
-        onPressed: () async {
-          final values = await formDialog(context, 'الاعتراض على التأمين', [
-            FieldSpec('amount', 'قيمة الضرر (حتى ${money(booking['deposit'], booking['currency'])})', number: true),
-            const FieldSpec('reason', 'السبب', lines: 3, minLength: 5),
-          ], action: 'إرسال الاعتراض', note: 'يتوقف إرجاع التأمين حتى تقرر الإدارة.');
-          if (values == null) return;
-          await state.act(
-            () => state.api.post(_path('bookings', booking['id'], 'deposit-owner'),
-                {'decision': 'object', 'amount': double.parse(values['amount']!), 'reason': values['reason']}),
-            success: 'أُرسل اعتراضك إلى الإدارة.',
-          );
-        },
-        child: const Text('اعتراض على التأمين'),
       ),
     ],
   ];
@@ -333,8 +328,9 @@ class _OwnerBookingsTabState extends State<OwnerBookingsTab> {
         all.where((booking) {
           if (_filter == 'all') return true;
           if (_filter == 'open') {
-            return ['pending', 'awaiting_payment'].contains(booking['status']) || booking['deposit_status'] == 'awaiting_owner'
-                || booking['payment_review_status'] == 'pending_review';
+            return ['pending', 'awaiting_payment'].contains(booking['status'])
+                || booking['payment_review_status'] == 'pending_review'
+                || booking['status'] == 'confirmed' && booking['reschedule_status'] == 'pending';
           }
           return booking['status'] == _filter;
         }).toList();

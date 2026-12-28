@@ -571,6 +571,16 @@ export function createSchema(db) {
     db.exec("ALTER TABLE service_reviews ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''");
   }
   seedVenuePolicyItems(db);
+  // The date-change item drives customer reschedule requests, so it is a system item like cancellation.
+  if (!db.prepare("SELECT 1 FROM venue_policy_items WHERE system_key='reschedule'").get()) {
+    const at = new Date().toISOString();
+    const updated = db.prepare("UPDATE venue_policy_items SET system_key='reschedule',kind='yes_no_days',active=1,updated_at=? WHERE id='vp-change'").run(at);
+    if (!updated.changes) {
+      db.prepare(`INSERT INTO venue_policy_items(id,label_ar,label_en,kind,system_key,position,active,created_at,updated_at)
+        VALUES('vp-change','السماح بتغيير موعد الحجز','Booking date change allowed','yes_no_days','reschedule',
+        (SELECT COALESCE(MAX(position),0)+1 FROM venue_policy_items),1,?,?)`).run(at, at);
+    }
+  }
   db.exec('DROP TABLE IF EXISTS booking_messages');
   db.prepare(`DELETE FROM notifications WHERE title='رسالة جديدة عن حجزك'`).run();
   const venueTypeColumnNames = new Set(db.prepare('PRAGMA table_info(venue_types)').all().map((column) => column.name));
@@ -672,6 +682,16 @@ export function createSchema(db) {
     ['cancellation_policy', "TEXT NOT NULL DEFAULT 'non_refundable'"],
     ['cancellation_days', 'INTEGER NOT NULL DEFAULT 1'],
     ['rental_refund', 'REAL NOT NULL DEFAULT 0 CHECK (rental_refund >= 0)'],
+    // The owner's date-change policy when the booking was made: 0 = not allowed, N = up to N days before; -1 = older
+    // bookings, which follow the venue's current answer.
+    ['reschedule_days', 'INTEGER NOT NULL DEFAULT -1'],
+    // One date change per booking, approved by the owner: '', pending, approved, rejected or expired.
+    ['reschedule_status', "TEXT NOT NULL DEFAULT ''"],
+    ['reschedule_date', "TEXT NOT NULL DEFAULT ''"],
+    ['reschedule_from', "TEXT NOT NULL DEFAULT ''"],
+    ['reschedule_reason', "TEXT NOT NULL DEFAULT ''"],
+    ['reschedule_deadline', "TEXT NOT NULL DEFAULT ''"],
+    ['reschedule_count', 'INTEGER NOT NULL DEFAULT 0'],
   ]) {
     if (!bookingColumnNames.has(name)) db.exec(`ALTER TABLE bookings ADD COLUMN ${name} ${definition}`);
   }
@@ -858,7 +878,7 @@ export function migrateProviderCategoryConstraints(db) {
 }
 
 // Default venue policy items. Seeded once; the admin can edit, reorder or delete them afterwards
-// (the cancellation item can be edited but not deleted, because it drives refunds).
+// (the cancellation and date-change items can be edited but not deleted, because they drive refunds and reschedules).
 function seedVenuePolicyItems(db) {
   const seeded = db.prepare("SELECT 1 FROM venue_policy_items WHERE system_key='cancellation'").get();
   if (seeded) return;

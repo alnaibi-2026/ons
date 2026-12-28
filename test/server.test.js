@@ -10,9 +10,6 @@ import { createRiwaqApp, HttpError } from '../server.js';
 import { createThawaniCredentialStore } from '../enterprise/thawani.js';
 import * as OTPAuth from 'otpauth';
 
-/** Bookings made before the deposit moved to cash had the platform hold it; the old settlement still serves them. */
-const holdDepositOnPlatform = (db, id) => db.prepare(`UPDATE bookings SET deposit=cash_deposit,total=ROUND(total+cash_deposit,2),cash_deposit=0
-  WHERE id=? AND cash_deposit>0`).run(id);
 
 const ADMIN_EMAIL = 'admin@example.test';
 const ADMIN_PASSWORD = 'TsBirxOlrE2c#7q';
@@ -2820,162 +2817,6 @@ test('venue details receive system identifiers, admin policies, customer reviews
   assert.ok(calendar.body.unavailableDates.includes(reviewDate));
 });
 
-test('deposit objection requires completion, owner report and admin review without commission or duplicate refunds', async (t) => {
-  let currentTime = new Date();
-  const fixture = await createFixture({ clock: () => currentTime });
-  t.after(fixture.close);
-  const owner = fixture.client(), customer = fixture.client(), admin = fixture.client();
-  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
-  await registerBookingCustomer(customer);
-  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
-  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 40 } });
-  await approveVenueDraft(fixture, owner, venue.id, admin);
-  const date = futureDate(14);
-  const created = await customer.request('/api/bookings', {
-    method: 'POST', body: { venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 40,
-      cancellation_policy: 'non_refundable', cancellation_days: 1 },
-  });
-  assert.equal(created.status, 201);
-  const booking = created.body.booking, id = booking.id;
-  holdDepositOnPlatform(fixture.db, id);
-  assert.equal((await owner.request(`/api/bookings/${id}/approve`, { method: 'POST', body: {} })).status, 200);
-  assert.equal((await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_transfer' } })).body.code, 'deposit_payment_unavailable');
-  assert.equal((await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } })).status, 200);
-  assert.equal((await admin.request(`/api/bookings/${id}/refund`, { method: 'POST', body: { reason: 'طلب استرداد' } })).body.code, 'deposit_refund_requires_settlement');
-  const initialBalance = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
-  const report = { decision: 'object', amount: 15, reason: 'تلف بعض الكراسي' };
-  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 409);
-  currentTime = new Date(`${date}T18:59:59Z`);
-  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 409);
-  currentTime = new Date(`${date}T19:00:00Z`);
-  assert.equal((await customer.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 403);
-  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: { ...report, amount: 41 } })).status, 400);
-  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 200);
-  assert.equal((await owner.request(`/api/bookings/${id}/deposit-owner`, { method: 'POST', body: report })).status, 409);
-  const rental = booking.total - booking.deposit;
-  const net = Number((rental - Number((rental * venue.commission_rate / 100).toFixed(2))).toFixed(2));
-  const afterEnd = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
-  assert.equal(afterEnd - initialBalance, net);
-  assert.equal((await owner.request(`/api/bookings/${id}/deposit-review`, { method: 'POST', body: { amount: 5, reason: 'تقييم الأضرار' } })).status, 403);
-  assert.equal((await admin.request(`/api/bookings/${id}/deposit-review`, { method: 'POST', body: { amount: 16, reason: 'تقييم الأضرار' } })).status, 400);
-  const review = await admin.request(`/api/bookings/${id}/deposit-review`, { method: 'POST', body: { amount: 10, reason: 'تقييم الأضرار' } });
-  assert.equal(review.body.booking.refund_due, 30);
-  assert.equal(review.body.booking.damage_awarded, 10);
-  const afterReview = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
-  assert.equal(afterReview - afterEnd, 10);
-  assert.equal((await admin.request(`/api/bookings/${id}/record-refund`, { method: 'POST', body: { reference: 'TEST-001' } })).status, 200);
-  assert.equal((await admin.request(`/api/bookings/${id}/record-refund`, { method: 'POST', body: { reference: 'TEST-002' } })).status, 409);
-});
-
-test('paid cancellation refunds the entire deposit and applies the snapshotted rental policy', async (t) => {
-  let currentTime = new Date();
-  const fixture = await createFixture({ clock: () => currentTime });
-  t.after(fixture.close);
-  const owner = fixture.client(), customer = fixture.client();
-  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
-  await registerBookingCustomer(customer);
-  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
-  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 40, cancellation_policy: 'deadline', cancellation_days: 5 } });
-  await approveVenueDraft(fixture, owner, venue.id);
-  const date = futureDate(14);
-  const created = await customer.request('/api/bookings', { method: 'POST', body: {
-    venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 40,
-    cancellation_policy: 'deadline', cancellation_days: 5,
-  } });
-  const booking = created.body.booking, id = booking.id;
-  holdDepositOnPlatform(fixture.db, id);
-  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { cancellation_policy: 'non_refundable' } });
-  await approveVenueDraft(fixture, owner, venue.id);
-  await owner.request(`/api/bookings/${id}/approve`, { method: 'POST', body: {} });
-  await customer.request(`/api/bookings/${id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
-  currentTime = new Date(`${futureDate(10)}T08:00:00Z`);
-  assert.equal((await customer.request(`/api/bookings/${id}/cancel`, { method: 'POST', body: {} })).status, 200);
-  const cancelled = (await customer.request('/api/bootstrap')).body.bookings.find((item) => item.id === id);
-  assert.equal(cancelled.refund_due, 40);
-  assert.equal(cancelled.rental_refund, 0);
-  assert.equal(cancelled.cancellation_policy, 'deadline');
-  assert.equal(cancelled.refund_status, 'due');
-  assert.equal((await customer.request(`/api/bookings/${id}/cancel`, { method: 'POST', body: {} })).status, 409);
-});
-
-test('owner approval and deadline cancellation each create a single full simulated refund', async (t) => {
-  let currentTime = new Date();
-  const fixture = await createFixture({ clock: () => currentTime });
-  t.after(fixture.close);
-  const owner = fixture.client(), customer = fixture.client(), admin = fixture.client();
-  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
-  await registerBookingCustomer(customer);
-  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
-  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 20, cancellation_policy: 'deadline', cancellation_days: 5 } });
-  await approveVenueDraft(fixture, owner, venue.id, admin);
-  async function book(date) {
-    const result = await customer.request('/api/bookings', { method: 'POST', body: {
-      venue_id: venue.id, date, guests: 10, package: venue.packages[0].name, deposit: 20,
-      cancellation_policy: 'deadline', cancellation_days: 5,
-    } });
-    assert.equal(result.status, 201);
-    const booking = result.body.booking;
-    holdDepositOnPlatform(fixture.db, booking.id);
-    await owner.request(`/api/bookings/${booking.id}/approve`, { method: 'POST', body: {} });
-    await customer.request(`/api/bookings/${booking.id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
-    return fixture.db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
-  }
-  const cancelled = await book(futureDate(15));
-  assert.equal((await customer.request(`/api/bookings/${cancelled.id}/cancel`, { method: 'POST', body: {} })).status, 200);
-  const cancellation = (await customer.request('/api/bootstrap')).body.bookings.find((item) => item.id === cancelled.id);
-  assert.equal(cancellation.refund_due, cancelled.total);
-  assert.equal(cancellation.rental_refund, cancelled.total - cancelled.deposit);
-  assert.equal((await admin.request(`/api/bookings/${cancelled.id}/record-refund`, { method: 'POST', body: { reference: 'SIM-001' } })).status, 200);
-  assert.equal((await admin.request(`/api/bookings/${cancelled.id}/record-refund`, { method: 'POST', body: { reference: 'SIM-001' } })).status, 409);
-  const completed = await book(futureDate(16));
-  currentTime = new Date(`${completed.date}T19:00:00Z`);
-  const approval = await owner.request(`/api/bookings/${completed.id}/deposit-owner`, { method: 'POST', body: { decision: 'approve' } });
-  assert.equal(approval.status, 200);
-  assert.equal(approval.body.booking.refund_due, 20);
-  assert.equal(approval.body.booking.damage_awarded, 0);
-  assert.equal((await owner.request(`/api/bookings/${completed.id}/deposit-owner`, { method: 'POST', body: { decision: 'approve' } })).status, 409);
-  assert.equal((await admin.request(`/api/bookings/${completed.id}/record-refund`, { method: 'POST', body: { reference: 'SIM-002' } })).status, 200);
-});
-
-test('full damage award has no refund and is not subject to commission', async (t) => {
-  let currentTime = new Date();
-  const fixture = await createFixture({ clock: () => currentTime });
-  t.after(fixture.close);
-  const owner = fixture.client(), customer = fixture.client(), admin = fixture.client();
-  await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } });
-  await registerBookingCustomer(customer);
-  await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
-  const venue = (await owner.request('/api/bootstrap')).body.venues.find((item) => item.name === 'قاعة أنس التجريبية');
-  await owner.request(`/api/venues/${venue.id}`, { method: 'PATCH', body: { deposit: 25 } });
-  await approveVenueDraft(fixture, owner, venue.id, admin);
-  const result = await customer.request('/api/bookings', { method: 'POST', body: {
-    venue_id: venue.id, date: futureDate(17), guests: 10, package: venue.packages[0].name, deposit: 25,
-    cancellation_policy: 'non_refundable', cancellation_days: 1,
-  } });
-  assert.equal(result.status, 201);
-  const booking = result.body.booking;
-  holdDepositOnPlatform(fixture.db, booking.id);
-  await owner.request(`/api/bookings/${booking.id}/approve`, { method: 'POST', body: {} });
-  await customer.request(`/api/bookings/${booking.id}/pay`, { method: 'POST', body: { payment_method: 'bank_card' } });
-  currentTime = new Date(`${booking.date}T19:00:00Z`);
-  assert.equal((await owner.request(`/api/bookings/${booking.id}/deposit-owner`, {
-    method: 'POST', body: { decision: 'object', amount: 25, reason: 'تلف عدد من المقاعد' },
-  })).status, 200);
-  const before = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
-  const reviewed = await admin.request(`/api/bookings/${booking.id}/deposit-review`, {
-    method: 'POST', body: { amount: 25, reason: 'اعتماد التلف بالكامل' },
-  });
-  assert.equal(reviewed.body.booking.refund_due, 0);
-  assert.equal(reviewed.body.booking.deposit_status, 'settled');
-  assert.equal((await admin.request(`/api/bookings/${booking.id}/record-refund`, {
-    method: 'POST', body: { reference: 'SIM-003' },
-  })).status, 409);
-  const after = (await admin.request('/api/bootstrap')).body.payoutBalances.find((item) => item.venue_id === venue.id).earned;
-  assert.equal(after - before, 25);
-});
-
 test('reviews require the booking to finish at the venue local exit time', async (t) => {
   let currentTime = new Date('2030-06-01T18:59:59Z');
   const fixture = await createFixture({ clock: () => currentTime });
@@ -3180,9 +3021,9 @@ test('owner calendar returns all monthly active bookings and blocked dates only 
   bookingInsert.run('calendar-us-booking', customerId, 'calendar-us-venue', '2040-06-15', '17:00', '22:00', 50, 'Basic', 100, 0, 100, 'USD', 'confirmed', 'paid', '2020', '2020');
   const multiCurrency = await owner.request('/api/owner/report?start=2040-06-01&end=2040-06-30');
   assert.deepEqual(multiCurrency.body.currencies.map((item) => [item.currency, item.gross]), [['OMR', 10000], ['USD', 100]]);
-  fixture.db.prepare("UPDATE bookings SET deposit=20,rental_refund=10,damage_awarded=5,commission_rate=20 WHERE id='calendar-booking-2'").run();
-  const withDeposit = await owner.request('/api/owner/report?start=2040-06-01&end=2040-06-30&venue_id=calendar-venue-2');
-  assert.deepEqual(withDeposit.body.currencies, [{ currency: 'OMR', count: 1, gross: 100, commission: 14, estimated_net: 61 }]);
+  fixture.db.prepare("UPDATE bookings SET rental_refund=10,commission_rate=20 WHERE id='calendar-booking-2'").run();
+  const withRefund = await owner.request('/api/owner/report?start=2040-06-01&end=2040-06-30&venue_id=calendar-venue-2');
+  assert.deepEqual(withRefund.body.currencies, [{ currency: 'OMR', count: 1, gross: 100, commission: 18, estimated_net: 72 }]);
 
   fixture.db.prepare("UPDATE bookings SET payment_method='bank_transfer',payment_review_status='pending_review' WHERE id='calendar-booking-1'").run();
   const allBookings = await owner.request('/api/owner/bookings');
@@ -3832,6 +3673,9 @@ test('administrators manage venue policy items and owners must answer them', asy
   assert.equal(renamed.body.items.find((item) => item.id === 'vp-cancellation').kind, 'yes_no_days');
   assert.equal((await admin.request('/api/admin/venue-policy-items/vp-cancellation', { method: 'PATCH', body: { active: false } })).status, 400);
   assert.equal((await admin.request('/api/admin/venue-policy-items/vp-cancellation', { method: 'DELETE' })).status, 400);
+  // The date-change item drives reschedule requests the same way.
+  assert.equal((await admin.request('/api/admin/venue-policy-items/vp-change', { method: 'DELETE' })).status, 400);
+  assert.equal((await admin.request('/api/admin/venue-policy-items/vp-change', { method: 'PATCH', body: { active: false } })).status, 400);
   const deleted = await admin.request('/api/admin/venue-policy-items/vp-pets', { method: 'DELETE' });
   assert.equal(deleted.status, 200);
   assert.ok(!deleted.body.items.some((item) => item.id === 'vp-pets'));
