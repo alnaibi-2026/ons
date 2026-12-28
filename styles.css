@@ -451,7 +451,7 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .offer-copy h2 { margin: 5px 0; color: var(--ink); font-size: 14px; }
 .offer-copy p { margin: 0 0 6px; color: #778078; font-size: 10px; line-height: 1.8; }
 .customer-bottom-nav { display: none; }
-.customer-bottom-nav:not([hidden]) { position: fixed; inset-inline-start: 252px; inset-inline-end: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(4, minmax(70px, 1fr)); padding: 6px 12px; border-top: 1px solid #e8e6df; background: #fff; box-shadow: 0 -5px 20px #14271c10; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
+.customer-bottom-nav:not([hidden]) { position: fixed; inset-inline-start: 252px; inset-inline-end: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: repeat(8, minmax(70px, 1fr)); padding: 6px 12px; border-top: 1px solid #e8e6df; background: #fff; box-shadow: 0 -5px 20px #14271c10; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
 .customer-bottom-nav:not([hidden])::-webkit-scrollbar { display: none; }
 .customer-bottom-link { display: grid; min-width: 0; min-height: 47px; align-content: center; justify-items: center; gap: 2px; padding: 2px 0; border: 0; border-radius: 6px; background: transparent; color: #788078; font-size: 10px; white-space: nowrap; }
 .customer-bottom-icon { color: #728078; }
@@ -460,6 +460,7 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .customer-bottom-link.active .customer-bottom-icon { color: #987541; }
 /* The side menu is always visible on wide screens, so «المزيد» only appears on phones. */
 .customer-bottom-more { display: none !important; }
+.customer-bottom-link .label-phone { display: none; }
 .booking-tabs { display: inline-flex; gap: 4px; margin-bottom: 14px; padding: 4px; border: 1px solid #e8e6df; border-radius: 10px; background: #fff; }
 .booking-tab { min-width: 96px; padding: 7px 16px; border: 0; border-radius: 7px; background: transparent; color: #56665a; font: inherit; font-size: 12px; cursor: pointer; }
 .booking-tab.active { background: var(--forest); color: #fff; font-weight: 700; }
@@ -787,7 +788,14 @@ button:disabled { opacity: .46; cursor: not-allowed; }
   .customer-bottom-icon { color: #728078; }
   .customer-bottom-link.active { background: #f8ecef; color: var(--forest); font-weight: 700; }
   .customer-bottom-link.active .customer-bottom-icon { color: #987541; }
-  .customer-bottom-more { display: grid !important; }
+  .customer-bottom-more { display: grid !important; order: 5; }
+  .customer-bottom-extra { display: none !important; }
+  .customer-bottom-link .label-wide { display: none; }
+  .customer-bottom-link .label-phone { display: inline; }
+  .customer-bottom-link[data-page="services"] { order: 3; }
+  .customer-bottom-link[data-page="my-bookings"] { order: 4; }
+  .customer-bottom-link.phone-active { background: #f8ecef; color: var(--forest); font-weight: 700; }
+  .customer-bottom-link.phone-active .customer-bottom-icon { color: #987541; }
   .dashboard-grid { grid-template-columns: 1fr; }
   .customer-overview-grid { grid-template-columns: 1fr; }
   .dashboard-side { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

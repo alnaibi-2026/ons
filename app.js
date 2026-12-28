@@ -650,12 +650,17 @@ function renderBottomNavigation() {
   const isCustomer = state.user?.role === 'customer' && state.data;
   nav.hidden = !isCustomer;
   if (!isCustomer) return;
-  // Four main pages; «المزيد» opens the side menu with the rest (on phones, where the menu is hidden).
-  const current = state.page === 'service-bookings' ? 'my-bookings' : state.page;
-  const main = CUSTOMER_BAR.some(([id]) => id === current);
-  nav.innerHTML = CUSTOMER_BAR.map(([id, title, iconName]) =>
-    `<button class="customer-bottom-link${current === id ? ' active' : ''}" data-page="${id}" ${current === id ? 'aria-current="page"' : ''}><span class="customer-bottom-icon">${icon(iconName)}</span><span>${title}</span></button>`
-  ).join('') + `<button class="customer-bottom-link customer-bottom-more${main ? '' : ' active'}" type="button" id="bottom-more" aria-label="المزيد من الصفحات"><span class="customer-bottom-icon">${icon('menu')}</span><span>المزيد</span></button>`;
+  // Wide screens show every page. On phones four main pages stay, with short names, and «المزيد» opens the side menu.
+  const phoneCurrent = state.page === 'service-bookings' ? 'my-bookings' : state.page;
+  const main = CUSTOMER_BAR.some(([id]) => id === phoneCurrent);
+  nav.innerHTML = roles.customer.links.map(([id, title, iconName]) => {
+    const phone = CUSTOMER_BAR.find(([barId]) => barId === id);
+    const classes = ['customer-bottom-link', state.page === id ? 'active' : '', phone ? '' : 'customer-bottom-extra',
+      phone && phoneCurrent === id && state.page !== id ? 'phone-active' : ''].filter(Boolean).join(' ');
+    const label = phone && phone[1] !== title
+      ? `<span class="label-wide">${title}</span><span class="label-phone">${phone[1]}</span>` : `<span>${title}</span>`;
+    return `<button class="${classes}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}><span class="customer-bottom-icon">${icon(iconName)}</span>${label}</button>`;
+  }).join('') + `<button class="customer-bottom-link customer-bottom-more${main ? '' : ' active'}" type="button" id="bottom-more" aria-label="المزيد من الصفحات"><span class="customer-bottom-icon">${icon('menu')}</span><span>المزيد</span></button>`;
   window.requestAnimationFrame(() => {
     nav.querySelector('.customer-bottom-link.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   });
