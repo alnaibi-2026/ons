@@ -4765,6 +4765,9 @@ export async function createRiwaqApp({
         COALESCE(SUM(CASE WHEN b.status='pending' THEN 1 ELSE 0 END),0) AS pending,
         COALESCE(SUM(CASE WHEN b.status='confirmed' AND b.payment_status='paid' THEN 1 ELSE 0 END),0) AS confirmed_paid
         ${from}`).get(...args);
+      // Date-change requests need an answer whatever period the report shows.
+      counts.reschedules = db.prepare(`SELECT COUNT(*) AS n FROM bookings b JOIN venues v ON v.id=b.venue_id
+        WHERE v.owner_id=? AND b.status='confirmed' AND b.reschedule_status='pending'`).get(user.id).n;
       const currencies = db.prepare(`SELECT b.currency,COUNT(*) AS count,SUM(b.total) AS gross,
           SUM((b.total-b.rental_refund)*b.commission_rate/100) AS commission,
           SUM((b.total-b.rental_refund)*(1-b.commission_rate/100)) AS estimated_net

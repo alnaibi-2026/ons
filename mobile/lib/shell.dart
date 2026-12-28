@@ -15,13 +15,19 @@ import 'partner_packages.dart';
 import 'widgets.dart';
 
 class _Page {
-  const _Page(this.id, this.label, this.icon, this.build, {this.badge = 0});
+  const _Page(this.id, this.label, this.icon, this.build, {this.badge = 0, this.bar = '', this.menu = true});
 
   final String id;
   final String label;
   final IconData icon;
   final Widget Function() build;
   final int badge;
+
+  /// The short label in the bottom bar; empty pages are reached from «المزيد» (the side menu).
+  final String bar;
+
+  /// Whether the page is listed in the side menu.
+  final bool menu;
 }
 
 const _workspaces = {
@@ -60,12 +66,17 @@ class _HomeShellState extends State<HomeShell> {
     final state = widget.state;
     switch (state.role) {
       case 'owner':
-        final open = state.bookings.where((booking) => booking['status'] == 'pending' || booking['status'] == 'awaiting_payment').length;
+        final open = state.bookings
+            .where((booking) =>
+                booking['status'] == 'pending' ||
+                booking['status'] == 'awaiting_payment' ||
+                booking['status'] == 'confirmed' && booking['reschedule_status'] == 'pending')
+            .length;
         return [
-          _Page('owner-home', 'لوحة التحكم', Icons.dashboard_outlined, () => OwnerDashboardTab(state: state, go: _go)),
-          _Page('owner-bookings', 'طلبات الحجوزات', Icons.event_note_outlined, () => OwnerBookingsTab(state: state), badge: open),
-          _Page('owner-calendar', 'التقويم والمواعيد', Icons.calendar_month_outlined, () => OwnerCalendarTab(state: state, go: _go)),
-          _Page('owner-venues', 'إدارة القاعات', Icons.apartment_outlined, () => OwnerVenuesTab(state: state)),
+          _Page('owner-home', 'لوحة التحكم', Icons.dashboard_outlined, () => OwnerDashboardTab(state: state, go: _go), bar: 'الرئيسية'),
+          _Page('owner-bookings', 'طلبات الحجوزات', Icons.event_note_outlined, () => OwnerBookingsTab(state: state), badge: open, bar: 'الطلبات'),
+          _Page('owner-calendar', 'التقويم والمواعيد', Icons.calendar_month_outlined, () => OwnerCalendarTab(state: state, go: _go), bar: 'التقويم'),
+          _Page('owner-venues', 'إدارة القاعات', Icons.apartment_outlined, () => OwnerVenuesTab(state: state), bar: 'قاعاتي'),
           _Page('owner-reviews', 'التقييمات', Icons.star_outline_rounded, () => OwnerReviewsTab(state: state)),
           _Page('owner-payments', 'المالية والتسويات', Icons.account_balance_wallet_outlined, () => OwnerBalancesTab(state: state)),
           _Page('partner-packages', 'الباقات والإعلانات', Icons.campaign_outlined, () => PartnerPackagesTab(state: state)),
@@ -74,11 +85,11 @@ class _HomeShellState extends State<HomeShell> {
       case 'provider':
         final open = state.serviceBookings.where((booking) => booking['status'] == 'pending').length;
         return [
-          _Page('provider-home', 'خدماتي', Icons.star_outline_rounded, () => ProviderServicesTab(state: state)),
-          _Page('provider-bookings', 'طلبات الخدمات', Icons.event_note_outlined, () => ProviderBookingsTab(state: state), badge: open),
-          _Page('service-payouts', 'تحويلاتي', Icons.account_balance_wallet_outlined, () => ProviderBalancesTab(state: state)),
-          _Page('partner-packages', 'الباقات والرسوم', Icons.campaign_outlined, () => PartnerPackagesTab(state: state)),
-          _Page('account', 'حسابي', Icons.person_outline, () => AccountTab(state: state)),
+          _Page('provider-home', 'خدماتي', Icons.star_outline_rounded, () => ProviderServicesTab(state: state), bar: 'خدماتي'),
+          _Page('provider-bookings', 'طلبات الخدمات', Icons.event_note_outlined, () => ProviderBookingsTab(state: state), badge: open, bar: 'الطلبات'),
+          _Page('service-payouts', 'تحويلاتي', Icons.account_balance_wallet_outlined, () => ProviderBalancesTab(state: state), bar: 'تحويلاتي'),
+          _Page('partner-packages', 'الباقات والرسوم', Icons.campaign_outlined, () => PartnerPackagesTab(state: state), bar: 'الباقات'),
+          _Page('account', 'حسابي', Icons.person_outline, () => AccountTab(state: state), bar: 'حسابي'),
         ];
       case 'admin':
         return [
@@ -86,15 +97,15 @@ class _HomeShellState extends State<HomeShell> {
           _Page('account', 'حسابي', Icons.person_outline, () => AccountTab(state: state)),
         ];
       default:
-        final open = state.isGuest
-            ? 0
-            : state.bookings.where((booking) => booking['status'] == 'pending' || booking['status'] == 'awaiting_payment').length;
+        bool waiting(Map<String, dynamic> booking) => booking['status'] == 'pending' || booking['status'] == 'awaiting_payment';
+        final open = state.isGuest ? 0 : state.bookings.where(waiting).length + state.serviceBookings.where(waiting).length;
         return [
-          _Page('discover', 'البحث', Icons.search, () => DiscoverTab(state: state)),
-          _Page('offers', 'العروض', Icons.local_offer_outlined, () => OffersTab(state: state)),
-          _Page('my-bookings', 'حجوزاتي', Icons.event_note_outlined, () => MyBookingsTab(state: state, go: _go), badge: open),
-          _Page('services', 'خدمات المناسبات', Icons.room_service_outlined, () => ServicesTab(state: state)),
-          _Page('service-bookings', 'حجوزات الخدمات', Icons.calendar_month_outlined, () => ServiceBookingsTab(state: state, go: _go)),
+          _Page('discover', 'البحث', Icons.search, () => DiscoverTab(state: state), bar: 'البحث'),
+          _Page('offers', 'العروض', Icons.local_offer_outlined, () => OffersTab(state: state), bar: 'العروض'),
+          _Page('services', 'خدمات المناسبات', Icons.room_service_outlined, () => ServicesTab(state: state), bar: 'الخدمات'),
+          _Page('my-bookings', 'حجوزاتي', Icons.event_note_outlined, () => _BookingsHub(state: state, go: _go), badge: open, bar: 'حجوزاتي'),
+          // Older links to the service bookings page open the same page on its services tab.
+          _Page('service-bookings', 'حجوزاتي', Icons.event_note_outlined, () => _BookingsHub(state: state, go: _go, services: true), menu: false),
           _Page('saved', 'القاعات المفضلة', Icons.favorite_border, () => SavedTab(state: state, go: _go)),
           _Page('compare', 'المقارنات', Icons.compare_arrows_rounded, () => CompareTab(state: state, go: _go),
               badge: state.compareIds.length),
@@ -132,7 +143,9 @@ class _HomeShellState extends State<HomeShell> {
         _go(id);
       }),
       body: KeyedSubtree(key: ValueKey(current.id), child: current.build()),
-      bottomNavigationBar: state.role == 'admin' ? null : _BottomBar(pages: pages, current: current.id, onSelect: _go),
+      bottomNavigationBar: state.role == 'admin'
+          ? null
+          : _BottomBar(pages: pages, current: current.id, onSelect: _go, onMore: () => _scaffold.currentState?.openDrawer()),
     );
   }
 }
@@ -216,7 +229,7 @@ class _SideMenu extends StatelessWidget {
           const Divider(color: Colors.white12, height: 1),
           Expanded(
             child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10), children: [
-              for (final page in pages)
+              for (final page in pages.where((page) => page.menu))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 2),
                   child: ListTile(
@@ -259,53 +272,48 @@ class _SideMenu extends StatelessWidget {
   }
 }
 
-/// The bottom bar: every page of the workspace, scrolling sideways when it does not fit.
-class _BottomBar extends StatefulWidget {
-  const _BottomBar({required this.pages, required this.current, required this.onSelect});
+/// The bottom bar: up to four main pages and «المزيد», which opens the side menu with every page.
+class _BottomBar extends StatelessWidget {
+  const _BottomBar({required this.pages, required this.current, required this.onSelect, required this.onMore});
 
   final List<_Page> pages;
   final String current;
   final ValueChanged<String> onSelect;
-
-  @override
-  State<_BottomBar> createState() => _BottomBarState();
-}
-
-class _BottomBarState extends State<_BottomBar> {
-  final Map<String, GlobalKey> _keys = {};
-
-  @override
-  void didUpdateWidget(_BottomBar old) {
-    super.didUpdateWidget(old);
-    if (old.current != widget.current) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _keys[widget.current]?.currentContext;
-        if (target != null) Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250), alignment: 0.5);
-      });
-    }
-  }
+  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
+    final main = pages.where((page) => page.bar.isNotEmpty).toList();
+    final rest = pages.where((page) => page.bar.isEmpty && page.menu).toList();
+    final inMain = main.any((page) => page.id == current) || pages.any((page) => page.id == current && !page.menu);
     return Container(
       decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: line))),
       child: SafeArea(
         top: false,
         child: SizedBox(
           height: 66,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(children: [
-              for (final page in widget.pages)
-                _BottomItem(
-                  key: _keys.putIfAbsent(page.id, GlobalKey.new),
-                  page: page,
-                  active: page.id == widget.current,
-                  onTap: () => widget.onSelect(page.id),
+          child: Row(children: [
+            for (final page in main)
+              Expanded(
+                child: _BottomItem(
+                  label: page.bar,
+                  icon: page.icon,
+                  badge: page.badge,
+                  active: page.id == current || (page.id == 'my-bookings' && current == 'service-bookings'),
+                  onTap: () => onSelect(page.id),
                 ),
-            ]),
-          ),
+              ),
+            if (rest.isNotEmpty)
+              Expanded(
+                child: _BottomItem(
+                  label: 'المزيد',
+                  icon: Icons.menu_rounded,
+                  badge: rest.fold(0, (sum, page) => sum + page.badge),
+                  active: !inMain,
+                  onTap: onMore,
+                ),
+              ),
+          ]),
         ),
       ),
     );
@@ -313,9 +321,11 @@ class _BottomBarState extends State<_BottomBar> {
 }
 
 class _BottomItem extends StatelessWidget {
-  const _BottomItem({super.key, required this.page, required this.active, required this.onTap});
+  const _BottomItem({required this.label, required this.icon, required this.badge, required this.active, required this.onTap});
 
-  final _Page page;
+  final String label;
+  final IconData icon;
+  final int badge;
   final bool active;
   final VoidCallback onTap;
 
@@ -326,25 +336,58 @@ class _BottomItem extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(14),
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 72),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
                 decoration: BoxDecoration(color: active ? goldSoft : null, borderRadius: BorderRadius.circular(14)),
                 child: Badge(
-                  isLabelVisible: page.badge > 0,
-                  label: Text('${page.badge}'),
-                  child: Icon(page.icon, color: active ? brand : muted, size: 22),
+                  isLabelVisible: badge > 0,
+                  label: Text('$badge'),
+                  child: Icon(icon, color: active ? brand : muted, size: 22),
                 ),
               ),
               const SizedBox(height: 3),
-              Text(page.label,
+              Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11, color: active ? brand : muted, fontWeight: active ? FontWeight.w800 : FontWeight.w500)),
             ]),
           ),
         ),
+      );
+}
+
+/// The customer's venue and service bookings on one page, one tab each.
+class _BookingsHub extends StatelessWidget {
+  const _BookingsHub({required this.state, required this.go, this.services = false});
+
+  final AppState state;
+  final GoTo go;
+  final bool services;
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 2,
+        initialIndex: services ? 1 : 0,
+        child: Column(children: [
+          Material(
+            color: Colors.white,
+            child: TabBar(
+              labelColor: brand,
+              unselectedLabelColor: muted,
+              indicatorColor: gold,
+              tabs: [Tab(text: tr('القاعات')), Tab(text: tr('الخدمات'))],
+            ),
+          ),
+          Expanded(
+            child: TabBarView(children: [
+              MyBookingsTab(state: state, go: go),
+              ServiceBookingsTab(state: state, go: go),
+            ]),
+          ),
+        ]),
       );
 }
 

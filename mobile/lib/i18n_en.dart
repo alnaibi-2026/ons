@@ -2,6 +2,19 @@
 // ignore_for_file: lines_longer_than_80_chars
 
 const Map<String, String> englishStrings = {
+  'الرئيسية': 'Home',
+  'الطلبات': 'Requests',
+  'قاعاتي': 'My venues',
+  'المزيد': 'More',
+  'طلبات تغيير موعد تنتظر قرارك': 'Date change requests awaiting your decision',
+  'التاريخ الجديد محجوز للعميل حتى ترد بالموافقة أو الرفض.': 'The new date is held for the customer until you approve or decline.',
+  'سيُلغى الطلب ويُتاح التاريخ لغيرك.': 'The request will be cancelled and the date opened to others.',
+  'سيُسترد لك المبلغ كاملًا.': 'You will get the full amount back.',
+  'لن يُسترد المبلغ المدفوع إذا ألغيت الآن.': 'The amount paid will not be refunded if you cancel now.',
+  'السياسة لا تسمح باسترداد المبلغ عند الإلغاء.': 'The policy does not refund the amount on cancellation.',
+  'إلغاء دون استرداد': 'Cancel without refund',
+  'أُلغي الحجز، وسيُعاد لك المبلغ.': 'The booking was cancelled, and the amount will be returned to you.',
+  'أُلغي الحجز دون استرداد.': 'The booking was cancelled without a refund.',
   'تغيير الموعد': 'Change date',
   'طلب تغيير موعد الحجز': 'Request a booking date change',
   'الموعد الحالي': 'Current date',

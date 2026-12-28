@@ -183,6 +183,16 @@ class _OwnerDashboardTabState extends State<OwnerDashboardTab> {
             ),
           )
         else ...[
+          if (numberOf(counts['reschedules']) > 0)
+            Card(
+              color: const Color(0xFFFFF4E0),
+              child: ListTile(
+                leading: const Icon(Icons.edit_calendar_outlined, color: gold),
+                title: const Text('طلبات تغيير موعد تنتظر قرارك', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('التاريخ الجديد محجوز للعميل حتى ترد بالموافقة أو الرفض.'),
+                trailing: Text('${counts['reschedules']}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+              ),
+            ),
           for (final stat in [
             _Stat('القاعات التابعة لحسابك', '${selected.length}', icon: Icons.apartment_outlined),
             _Stat('حجوزات مؤكدة ومدفوعة', '${counts['confirmed_paid'] ?? 0}', icon: Icons.event_available_outlined),

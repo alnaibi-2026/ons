@@ -2999,14 +2999,14 @@ test('owner calendar returns all monthly active bookings and blocked dates only 
 
   const report = await owner.request('/api/owner/report?start=2040-06-01&end=2040-06-30');
   assert.equal(report.status, 200);
-  assert.deepEqual(report.body.counts, { total: 303, pending: 101, confirmed_paid: 100 });
+  assert.deepEqual(report.body.counts, { total: 303, pending: 101, confirmed_paid: 100, reschedules: 0 });
   assert.deepEqual(report.body.currencies, [{ currency: 'OMR', count: 100, gross: 10000, commission: 1000, estimated_net: 9000 }]);
   assert.equal(report.body.bookings.length, 50);
   const lastPage = await owner.request('/api/owner/report?start=2040-06-01&end=2040-06-30&page=7');
   assert.equal(lastPage.body.bookings.length, 3);
   assert.ok(lastPage.body.bookings.some((item) => item.id === 'calendar-booking-0'));
   const filtered = await owner.request('/api/owner/report?start=2040-06-01&end=2040-06-30&venue_id=calendar-venue-0');
-  assert.deepEqual(filtered.body.counts, { total: 2, pending: 1, confirmed_paid: 0 });
+  assert.deepEqual(filtered.body.counts, { total: 2, pending: 1, confirmed_paid: 0, reschedules: 0 });
   assert.deepEqual(filtered.body.currencies, []);
   assert.equal((await owner.request('/api/owner/report?venue_id=calendar-other-venue')).status, 404);
   assert.equal((await otherOwner.request('/api/owner/report')).body.counts.total, 1);

@@ -531,6 +531,17 @@
     'سبب الرفض': 'Rejection reason',
     'سبب الإلغاء': 'Cancellation reason',
     'طلب تغيير الموعد': 'Request a date change',
+    'المزيد': 'More',
+    'المزيد من الصفحات': 'More pages',
+    'نوع الحجوزات': 'Booking type',
+    'لديك طلب تغيير موعد ينتظر قرارك': 'A date change request is waiting for your decision',
+    'التاريخ الجديد محجوز للعميل حتى ترد بالموافقة أو الرفض.': 'The new date is held for the customer until you approve or decline.',
+    'سيُسترد لك الإيجار كاملًا.': 'You will get the full rental back.',
+    'لن يُسترد المبلغ المدفوع إذا ألغيت الآن.': 'The amount paid will not be refunded if you cancel now.',
+    'سياسة هذه القاعة لا تسمح باسترداد الإيجار عند الإلغاء.': 'This venue does not refund the rental on cancellation.',
+    'إلغاء دون استرداد': 'Cancel without refund',
+    'أُلغي الحجز، وسيُعاد لك الإيجار.': 'The booking was cancelled, and the rental will be returned to you.',
+    'أُلغي الحجز دون استرداد.': 'The booking was cancelled without a refund.',
     'رفض تغيير الموعد': 'Decline the date change',
     'الموافقة على الموعد الجديد': 'Approve the new date',
     'طلب تغيير موعد الحجز': 'Request a booking date change',
@@ -1233,6 +1244,9 @@
     result = result.replace(/^([0-9٠-٩]+) صور أعمال$/u, '$1 work photos');
     result = result.replace(/^يُسترد المبلغ عند الإلغاء قبل الموعد بـ([0-9٠-٩]+) أيام على الأقل\.$/u, 'Refunded if cancelled at least $1 days before.');
     result = result.replace(/^مقدم خدمة · (.+)$/u, 'Service provider · $1');
+    result = result.replace(/^لديك ([0-9٠-٩٬,]+) طلبات تغيير موعد تنتظر قرارك$/u, '$1 date change requests are waiting for your decision');
+    result = result.replace(/^المبلغ: (.+)$/u, 'Amount: $1');
+    result = result.replace(/^باقي على المناسبة ([0-9٠-٩]+) أيام، وسياسة القاعة تسمح بالاسترداد (?:فقط )?قبلها بـ([0-9٠-٩]+) أيام على الأقل\.$/u, '$1 days are left before the event, and the venue refunds only at least $2 days before.');
     result = result.replace(/^طلب تغيير الموعد إلى (.+) بانتظار رد صاحب القاعة\.$/u, 'Date change to $1 is waiting for the venue owner.');
     result = result.replace(/^غُيّر موعد الحجز من (.+)\.$/u, 'The booking date was changed from $1.');
     result = result.replace(/^رُفض طلب تغيير الموعد: /u, 'The date change was declined: ');

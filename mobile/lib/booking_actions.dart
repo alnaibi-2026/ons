@@ -69,13 +69,54 @@ Future<void> payBooking(BuildContext context, AppState state, Map<String, dynami
   );
 }
 
+/// Whole days from today in Muscat to the event date, as the server counts them for refunds.
+int daysUntil(dynamic date) {
+  final event = DateTime.tryParse('${text(date)}T00:00:00Z');
+  if (event == null) return 0;
+  final muscat = DateTime.now().toUtc().add(const Duration(hours: 4));
+  return event.difference(DateTime.utc(muscat.year, muscat.month, muscat.day)).inDays;
+}
+
 Future<void> cancelBooking(BuildContext context, AppState state, Map<String, dynamic> booking, {bool service = false}) async {
-  final policy = booking['cancellation_policy'] == 'deadline'
-      ? 'يُسترد المبلغ إذا كان الإلغاء قبل الموعد بـ${booking['cancellation_days']} أيام على الأقل.'
-      : 'الإيجار غير قابل للاسترداد بعد الدفع.';
-  final ok = await confirmDialog(context, 'إلغاء الحجز', policy, action: 'تأكيد الإلغاء', danger: true);
-  if (!ok) return;
-  await state.act(() => state.api.post(_path(service ? 'service-bookings' : 'bookings', booking['id'], 'cancel')), success: 'أُلغي الحجز.');
+  final paid = booking['status'] == 'confirmed' && booking['payment_status'] == 'paid';
+  final left = daysUntil(booking['date']);
+  final days = numberOf(booking['cancellation_days']).toInt();
+  final deadline = booking['cancellation_policy'] == 'deadline';
+  final refundable = deadline && left >= days;
+  final amount = money(service ? booking['price'] : booking['total'], booking['currency']);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('إلغاء الحجز'),
+      content: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        if (!paid)
+          const Text('سيُلغى الطلب ويُتاح التاريخ لغيرك.')
+        else ...[
+          Text(refundable ? 'سيُسترد لك المبلغ كاملًا.' : 'لن يُسترد المبلغ المدفوع إذا ألغيت الآن.',
+              style: TextStyle(fontWeight: FontWeight.w700, color: refundable ? ink : bad)),
+          const SizedBox(height: 8),
+          InfoRow('المبلغ', amount),
+          const SizedBox(height: 6),
+          Text(
+              deadline
+                  ? 'باقي على الموعد $left أيام، والاسترداد مسموح فقط قبله بـ$days أيام على الأقل.'
+                  : 'السياسة لا تسمح باسترداد المبلغ عند الإلغاء.',
+              style: const TextStyle(color: muted, fontSize: 13)),
+        ],
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('رجوع')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: bad),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(paid && !refundable ? 'إلغاء دون استرداد' : 'تأكيد الإلغاء'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await state.act(() => state.api.post(_path(service ? 'service-bookings' : 'bookings', booking['id'], 'cancel')),
+      success: !paid ? 'أُلغي الحجز.' : refundable ? 'أُلغي الحجز، وسيُعاد لك المبلغ.' : 'أُلغي الحجز دون استرداد.');
 }
 
 /// One date change per paid booking, when the owner's policy allows it; the owner approves it.

@@ -1617,6 +1617,7 @@ test('a customer moves a paid booking once, under the owner policy and with the 
   assert.equal((await other.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-15', guests: 10, package: 'أساسية' })).body.code, 'booking_conflict');
   const owners = await f.owner.request('/api/owner/bookings?status=action_required');
   assert.ok(owners.body.bookings.some((item) => item.id === id), JSON.stringify(owners.body));
+  assert.equal((await f.owner.request('/api/owner/report')).body.counts.reschedules, 1);
 
   // A refusal does not use up the one change.
   assert.equal((await f.customer.request(`/api/bookings/${id}/reschedule-reject`, { reason: 'محاولة من العميل' })).status, 403);

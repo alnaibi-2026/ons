@@ -223,11 +223,14 @@ void main() {
     await tester.scrollUntilVisible(find.text('كيف تختار القاعة؟'), 300, scrollable: find.byType(Scrollable).first);
     await tester.scrollUntilVisible(find.text('كيف أحجز قاعة عبر أنس؟'), 300, scrollable: find.byType(Scrollable).first);
     await tester.scrollUntilVisible(find.text('منصة الحجز في عُمان'), -300, scrollable: find.byType(Scrollable).first);
+    // Five buttons: four pages and «المزيد», which opens the side menu with the rest.
     expect(find.text('حجوزاتي'), findsOneWidget);
-    expect(find.text('الإعدادات'), findsOneWidget);
-    await tester.ensureVisible(find.text('الإعدادات'));
+    expect(find.text('الإعدادات'), findsNothing);
+    await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('الإعدادات'));
+    final settings = find.descendant(of: find.byType(Drawer), matching: find.text('الإعدادات'));
+    await tester.scrollUntilVisible(settings, 200, scrollable: find.descendant(of: find.byType(Drawer), matching: find.byType(Scrollable)).first);
+    await tester.tap(settings);
     await tester.pumpAndSettle();
     expect(find.text('إدارة قاعاتك'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('طرق الدفع'), 300, scrollable: find.byType(Scrollable).first);
@@ -254,11 +257,13 @@ void main() {
 
     await tester.runAsync(() => state.switchRole('owner'));
     await tester.pumpAndSettle();
-    expect(find.text('لوحة التحكم'), findsNWidgets(2));
-    expect(find.text('التقويم والمواعيد'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.menu));
+    expect(find.text('لوحة التحكم'), findsOneWidget);
+    expect(find.text('الرئيسية'), findsOneWidget);
+    expect(find.text('التقويم'), findsOneWidget);
+    expect(find.text('المالية والتسويات'), findsNothing);
+    await tester.tap(find.text('المزيد'));
     await tester.pumpAndSettle();
-    expect(find.text('التقويم والمواعيد'), findsNWidgets(2));
+    expect(find.text('التقويم والمواعيد'), findsOneWidget);
     await tester.tap(find.descendant(of: find.byType(Drawer), matching: find.text('طلبات الحجوزات')));
     await tester.pumpAndSettle();
     expect(find.text('منى'), findsOneWidget);

@@ -636,14 +636,26 @@ function renderNavigation() {
   });
 }
 
+const CUSTOMER_BAR = [['discover', 'البحث', 'search'], ['offers', 'العروض', 'tag'], ['services', 'الخدمات', 'star'], ['my-bookings', 'حجوزاتي', 'bookings']];
+
+/** Venue and service bookings are two tabs of one «حجوزاتي» page for customers. */
+function customerBookingTabs() {
+  if (state.user?.role !== 'customer') return '';
+  const tab = (page, label) => `<button class="booking-tab${state.page === page ? ' active' : ''}" data-page="${page}" ${state.page === page ? 'aria-current="page"' : ''}>${label}</button>`;
+  return `<nav class="booking-tabs" aria-label="نوع الحجوزات">${tab('my-bookings', 'القاعات')}${tab('service-bookings', 'الخدمات')}</nav>`;
+}
+
 function renderBottomNavigation() {
   const nav = document.getElementById('customer-bottom-nav');
   const isCustomer = state.user?.role === 'customer' && state.data;
   nav.hidden = !isCustomer;
   if (!isCustomer) return;
-  nav.innerHTML = roles.customer.links.map(([id, title, iconName]) =>
-    `<button class="customer-bottom-link${state.page === id ? ' active' : ''}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}><span class="customer-bottom-icon">${icon(iconName)}</span><span>${title}</span></button>`
-  ).join('');
+  // Four main pages; «المزيد» opens the side menu with the rest (on phones, where the menu is hidden).
+  const current = state.page === 'service-bookings' ? 'my-bookings' : state.page;
+  const main = CUSTOMER_BAR.some(([id]) => id === current);
+  nav.innerHTML = CUSTOMER_BAR.map(([id, title, iconName]) =>
+    `<button class="customer-bottom-link${current === id ? ' active' : ''}" data-page="${id}" ${current === id ? 'aria-current="page"' : ''}><span class="customer-bottom-icon">${icon(iconName)}</span><span>${title}</span></button>`
+  ).join('') + `<button class="customer-bottom-link customer-bottom-more${main ? '' : ' active'}" type="button" id="bottom-more" aria-label="المزيد من الصفحات"><span class="customer-bottom-icon">${icon('menu')}</span><span>المزيد</span></button>`;
   window.requestAnimationFrame(() => {
     nav.querySelector('.customer-bottom-link.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   });
@@ -1254,7 +1266,7 @@ function renderServiceBookings() {
   const statuses = { ...SERVICE_BOOKING_STATUSES, awaiting_payment: paymentText('بانتظار الدفع التجريبي', 'بانتظار الدفع'), confirmed: paymentText('مؤكد تجريبيًا', 'مؤكد') };
   const balances = ['admin', 'provider'].includes(state.user.role)
     ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية للخدمات', 'مستحقات الخدمات')}</h2><p>${paymentText('بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.', 'بعد انتهاء الخدمة أو الإلغاء غير المسترد.')}</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small>${balance.held > 0 ? `<small>${HELD_LABEL}: ${money(balance.held, 'OMR')}</small>` : ''}</span></div>`).join('') || '<p class="help-text">لا توجد مستحقات حتى الآن.</p>'}</div></article>` : '';
-  return `${heading('المناسبات', 'حجوزات الخدمات', paymentText('المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.', 'تابع طلبات الخدمات ودفعها واستردادها.')) }
+  return `${customerBookingTabs()}${heading('المناسبات', 'حجوزات الخدمات', paymentText('المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.', 'تابع طلبات الخدمات ودفعها واستردادها.')) }
     <section class="service-bookings-list">${state.data.serviceBookings.map((booking) => `<article class="panel service-booking-card"><div class="service-booking-content">
       <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div><span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span></div>
       <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(booking.price, 'OMR')}</dd></div></dl>
@@ -1978,7 +1990,7 @@ function renderCustomerBookings() {
   if (state.user.is_guest) {
     return `${heading('حجوزاتي', 'حجوزاتي', 'لا توجد حجوزات في وضع الضيف.', '<button class="button button-primary" data-page="discover">⌕ اكتشاف القاعات</button>')}<article class="panel empty-state"><span>▤</span><strong>لا توجد حجوزات بعد</strong><p>يمكنك تصفح القاعات والخدمات واختيار ما يناسبك.</p></article>`;
   }
-  return `${refundAccountNotice()}${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع بعد موافقة القاعة.', customerOnly: true })}`;
+  return `${customerBookingTabs()}${refundAccountNotice()}${renderCustomerOverview()}${renderBookingList({ title: 'حجوزاتي', description: 'تابع طلباتك، وأكمل الدفع بعد موافقة القاعة.', customerOnly: true })}`;
 }
 
 /** Money owed back to the customer goes by bank transfer, so it waits for their account. */
@@ -2316,6 +2328,11 @@ function ownerMetric(title, value, iconName, tone = 'green', note = '') {
   return `<article class="metric-card owner-metric"><div class="metric-top"><span class="metric-title">${title}</span><span class="metric-icon ${tone}">${icon(iconName)}</span></div><div class="metric-value">${value}</div>${note ? `<div class="owner-metric-note">${note}</div>` : ''}</article>`;
 }
 
+function ownerRescheduleAttention(count) {
+  if (!count) return '';
+  return `<section class="owner-attention" role="status"><span class="owner-attention-icon">${icon('calendar')}</span><div><strong>${count === 1 ? 'لديك طلب تغيير موعد ينتظر قرارك' : `لديك ${number(count)} طلبات تغيير موعد تنتظر قرارك`}</strong><small>التاريخ الجديد محجوز للعميل حتى ترد بالموافقة أو الرفض.</small></div><button class="button button-primary button-small" data-page="owner-bookings">مراجعة الطلبات</button></section>`;
+}
+
 function ownerAttention(pending) {
   if (!pending) return `<section class="owner-attention calm" role="status"><span class="owner-attention-icon">${icon('check')}</span><div><strong>لا توجد طلبات تنتظر قرارك</strong><small>سنُظهر هنا أي طلب حجز جديد يحتاج موافقتك.</small></div></section>`;
   return `<section class="owner-attention" role="status"><span class="owner-attention-icon">${icon('clock')}</span><div><strong>لديك ${number(pending)} ${pending === 1 ? 'طلب ينتظر' : 'طلبات تنتظر'} قرارك</strong><small>راجع الطلبات وردّ عليها قبل أن يختار العميل قاعة أخرى.</small></div><button class="button button-primary button-small" data-page="owner-bookings">مراجعة الطلبات</button></section>`;
@@ -2346,7 +2363,7 @@ function renderOwnerDashboard() {
   const status = ownerReportContent();
   const venues = ownerVenues();
   const selectedVenues = state.ownerReportFilters.venueId ? venues.filter((venue) => venue.id === state.ownerReportFilters.venueId) : venues;
-  const contents = status || `${ownerAttention(Number(report.counts.pending) || 0)}
+  const contents = status || `${ownerRescheduleAttention(Number(report.counts.reschedules) || 0)}${ownerAttention(Number(report.counts.pending) || 0)}
     <section class="metrics-grid owner-metrics">${ownerMetric('طلبات تنتظر قرارك', number(report.counts.pending), 'clock', 'blue')}${ownerMetric('حجوزات مؤكدة ومدفوعة', number(report.counts.confirmed_paid), 'bookings')}${ownerMetric('إجمالي المبالغ المدفوعة', report.currencies.length ? ownerReportMoney(report.currencies, 'gross') : money(0), 'wallet', 'rose')}${ownerMetric('مستحقاتك بعد الخصم', ownerEarnedMoney(report.filters.venueId), 'wallet', 'gold', 'لكل الوقت، ولا تتأثر بفلاتر التاريخ')}</section>
     <section class="dashboard-grid owner-dashboard-grid"><article class="panel"><div class="panel-header"><div class="panel-heading"><h2>أحدث طلبات الحجز</h2><p>آخر خمسة طلبات مطابقة للفلاتر</p></div><button class="panel-link" data-page="owner-bookings">كل الطلبات ←</button></div>${bookingsTable(report.bookings.slice(0, 5))}</article><div class="owner-side">${ownerFinanceSummary(report)}${ownerVenueList(selectedVenues)}</div></section>`;
   return `${heading('مساحة صاحب القاعه', `أهلًا، ${h(state.user.name)} 👋`, 'نظرة سريعة على طلباتك وقاعاتك ومستحقاتك.', '<button class="button button-soft" data-page="owner-calendar">▦ التقويم</button><button class="button button-primary" data-page="owner-venues">إدارة القاعات</button>')}${ownerReportFilters()}${contents}`;
@@ -3463,16 +3480,35 @@ function payBooking(id) {
   });
 }
 
+/** Whole days from today in Muscat to the event date, the way the server counts them for refunds. */
+function daysUntil(date) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Muscat', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+}
+
 function cancelBooking(id) {
   const booking = findBooking(id);
-  const policy = booking?.status === 'confirmed' && booking.payment_status === 'paid'
-    ? `${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل، وإلا فلا يُسترد.` : 'الإيجار غير قابل للاسترداد.'}${booking.cancellation_policy === 'deadline' ? ` ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ المستحق إلى حسابك البنكي؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}` : ''}`
-    : 'سيُلغى الطلب ويُتاح التاريخ لغيرك.';
-  confirmAction('إلغاء طلب الحجز', policy, 'تأكيد الإلغاء', async () => {
-    await api(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
+  const paid = booking?.status === 'confirmed' && booking.payment_status === 'paid';
+  let text = 'سيُلغى الطلب ويُتاح التاريخ لغيرك.';
+  let label = 'تأكيد الإلغاء';
+  if (paid) {
+    const left = daysUntil(booking.date);
+    const refundable = booking.cancellation_policy === 'deadline' && left >= Number(booking.cancellation_days);
+    const amount = money(booking.total, booking.currency);
+    if (refundable) {
+      text = `<strong>سيُسترد لك الإيجار كاملًا.</strong><br>المبلغ: ${amount}<br>باقي على المناسبة ${number(left)} أيام، وسياسة القاعة تسمح بالاسترداد قبلها بـ${number(booking.cancellation_days)} أيام على الأقل.<br>${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ المستحق إلى حسابك البنكي؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}`;
+    } else {
+      text = `<strong>لن يُسترد المبلغ المدفوع إذا ألغيت الآن.</strong><br>المبلغ: ${amount}<br>${booking.cancellation_policy === 'deadline'
+        ? `باقي على المناسبة ${number(left)} أيام، وسياسة القاعة تسمح بالاسترداد فقط قبلها بـ${number(booking.cancellation_days)} أيام على الأقل.`
+        : 'سياسة هذه القاعة لا تسمح باسترداد الإيجار عند الإلغاء.'}`;
+      label = 'إلغاء دون استرداد';
+    }
+  }
+  confirmAction('إلغاء طلب الحجز', text, label, async () => {
+    const result = await api(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
     state.confirmAction = null;
     closeDialog();
-    await refresh({ message: 'أُلغي الطلب.' });
+    await refresh({ message: !paid ? 'أُلغي الطلب.' : result.refund_due > 0 ? 'أُلغي الحجز، وسيُعاد لك الإيجار.' : 'أُلغي الحجز دون استرداد.' });
   });
 }
 
@@ -5460,6 +5496,10 @@ document.getElementById('mobile-menu').addEventListener('click', () => {
   document.getElementById('sidebar').classList.toggle('mobile-open');
 });
 
+document.getElementById('customer-bottom-nav').addEventListener('click', (event) => {
+  if (event.target.closest('#bottom-more')) document.getElementById('sidebar').classList.toggle('mobile-open');
+});
+
 document.getElementById('mobile-menu-close').addEventListener('click', () => {
   document.getElementById('sidebar').classList.remove('mobile-open');
 });
@@ -5474,7 +5514,7 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('click', (event) => {
   if (window.innerWidth <= 800 && document.getElementById('sidebar').classList.contains('mobile-open')
-    && !event.target.closest('.sidebar') && !event.target.closest('#mobile-menu')) {
+    && !event.target.closest('.sidebar') && !event.target.closest('#mobile-menu') && !event.target.closest('#bottom-more')) {
     document.getElementById('sidebar').classList.remove('mobile-open');
   }
 });
