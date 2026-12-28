@@ -1589,7 +1589,7 @@ function rowActions(booking) {
     ${customerCanPay ? `<button class="action-button" data-action="pay" data-id="${h(booking.id)}" aria-label="${paymentText('الدفع التجريبي', 'الدفع')}">${icon('wallet')}</button>` : ''}
     ${isCustomer && booking.status === 'confirmed' && !booking.rating ? `<button class="action-button" data-action="review" data-id="${h(booking.id)}" aria-label="إضافة تقييم">${icon('star')}</button>` : ''}
     ${isCustomer ? `<button class="action-button" data-action="support" data-id="${h(booking.id)}" aria-label="طلب المساعدة">${icon('help')}</button>` : ''}
-    ${isCustomer && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && (['pending', 'awaiting_payment'].includes(booking.status) || booking.status === 'confirmed' && booking.deposit > 0) ? `<button class="action-button" data-action="cancel" data-id="${h(booking.id)}" aria-label="إلغاء الطلب">${icon('minusCircle')}</button>` : ''}
+    ${isCustomer && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && (['pending', 'awaiting_payment'].includes(booking.status) || booking.status === 'confirmed' && booking.payment_status === 'paid' && !booking.refund_status) ? `<button class="action-button" data-action="cancel" data-id="${h(booking.id)}" aria-label="إلغاء الطلب">${icon('minusCircle')}</button>` : ''}
   </div>`;
 }
 
@@ -2979,7 +2979,10 @@ function displayBooking(booking) {
   const depositDetails = booking.deposit > 0
     ? `<div class="calculated-line"><span>التأمين</span><span>${money(booking.deposit, booking.currency)}</span></div>
       <p class="help-text">${h(depositLabels[booking.deposit_status] || 'يُدفع التأمين ضمن الإجمالي')}${booking.damage_reason ? ` · الاعتراض: ${h(booking.damage_reason)}` : ''}${booking.damage_claim ? ` · المبلغ المطلوب: ${money(booking.damage_claim, booking.currency)}` : ''}${booking.damage_awarded ? ` · الخصم المعتمد: ${money(booking.damage_awarded, booking.currency)}` : ''}</p>`
-    : '';
+    : booking.cash_deposit > 0
+      ? `<div class="calculated-line"><span>التأمين (نقدًا لصاحب القاعة)</span><span>${money(booking.cash_deposit, booking.currency)}</span></div>
+        <p class="help-text">${CASH_DEPOSIT_NOTE}</p>`
+      : '';
   const refundDetails = booking.refund_due > 0
     ? `<p class="help-text"><span>${booking.refund_status === 'recorded' ? paymentText('الإرجاع التجريبي', 'المبلغ المعاد') : 'المبلغ المستحق إرجاعه'}</span>: ${money(booking.refund_due, booking.currency)}</p>`
     : '';
@@ -3127,14 +3130,17 @@ function initializeBookingCalendar(venue) {
   void run(loadMonth);
 }
 
+const CASH_DEPOSIT_NOTE = 'يُدفع التأمين نقدًا لصاحب القاعة، ولا يدخل في مبلغ الحجز.';
+
 function bookingEstimate(venue, market, price) {
   const tax = Number((price * Number(market?.tax || 0) / 100).toFixed(2));
   const deposit = Number(venue.deposit || 0);
   return `<div class="calculated-line"><span>الباقة والخدمات</span><span>${money(price, market?.currency_code)}</span></div>
     <div class="calculated-line"><span>الضريبة (${number(market?.tax || 0)}%)</span><span>${money(tax, market?.currency_code)}</span></div>
-    <div class="calculated-line"><span>التأمين</span><span>${money(deposit, market?.currency_code)}</span></div>
-    <div class="calculated-line total"><span>الإجمالي التقديري</span><span>${money(price + tax + deposit, market?.currency_code)}</span></div>
-    ${venue.cancellation_allowed === false ? '<p class="help-text">الإلغاء غير متاح لهذا الحجز.</p>' : !deposit ? `<p class="help-text">${venue.cancellation_policy === 'deadline' ? `سياسة الاسترداد تشترط الإلغاء قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد.'} تخضع طلبات الإلغاء لمراجعة الإدارة.</p>` : ''}`;
+    <div class="calculated-line total"><span>الإجمالي التقديري</span><span>${money(price + tax, market?.currency_code)}</span></div>
+    ${deposit > 0 ? `<div class="calculated-line"><span>التأمين (نقدًا لصاحب القاعة)</span><span>${money(deposit, market?.currency_code)}</span></div>
+    <p class="help-text">${CASH_DEPOSIT_NOTE}</p>` : ''}
+    ${venue.cancellation_allowed === false ? '<p class="help-text">الإلغاء غير متاح لهذا الحجز.</p>' : `<p class="help-text">${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار عند الإلغاء قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد عند الإلغاء.'}</p>`}`;
 }
 
 function packageServiceSuggestion(item) {
@@ -3298,10 +3304,7 @@ function openVenueDetails(venue) {
     || '<span class="help-text">لم تُضف مرافق أو تجهيزات بعد.</span>';
   const packages = (venue.packages || []).map((item) => `<article class="venue-package-summary"><div><strong>${h(item.name)}</strong><b>${money(item.price, currency)}</b></div><p>${(item.includes || []).map(h).join(' · ') || 'لم تُحدد محتويات الباقة.'}</p></article>`).join('')
     || `<article class="venue-package-summary"><div><strong>الباقة الأساسية</strong><b>${money(venue.price, currency)}</b></div></article>`;
-  const paymentMethods = [
-    ['بطاقة بنكية', 'محفظة رقمية', 'Apple Pay', 'Samsung Pay'],
-    venue.deposit > 0 ? [] : ['تحويل بنكي'],
-  ].flat();
+  const paymentMethods = ['بطاقة بنكية', 'محفظة رقمية', 'Apple Pay', 'Samsung Pay', 'تحويل بنكي'];
   const cancellationPolicy = venue.cancellation_allowed === false ? 'الإلغاء غير متاح للحجوزات الجديدة.' : venue.cancellation_policy === 'deadline'
     ? `يُسترد الإيجار عند الإلغاء قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل.`
     : 'الإيجار غير قابل للاسترداد بعد الدفع.';
@@ -3316,7 +3319,7 @@ function openVenueDetails(venue) {
     eyebrow: `${h(venue.type)} · ${h(location)}`,
     wide: true,
     venueDetail: true,
-    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p><p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}${venuePolicyAnswersMarkup(venue)}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
+    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section><section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p>${venue.deposit > 0 ? `<p class="help-text">${CASH_DEPOSIT_NOTE}</p>` : ''}<p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}${venuePolicyAnswersMarkup(venue)}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
     buttons: isOwnVenue(venue) ? [{ label: 'إغلاق', action: 'close' }]
       : [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
@@ -3459,9 +3462,9 @@ function payBooking(id) {
 
 function cancelBooking(id) {
   const booking = findBooking(id);
-  const policy = booking?.status === 'confirmed' && booking.deposit > 0
-    ? `قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد.'} ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ إلى حسابك البنكي بعد مراجعة الإلغاء؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}`
-    : 'يمكن إلغاء الطلب قبل الدفع فقط. الحجوزات المدفوعة القديمة تحتاج مراجعة الإدارة.';
+  const policy = booking?.status === 'confirmed' && booking.payment_status === 'paid'
+    ? `${booking.deposit > 0 ? 'قبل بدء الموعد، يُستحق إرجاع التأمين كاملًا. ' : ''}${booking.cancellation_policy === 'deadline' ? `يُسترد الإيجار إذا كان الإلغاء قبل تاريخ المناسبة بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل، وإلا فلا يُسترد.` : 'الإيجار غير قابل للاسترداد.'}${booking.deposit > 0 || booking.cancellation_policy === 'deadline' ? ` ${paymentText('التسجيل تجريبي ولا يحول أموالًا حقيقية.', 'تحوّل الإدارة المبلغ المستحق إلى حسابك البنكي؛ أضفه من الإعدادات ← حساب استرداد المبالغ.')}` : ''}`
+    : 'سيُلغى الطلب ويُتاح التاريخ لغيرك.';
   confirmAction('إلغاء طلب الحجز', policy, 'تأكيد الإلغاء', async () => {
     await api(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} });
     state.confirmAction = null;
@@ -3645,7 +3648,7 @@ function addOrEditVenue(venue = null) {
   const depositField = `${renderFormField('مبلغ التأمين', 'deposit', venue?.deposit ?? 0, { type: 'number', min: 0, max: 1000000, step: 0.01 })}
     ${cancellationItem ? '' : `<label class="form-field"><span>سياسة استرداد الإيجار عند الإلغاء</span><select name="cancellation_policy"><option value="non_refundable" ${venue?.cancellation_policy !== 'deadline' ? 'selected' : ''}>غير قابل للاسترداد</option><option value="deadline" ${venue?.cancellation_policy === 'deadline' ? 'selected' : ''}>استرداد كامل قبل الموعد بفترة محددة</option></select></label>
     ${renderFormField('الحد الأدنى للأيام قبل الموعد', 'cancellation_days', venue?.cancellation_days ?? 1, { type: 'number', min: 1, max: 365, step: 1 })}`}
-    <p class="help-text form-field full">يسري الإعداد على الحجوزات الجديدة التي تشمل تأمينًا. التأمين يُعاد كاملًا عند الإلغاء قبل بدء الموعد، والإيجار غير المسترد يستحقه المالك بعد الرسوم.${paymentText(' الدفع والإرجاع محاكاة فقط.', '')}</p>`;
+    <p class="help-text form-field full">يدفع العميل التأمين نقدًا لك، وتعيده له بعد المناسبة وفق اتفاقكما؛ لا يدخل في مبلغ الحجز ولا تستلمه المنصة. يسري الإعداد على الحجوزات الجديدة، والإيجار غير المسترد عند الإلغاء تستحقه بعد الرسوم.</p>`;
   const policyFields = `${policyAnswersSection(venue)}<label class="form-field full"><span>ملاحظات إضافية عن سياسات القاعة</span><textarea name="policies" maxlength="2000" placeholder="مثل قواعد الضيافة واستخدام المرافق.">${h(venue?.policies || '')}</textarea></label>`;
   const adminFields = state.user.role === 'admin'
     ? `<div class="form-field"><span>رقم القاعة الإلكتروني</span><strong dir="ltr">${h(venue?.venue_number || 'يُنشأ تلقائيًا عند الحفظ')}</strong></div>${renderFormField('رقم الترخيص', 'license_number', venue?.license_number || '', { required: false })}<label class="form-field full"><span>سياسة تعديل الحجز</span><textarea name="change_policy" maxlength="1000">${h(venue?.change_policy || '')}</textarea></label><label class="form-field full"><span>معلومات التقسيط (للعرض فقط)</span><textarea name="installment_details" maxlength="500" placeholder="تظهر للعميل كمعلومة، ولا تفعّل تقسيطًا داخل النظام.">${h(venue?.installment_details || '')}</textarea></label>`

@@ -489,6 +489,10 @@ class _VenueEditPageState extends State<VenueEditPage> {
             ]),
             _section('التأمين والإلغاء', [
               _field(_deposit, 'مبلغ التأمين', number: true),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('يدفعه العميل نقدًا لك، وتعيده له بعد المناسبة وفق اتفاقكما. لا يدخل في مبلغ الحجز ولا تستلمه المنصة.', style: TextStyle(color: muted, fontSize: 12)),
+              ),
               if (!hasCancellationItem) ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),

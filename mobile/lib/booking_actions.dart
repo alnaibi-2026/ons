@@ -211,7 +211,7 @@ List<Widget> customerVenueActions(BuildContext context, AppState state, Map<Stri
       OutlinedButton.icon(onPressed: () => reviewVenueBooking(context, state, booking), icon: const Icon(Icons.star_outline), label: const Text('تقييم')),
     if (canDispute(booking, userId))
       OutlinedButton.icon(onPressed: () => disputeBooking(context, state, booking), icon: const Icon(Icons.report_outlined), label: const Text('اعتراض')),
-    if (_cancellable(booking) && (['pending', 'awaiting_payment'].contains(status) || status == 'confirmed' && numberOf(booking['deposit']) > 0))
+    if (_cancellable(booking) && (['pending', 'awaiting_payment'].contains(status) || status == 'confirmed' && booking['payment_status'] == 'paid' && text(booking['refund_status']).isEmpty))
       TextButton(onPressed: () => cancelBooking(context, state, booking), child: const Text('إلغاء الحجز', style: TextStyle(color: bad))),
   ];
 }

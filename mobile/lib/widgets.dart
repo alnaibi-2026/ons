@@ -14,6 +14,9 @@ const ink = Color(0xFF38252D);
 const muted = Color(0xFF83777A);
 const line = Color(0xFFEEE3E1);
 const good = Color(0xFF36816A);
+
+/// The deposit is shown to the customer but paid in cash to the venue owner, outside the platform.
+const cashDepositNote = 'يُدفع التأمين نقدًا لصاحب القاعة، ولا يدخل في مبلغ الحجز.';
 const bad = Color(0xFFBF6059);
 
 ThemeData onsTheme() {

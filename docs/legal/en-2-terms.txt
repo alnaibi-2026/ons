@@ -24,14 +24,14 @@ You are responsible for keeping your password secret and for everything done thr
 - The platform does not store your card details.
 
 # Deposit
-- A refundable deposit may be required with the booking; its amount is shown before payment.
-- After the event, the venue owner has 48 hours to report any damage, stating the reason and the amount.
-- If no report is made within that period, the full deposit is returned to the original payment method.
-- If a report is made, the administration reviews the evidence and decides the amount to deduct, up to the value of the deposit, and the rest is returned.
+- A venue may set a refundable deposit; its amount is shown on the venue page and before the request is sent.
+- The deposit is paid in cash directly to the venue owner. It is not part of the booking amount paid through the platform, and the platform does not receive it.
+- The venue owner returns the deposit after the event if there is no damage; any deduction is agreed directly between the customer and the venue owner.
+- The platform does not decide disputes over the deposit; we advise documenting its handover and return.
 
 # Cancellation and refunds
 - Rentals follow the cancellation policy shown for each venue or service before booking: either non-refundable, or fully refundable if cancelled the stated number of days before the date.
-- The deposit is refunded in full if the booking is cancelled before the event date.
+- The deposit is not part of refunds made through the platform; if a booking is cancelled after it was handed over, the venue owner returns it directly.
 - If the partner cancels the booking or cannot provide it, the customer receives a full refund of the amount paid.
 - Refunds are made to the original payment method; banks may take several working days to show them.
 - These terms do not affect consumer rights under the Consumer Protection Law issued by Royal Decree No. 66/2014.

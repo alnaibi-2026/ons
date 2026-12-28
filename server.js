@@ -258,6 +258,7 @@ function formatBooking(booking, includeCommission = true) {
     ...publicBooking,
     guests: Number(booking.guests),
     total: Number(booking.total),
+    cash_deposit: Number(booking.cash_deposit || 0),
     price: Number(booking.price),
     tax: Number(booking.tax),
     extra: Number(booking.extra),
@@ -1378,7 +1379,8 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
     const earned = Math.round(bookings.reduce((sum, booking) => {
       const eligible = booking.status === 'confirmed' && booking.payment_status === 'paid'
         && (!booking.deposit || bookingHasEnded(booking, booking.time_zone, currentTime));
-      const retainedCancellation = booking.status === 'cancelled' && booking.deposit > 0;
+      // A paid booking the customer cancelled keeps whatever rental the cancellation policy did not return.
+      const retainedCancellation = booking.status === 'cancelled' && booking.payment_status === 'paid';
       if (!eligible && !retainedCancellation) return sum;
       const rental = Number((booking.total - booking.deposit - booking.rental_refund).toFixed(2));
       const net = Number((rental - Number((rental * booking.commission_rate / 100).toFixed(2))).toFixed(2));
@@ -5637,11 +5639,11 @@ export async function createRiwaqApp({
       httpErrorIf(!settings.allow_cancellations && body.cancellation_allowed !== false, 409, 'الإلغاء غير متاح لهذا الحجز. حدّث الصفحة وراجع الشروط.', 'cancellation_policy_changed');
       httpErrorIf(settings.allow_cancellations && body.cancellation_allowed === false, 409, 'تغيرت شروط الإلغاء. حدّث الصفحة وراجعها.', 'cancellation_policy_changed');
       httpErrorIf((body.deposit ?? 0) !== venue.deposit, 409, 'تغير مبلغ التأمين. حدّث الصفحة وراجع الإجمالي قبل الحجز.', 'deposit_changed');
-      httpErrorIf((venue.deposit > 0 || cancellationDays !== venue.cancellation_days) && (body.cancellation_policy !== venue.cancellation_policy
+      httpErrorIf(cancellationDays !== venue.cancellation_days && (body.cancellation_policy !== venue.cancellation_policy
         || body.cancellation_days !== cancellationDays),
       409, 'تغيرت سياسة الإلغاء أو لم تُراجع. حدّث الصفحة قبل الحجز.', 'cancellation_policy_changed');
-      httpErrorIf(venue.deposit > 0 && !platformCollects, 409, 'حجوزات التأمين غير متاحة مع مزود الدفع الحالي.', 'deposit_simulation_only');
-      const total = Number((price + extra + tax + venue.deposit).toFixed(2));
+      // The deposit is paid in cash to the owner, so the platform charges the rental only and keeps the deposit for display.
+      const total = Number((price + extra + tax).toFixed(2));
       const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
       // The platform setting accepts every request; an owner may also accept their own venue's at once.
       const instant = Boolean(settings.auto_approve_bookings || venue.instant_booking);
@@ -5650,7 +5652,7 @@ export async function createRiwaqApp({
         if (isVenueDateBlocked(db, venue.id, date)) throw new HttpError(409, 'القاعة غير متاحة في هذا التاريخ. اختر يومًا آخر.', 'date_unavailable');
         if (bookingsConflict(db, venue.id, date, venue.booking_start, venue.booking_end)) throw new HttpError(409, 'يتعارض الموعد مع حجز قائم. اختر موعدًا آخر.', 'booking_conflict');
         const created = getNow().toISOString();
-        const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed,deadline)
+        const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,cash_deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed,deadline)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?,?)`).run(
           `pending-${randomId(12)}`, user.id, venue.id, date, venue.booking_start, venue.booking_end, guests, packageName, price, extra, tax, total, venue.deposit, venue.cancellation_policy, cancellationDays, market.currency_code, venue.commission_rate, instant ? 'awaiting_payment' : 'pending', note, created, created, settings.allow_cancellations ? 1 : 0,
           instant ? lifecycle.paymentDeadline() : lifecycle.responseDeadline(),
@@ -5926,8 +5928,11 @@ export async function createRiwaqApp({
         requireRole(user, ['customer']);
         httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن إلغاء حجز لحساب آخر.', 'forbidden');
         httpErrorIf(!booking.cancellation_allowed, 409, 'الإلغاء غير متاح وفق الشروط التي عُرضت عند الحجز.', 'cancellation_disabled');
-        if (booking.deposit > 0 && booking.status === 'confirmed' && booking.payment_status === 'paid') {
+        // A paid booking is cancelled under the policy the customer accepted: the rental comes back only when the owner
+        // allows refunds and enough days are left. A deposit the platform held (older bookings) always comes back.
+        if (booking.status === 'confirmed' && booking.payment_status === 'paid') {
           httpErrorIf(cards.refundInProgress(booking.id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر بوابة الدفع.', 'refund_in_progress');
+          httpErrorIf(booking.refund_status, 409, 'لهذا الحجز مبلغ إرجاع مقرر أو مسجل مسبقًا.', 'refund_not_allowed');
           const market = db.prepare('SELECT time_zone FROM markets WHERE code=?').get(booking.market_code);
           const localNow = localDateTime(market.time_zone, getNow());
           httpErrorIf(localNow >= `${booking.date}T${booking.start}:00`, 409, 'لا يمكن إلغاء الحجز بعد بدء الموعد.', 'cancellation_too_late');
@@ -5937,16 +5942,22 @@ export async function createRiwaqApp({
           const refundDue = Number((booking.deposit + rentalRefund).toFixed(2));
           dbTransaction(db, () => {
             const changed = db.prepare(`UPDATE bookings SET status='cancelled',cancellation_reason='إلغاء بطلب العميل',
-              deposit_status='refund_due',refund_status='due',refund_due=?,rental_refund=?,updated_at=?
-              WHERE id=? AND status='confirmed' AND payment_status='paid' AND deposit_status='awaiting_owner'`)
-              .run(refundDue, rentalRefund, getNow().toISOString(), booking.id);
+              deposit_status=CASE WHEN deposit>0 THEN 'refund_due' ELSE deposit_status END,refund_status=?,refund_due=?,rental_refund=?,updated_at=?
+              WHERE id=? AND status='confirmed' AND payment_status='paid' AND refund_status=''
+                AND (deposit=0 OR deposit_status='awaiting_owner')`)
+              .run(refundDue > 0 ? 'due' : '', refundDue, rentalRefund, getNow().toISOString(), booking.id);
             httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
-            notifyAdmins(db, livePayments ? 'حجز ملغي بانتظار إرجاع المبلغ' : 'إلغاء حجز وتأمين بانتظار الإرجاع التجريبي', `${booking.id} · ${refundDue} ${booking.currency}`, '', { email: livePayments });
+            if (refundDue > 0) {
+              notifyAdmins(db, livePayments ? 'حجز ملغي بانتظار إرجاع المبلغ' : 'إلغاء حجز بانتظار الإرجاع التجريبي', `${booking.id} · ${refundDue} ${booking.currency}`, '', { email: livePayments });
+            } else {
+              notifyAdmins(db, 'ألغى العميل حجزًا مدفوعًا دون استرداد', `${booking.id} · ${booking.venue}`);
+            }
             if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغى العميل الحجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true });
-            createNotification(db, booking.customer_id, livePayments ? 'سُجل طلب استرداد مبلغك' : 'سُجل طلب إرجاع تجريبي', `${booking.id} · ${refundDue} ${booking.currency} · بانتظار الإدارة`, 'notify_customer_status');
+            createNotification(db, booking.customer_id, refundDue > 0 ? livePayments ? 'سُجل طلب استرداد مبلغك' : 'سُجل طلب إرجاع تجريبي' : 'أُلغي حجزك',
+              refundDue > 0 ? `${booking.id} · ${refundDue} ${booking.currency} · بانتظار الإدارة` : `${booking.id} · لا يُسترد الإيجار وفق سياسة الإلغاء`, 'notify_customer_status');
             saveAudit(db, user.id, `إلغاء ${booking.id}؛ ${livePayments ? 'المبلغ' : 'الإرجاع التجريبي'} المستحق ${refundDue}`);
           });
-          return jsonResponse(res, 200, { ok: true });
+          return jsonResponse(res, 200, { ok: true, refund_due: refundDue });
         }
         httpErrorIf(!['pending', 'awaiting_payment'].includes(booking.status) || booking.payment_status === 'paid', 409, 'يتطلب إلغاء هذا الحجز مراجعة الإدارة وسياسة الاسترداد.', 'cancellation_review_required');
         db.prepare(`UPDATE bookings SET status='cancelled',cancellation_reason='إلغاء بطلب العميل',updated_at=? WHERE id=?`).run(getNow().toISOString(), booking.id);

@@ -14,7 +14,7 @@ We process personal data in accordance with the Personal Data Protection Law iss
 
 # Why we use your data
 - To create, verify and protect your account.
-- To carry out bookings, payments, refunds, deposit settlement and transfers of dues.
+- To carry out bookings, payments, refunds and transfers of dues.
 - To send notifications about your bookings and account.
 - To handle objections, complaints and support requests.
 - To prevent fraud and protect the platform and its users.

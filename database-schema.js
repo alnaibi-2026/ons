@@ -661,6 +661,8 @@ export function createSchema(db) {
   for (const [name, definition] of [
     ['deposit', 'REAL NOT NULL DEFAULT 0 CHECK (deposit >= 0)'],
     ['deposit_status', "TEXT NOT NULL DEFAULT ''"],
+    // Shown to the customer and the owner only: the customer pays it in cash to the owner, outside the platform.
+    ['cash_deposit', 'REAL NOT NULL DEFAULT 0 CHECK (cash_deposit >= 0)'],
     ['damage_claim', 'REAL NOT NULL DEFAULT 0 CHECK (damage_claim >= 0)'],
     ['damage_reason', "TEXT NOT NULL DEFAULT ''"],
     ['damage_awarded', 'REAL NOT NULL DEFAULT 0 CHECK (damage_awarded >= 0)'],

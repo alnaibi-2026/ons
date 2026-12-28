@@ -719,9 +719,12 @@ class _BookVenuePageState extends State<BookVenuePage> {
               child: Column(children: [
                 InfoRow('الباقة', money(price, currency)),
                 InfoRow('الضريبة (${taxRate.toStringAsFixed(0)}%)', money(tax, currency)),
-                if (deposit > 0) InfoRow('التأمين المسترد', money(deposit, currency)),
                 const Divider(),
-                InfoRow('الإجمالي التقديري', money(price + tax + deposit, currency), strong: true),
+                InfoRow('الإجمالي التقديري', money(price + tax, currency), strong: true),
+                if (deposit > 0) ...[
+                  InfoRow('التأمين (نقدًا لصاحب القاعة)', money(deposit, currency)),
+                  const Text(cashDepositNote, style: TextStyle(color: muted, fontSize: 12)),
+                ],
               ]),
             ),
           ),
@@ -1245,6 +1248,10 @@ class VenueBookingCard extends StatelessWidget {
               if (text(booking['package']).isNotEmpty) InfoRow('الباقة', text(booking['package'])),
               if (numberOf(booking['deposit']) > 0) InfoRow('التأمين', money(booking['deposit'], currency)),
               InfoRow('الإجمالي', money(booking['total'], currency), strong: true),
+              if (numberOf(booking['cash_deposit']) > 0) ...[
+                InfoRow('التأمين (نقدًا لصاحب القاعة)', money(booking['cash_deposit'], currency)),
+                const Text(cashDepositNote, style: TextStyle(color: muted, fontSize: 12)),
+              ],
               if (text(booking['note']).isNotEmpty) InfoRow('ملاحظات', text(booking['note'])),
               if (text(booking['rejection_reason']).isNotEmpty) InfoRow('سبب الرفض', text(booking['rejection_reason'])),
               ...settlementLines(booking),

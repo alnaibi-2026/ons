@@ -10,6 +10,10 @@ import { generateKeyPairSync } from 'node:crypto';
 import { createRiwaqApp } from '../server.js';
 import { readServiceAccount } from '../firebase-push.js';
 
+/** Bookings made before the deposit moved to cash had the platform hold it; the old settlement still serves them. */
+const holdDepositOnPlatform = (db, id) => db.prepare(`UPDATE bookings SET deposit=cash_deposit,total=ROUND(total+cash_deposit,2),cash_deposit=0
+  WHERE id=? AND cash_deposit>0`).run(id);
+
 const PASSWORD = 'TsBirxOlrE2c#7q-Wn';
 const HOUR = 60 * 60 * 1000;
 
@@ -258,6 +262,7 @@ async function thawaniSetup(t, { live = false } = {}) {
     const created = await customer.request('/api/bookings', { venue_id: venue.id, date, guests: 10, package: 'أساسية', ...extra });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const { id } = created.body.booking;
+    holdDepositOnPlatform(f.app.db, id);
     assert.equal((await owner.request(`/api/bookings/${id}/approve`, {})).status, 200);
     return id;
   };

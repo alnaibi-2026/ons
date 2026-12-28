@@ -27,9 +27,10 @@ The Partner must ensure that the details of the venue or service, its photos, ca
 - The Partner is responsible for the accuracy of its bank account details.
 
 # Deposit
-- The venue owner inspects the venue after the event and may, within 48 hours, object to the deposit by stating the damage and its value with supporting evidence.
-- If no objection is made within that period, the deposit is returned to the customer automatically.
-- If an objection is made, the administration decides the amount due, up to the value of the deposit, which is added to the Partner's dues.
+- The venue owner sets the deposit amount in the venue details, and it is shown to the customer before booking.
+- The venue owner receives the deposit in cash directly from the customer. It is not part of the booking amount, the dues or the commission.
+- The venue owner returns the deposit to the customer after the event if there is no damage, and alone is responsible for receiving and returning it and for any deduction from it.
+- The platform does not decide disputes over the deposit; we advise documenting its handover and return.
 
 # Cancellation by the Partner
 If the Partner cancels a confirmed booking or cannot provide it, the customer receives a full refund. If this recurs, the platform may suspend the venue, service or account and claim from the Partner any costs the platform incurred because of the cancellation.

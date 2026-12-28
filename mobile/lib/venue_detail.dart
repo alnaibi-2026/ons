@@ -55,7 +55,7 @@ class VenueDetailPage extends StatelessWidget {
         final payments = [
           'بطاقة بنكية',
           if (!state.liveCard) ...['محفظة رقمية', 'Apple Pay', 'Samsung Pay'],
-          if (deposit <= 0) 'تحويل بنكي',
+          'تحويل بنكي',
         ];
         final policyRows = venuePolicyRows((state.data['venuePolicyItems'] ?? state.config['venuePolicyItems']) as List? ?? const [], venue);
         final similar = state.activeVenues.where((item) => item['id'] != venue['id']).toList()
@@ -157,6 +157,7 @@ class VenueDetailPage extends StatelessWidget {
                     ]),
                     const SizedBox(height: 6),
                     InfoRow('مبلغ التأمين', deposit > 0 ? money(deposit, currency) : 'غير مطلوب'),
+                    if (deposit > 0) const Text(cashDepositNote, style: TextStyle(color: muted, fontSize: 12)),
                     Text(
                       state.liveCard ? 'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.' : 'خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.',
                       style: const TextStyle(color: muted, fontSize: 12),
