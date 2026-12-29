@@ -125,9 +125,9 @@ class HomeContentSection extends StatelessWidget {
                         child: Icon(_highlightIcons[text(item['icon'])] ?? Icons.check_circle_outline, color: brand, size: 20),
                       ),
                       const SizedBox(height: 8),
-                      Text(text(item['title']), style: const TextStyle(fontWeight: FontWeight.w800)),
+                      Text(homeText(item, 'title'), style: const TextStyle(fontWeight: FontWeight.w800)),
                       const SizedBox(height: 2),
-                      Text(text(item['text']), style: const TextStyle(color: muted, fontSize: 12, height: 1.5)),
+                      Text(homeText(item, 'text'), style: const TextStyle(color: muted, fontSize: 12, height: 1.5)),
                     ]),
                   ),
                 ),
@@ -163,10 +163,10 @@ class _FaqTile extends StatelessWidget {
         child: ExpansionTile(
           shape: const Border(),
           collapsedShape: const Border(),
-          title: Text(text(item['question']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          title: Text(homeText(item, 'question'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           childrenPadding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 14),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          children: [Text(text(item['answer']), style: const TextStyle(color: muted, height: 1.6))],
+          children: [Text(homeText(item, 'answer'), style: const TextStyle(color: muted, height: 1.6))],
         ),
       );
 }

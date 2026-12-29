@@ -563,6 +563,19 @@ button:disabled { opacity: .46; cursor: not-allowed; }
 .form-field input, .form-field select, .form-field textarea { width: 100%; min-height: 35px; padding: 7px 9px; border: 1px solid #e9e7e0; border-radius: 5px; background: #fff; color: #3c493f; font-size: 10px; }
 .form-field textarea { min-height: 68px; resize: vertical; }
 .form-field input::placeholder, .form-field textarea::placeholder { color: #aab0a9; }
+.facility-picker { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fbfaf7; gap: 8px; }
+.facility-picker legend { padding: 0 4px; color: #606b62; font-size: 10px; font-weight: 600; }
+.facility-picker legend small { margin-inline-start: 6px; color: var(--forest); font-weight: 700; }
+.facility-group { border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.facility-group[hidden], .facility-option[hidden] { display: none; }
+.facility-group summary { padding: 9px 10px; cursor: pointer; color: var(--ink); font-size: 10px; font-weight: 700; }
+.facility-group summary small { color: var(--forest); }
+.facility-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 10px; padding: 0 10px 10px; }
+.facility-option { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; color: #3c493f; font-size: 10px; cursor: pointer; }
+.facility-option input { width: 16px; height: 16px; min-height: 0; accent-color: var(--forest); }
+.facility-note { flex-basis: 100%; padding-inline-start: 22px; color: #b45c52; font-size: 9px; }
+.facility-other { display: grid; gap: 5px; color: #606b62; font-size: 10px; }
+@media (max-width: 640px) { .facility-options { grid-template-columns: 1fr; } .facility-option { min-height: 38px; } }
 .payment-summary { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding: 12px; border: 1px solid #e6e4dc; border-radius: 8px; background: #fbfaf7; }
 .payment-summary span, .saved-payment-heading small { color: var(--muted); font-size: 10px; }
 .payment-summary strong { color: var(--forest); font-size: 16px; }

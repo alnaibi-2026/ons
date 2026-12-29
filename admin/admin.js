@@ -645,7 +645,7 @@ const PAGE_GROUPS = [
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
   ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['help', 'مركز المساعدة'], ['contact', 'اتصل بنا'], ['about', 'من نحن'], ['legal', 'المستندات القانونية'], ['policies', 'بنود سياسات القاعات'], ['blog', 'المدونة']]],
-  ['الإعدادات', [['types', 'أنواع القاعات'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
+  ['الإعدادات', [['types', 'أنواع القاعات'], ['facilities', 'مرافق القاعات'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
 
@@ -666,6 +666,7 @@ const ICONS = {
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-8 13-8 13 0M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 1 3.5 2.5 3.5 5.5"/>',
   audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   types: '<path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/>',
+  facilities: '<path d="M4 20V9l8-5 8 5v11M9 20v-5h6v5"/><path d="m9 11 2 2 4-4"/>',
   legal: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/>',
   policies: '<path d="M5 4h14v16H5zM8 9l1.5 1.5L12 8M8 15l1.5 1.5L12 14M14 9h3M14 15h3"/>',
   home: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/>',
@@ -1063,7 +1064,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, facilities, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -3019,22 +3020,79 @@ function faqs() {
   // Every question has its own audience; untick a group to hide the question from it.
   return `${head('الأسئلة الشائعة', '<a class="btn" href="/faq" target="_blank" rel="noopener">عرض الصفحة</a><button class="btn primary" type="button" data-action="new-faq">سؤال جديد</button>')}
     <p class="list-note"><span>يظهر كل سؤال مفعّل للفئات المختارة له فقط، في الموقع والتطبيق. الأسئلة الظاهرة للزوار تظهر أيضًا في صفحة <bdi>/faq</bdi> والصفحة الرئيسية.</span></p>
-    ${panel('', table(['#', 'السؤال', 'التصنيف', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
+    ${panel('', table(['#', 'السؤال', 'التصنيف', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong> ${englishPill(q)}<small style="white-space:pre-line">${h(q.answer)}</small></td>
       <td>${h(FAQ_CATEGORY_LABELS[q.category] || q.category)}</td><td style="white-space:normal">${h(labelsOf(q.audience, SHOWN_TO_LABELS))}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
       <td class="actions">${index ? btn('↑', 'move-faq', { id: q.id, direction: 'up' }) : ''}${index < items.length - 1 ? btn('↓', 'move-faq', { id: q.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-faq', { id: q.id })}${btn('حذف', 'delete-faq', { id: q.id }, 'danger')}</td></tr>`), 'لا توجد أسئلة بعد.'))}`;
+}
+
+/** The optional English question and answer, shown to those who chose English. */
+const englishQuestionFields = (q, answerLabel) => `<fieldset class="check-group"><legend>بالإنجليزية (اختياري: بدونها يظهر النص العربي لمن اختار الإنجليزية)</legend>
+  ${field({ name: 'question_en', label: 'Question', value: q?.question_en || '' })}
+  ${field({ name: 'answer_en', label: answerLabel, type: 'textarea', rows: 5, value: q?.answer_en || '' })}</fieldset>`;
+const ltrEnglishInputs = (form) => form.querySelectorAll('input[name$="_en"],textarea[name$="_en"]').forEach((input) => input.setAttribute('dir', 'ltr'));
+const englishPill = (item) => (item.question_en ? pill('EN', 'ok') : '');
+
+// ---------- venue facilities ----------
+
+const FACILITY_GROUPS = {
+  spaces: 'القاعة والمساحات', amenities: 'الخدمات والمرافق العامة', access: 'الوصول والمواقف',
+  tech: 'التجهيزات التقنية', comfort: 'الراحة والتكييف', hospitality: 'الضيافة والخدمات',
+};
+
+function facilities() {
+  const items = state.data.facilities || [];
+  const rows = Object.entries(FACILITY_GROUPS).flatMap(([group, label]) => {
+    const inGroup = items.filter((item) => item.group === group);
+    if (!inGroup.length) return [];
+    return [`<tr><th colspan="5" style="text-align:start">${h(label)}</th></tr>`, ...inGroup.map((item) => {
+      const index = items.indexOf(item);
+      return `<tr><td style="white-space:normal"><strong>${h(item.name)}</strong>${item.name_en ? `<small dir="ltr">${h(item.name_en)}</small>` : ''}</td>
+        <td style="white-space:normal"><small>${item.venue_types?.length ? h(item.venue_types.join('، ')) : 'كل الأنواع'}</small></td>
+        <td>${item.active ? pill('ظاهر للملاك', 'ok') : pill('مخفي', 'warn')}</td><td>${h(String(item.venues || 0))}</td>
+        <td class="actions">${index ? btn('↑', 'move-facility', { id: item.id, direction: 'up' }) : ''}${index < items.length - 1 ? btn('↓', 'move-facility', { id: item.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-facility', { id: item.id })}${btn(item.active ? 'إخفاء' : 'إظهار', 'toggle-facility', { id: item.id })}${btn('حذف', 'delete-facility', { id: item.id }, 'danger')}</td></tr>`;
+    })];
+  });
+  return `${head('مرافق القاعات', '<button class="btn primary" type="button" data-action="new-facility">مرفق جديد</button>')}
+    <p class="list-note"><span>هذه القائمة يختار منها أصحاب القاعات في نموذج القاعة، ويرى العميل كل مرفق بلغته. المرفق المخفي لا يظهر للملاك للاختيار، ويبقى في القاعات التي اختارته. حدّد أنواع القاعات ليظهر المرفق لها فقط، أو اتركها فارغة ليظهر لكل الأنواع. حذف المرفق يُبقيه في القاعات التي اختارته كنص كتبه المالك.</span></p>
+    ${panel('', table(['المرفق', 'أنواع القاعات', 'الحالة', 'القاعات', ''], rows, 'لا توجد مرافق بعد.'))}`;
+}
+
+function facilityDialog(id) {
+  const item = id ? (state.data.facilities || []).find((entry) => entry.id === id) : null;
+  const types = Object.fromEntries((state.data.venueTypes || []).map((type) => [type.name, type.name]));
+  openDialog({
+    title: item ? `تعديل «${item.name}»` : 'مرفق جديد',
+    body: `${field({ name: 'group', label: 'المجموعة', value: item?.group || 'spaces', options: Object.entries(FACILITY_GROUPS) })}
+      ${field({ name: 'name', label: 'الاسم بالعربية', value: item?.name, required: true })}
+      ${field({ name: 'name_en', label: 'الاسم بالإنجليزية', value: item?.name_en || '' })}
+      ${checkGroup('venue_types', 'يظهر لأنواع القاعات (اتركها كلها فارغة ليظهر لكل الأنواع)', types, item?.venue_types || [])}
+      <label class="check"><input type="checkbox" name="active" ${!item || item.active ? 'checked' : ''} /> <span>ظاهر لأصحاب القاعات</span></label>
+      ${item?.venues ? `<p class="list-note"><span>تستخدمه ${h(String(item.venues))} قاعة. تغيير الاسم يغيّره فيها كلها.</span></p>` : ''}`,
+    onOpen: (form) => form.querySelector('input[name="name_en"]')?.setAttribute('dir', 'ltr'),
+    onSubmit: async (form) => {
+      const body = { group: String(form.get('group')), name: String(form.get('name')).trim(), name_en: String(form.get('name_en') || '').trim(),
+        venue_types: form.getAll('venue_types').map(String), active: form.get('active') === 'on' };
+      await api(item ? `/api/admin/facilities/${item.id}` : '/api/admin/facilities', { method: item ? 'PATCH' : 'POST', body });
+      toast('تم حفظ المرفق.');
+    },
+  });
 }
 
 function faqDialog(id) {
   const q = id ? (state.data.faqs || []).find((item) => item.id === id) : null;
   openDialog({
     title: q ? 'تعديل السؤال' : 'سؤال جديد',
+    onOpen: ltrEnglishInputs,
     body: `${field({ name: 'category', label: 'التصنيف', value: q?.category || 'general', options: Object.entries(FAQ_CATEGORY_LABELS) })}
       ${field({ name: 'question', label: 'السؤال', value: q?.question, required: true })}
       ${field({ name: 'answer', label: 'الجواب', type: 'textarea', rows: 6, value: q?.answer, required: true })}
+      ${englishQuestionFields(q, 'Answer')}
       ${checkGroup('audience', 'يظهر لـ', SHOWN_TO_LABELS, q?.audience || Object.keys(SHOWN_TO_LABELS))}
       <label class="check"><input type="checkbox" name="active" ${!q || q.active ? 'checked' : ''} /> <span>السؤال مفعّل</span></label>`,
     onSubmit: async (form) => {
-      const body = { category: String(form.get('category')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(), audience: form.getAll('audience'), active: form.get('active') === 'on' };
+      const body = { category: String(form.get('category')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(),
+        question_en: String(form.get('question_en') || '').trim(), answer_en: String(form.get('answer_en') || '').trim(), audience: form.getAll('audience'), active: form.get('active') === 'on' };
+      if (Boolean(body.question_en) !== Boolean(body.answer_en)) throw new Error('اكتب السؤال والجواب بالإنجليزية معًا، أو اتركهما فارغين.');
       if (!body.audience.length) throw new Error('اختر فئة واحدة على الأقل يظهر لها السؤال.');
       await api(q ? `/api/admin/faqs/${q.id}` : '/api/admin/faqs', { method: q ? 'PATCH' : 'POST', body });
       toast('تم حفظ السؤال.');
@@ -3046,7 +3104,7 @@ function help() {
   const items = state.data.helpArticles || [];
   return `${head('مركز المساعدة', `<a class="btn" href="/help" target="_blank" rel="noopener">عرض الصفحة</a>${btn('إضافة الأسئلة المقترحة', 'suggest-content', { target: 'help' })}<button class="btn primary" type="button" data-action="new-help">سؤال جديد</button>`)}
     <p class="list-note"><span>شروحات مقسّمة حسب الموضوع، مع بحث، في صفحة «مركز المساعدة» بالموقع والتطبيق. يظهر كل سؤال مفعّل للفئات المختارة له فقط، وما يظهر للزوار يظهر أيضًا في <bdi>/help</bdi>.</span></p>
-    ${panel('', table(['#', 'السؤال', 'القسم', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong><small style="white-space:pre-line">${h(q.answer)}</small></td>
+    ${panel('', table(['#', 'السؤال', 'القسم', 'لمن يظهر', 'الحالة', ''], items.map((q, index) => `<tr><td>${index + 1}</td><td style="white-space:normal"><strong>${h(q.question)}</strong> ${englishPill(q)}<small style="white-space:pre-line">${h(q.answer)}</small></td>
       <td>${h(HELP_TOPIC_LABELS[q.topic] || q.topic)}</td><td style="white-space:normal">${h(labelsOf(q.audience, SHOWN_TO_LABELS))}</td><td>${q.active ? pill('ظاهر', 'ok') : pill('مخفي', 'warn')}</td>
       <td class="actions">${index ? btn('↑', 'move-help', { id: q.id, direction: 'up' }) : ''}${index < items.length - 1 ? btn('↓', 'move-help', { id: q.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-help', { id: q.id })}${btn('حذف', 'delete-help', { id: q.id }, 'danger')}</td></tr>`), 'لا توجد أسئلة بعد.'))}`;
 }
@@ -3055,13 +3113,17 @@ function helpDialog(id) {
   const q = id ? (state.data.helpArticles || []).find((item) => item.id === id) : null;
   openDialog({
     title: q ? 'تعديل سؤال المساعدة' : 'سؤال جديد في مركز المساعدة',
+    onOpen: ltrEnglishInputs,
     body: `${field({ name: 'topic', label: 'القسم', value: q?.topic || 'start', options: Object.entries(HELP_TOPIC_LABELS) })}
       ${field({ name: 'question', label: 'السؤال', value: q?.question, required: true })}
       ${field({ name: 'answer', label: 'الشرح', type: 'textarea', rows: 7, value: q?.answer, required: true })}
+      ${englishQuestionFields(q, 'Explanation')}
       ${checkGroup('audience', 'يظهر لـ', SHOWN_TO_LABELS, q?.audience || Object.keys(SHOWN_TO_LABELS))}
       <label class="check"><input type="checkbox" name="active" ${!q || q.active ? 'checked' : ''} /> <span>السؤال مفعّل</span></label>`,
     onSubmit: async (form) => {
-      const body = { topic: String(form.get('topic')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(), audience: form.getAll('audience'), active: form.get('active') === 'on' };
+      const body = { topic: String(form.get('topic')), question: String(form.get('question')).trim(), answer: String(form.get('answer')).trim(),
+        question_en: String(form.get('question_en') || '').trim(), answer_en: String(form.get('answer_en') || '').trim(), audience: form.getAll('audience'), active: form.get('active') === 'on' };
+      if (Boolean(body.question_en) !== Boolean(body.answer_en)) throw new Error('اكتب السؤال والجواب بالإنجليزية معًا، أو اتركهما فارغين.');
       if (!body.audience.length) throw new Error('اختر فئة واحدة على الأقل يظهر لها السؤال.');
       await api(q ? `/api/admin/help-articles/${q.id}` : '/api/admin/help-articles', { method: q ? 'PATCH' : 'POST', body });
       toast('تم حفظ السؤال.');
@@ -3454,16 +3516,21 @@ function homeBannerDialog() {
 
 function highlightsDialog() {
   const items = state.data.homeHighlights || [];
-  const rows = Array.from({ length: 6 }, (_, index) => items[index] || { icon: 'check', title: '', text: '' });
+  const rows = Array.from({ length: 6 }, (_, index) => items[index] || { icon: 'check', title: '', text: '', title_en: '', text_en: '' });
   openDialog({
     title: 'لماذا الحجز من أنس',
     body: `<p class="list-note"><span>حتى ٦ نقاط. اترك العنوان فارغًا لحذف النقطة.</span></p>${rows.map((item, index) => `<fieldset class="highlight-row"><legend>النقطة ${index + 1}</legend>
       <div class="row">${field({ name: `icon_${index}`, label: 'الأيقونة', value: item.icon, options: Object.entries(HIGHLIGHT_ICON_LABELS) })}${field({ name: `title_${index}`, label: 'العنوان', value: item.title })}</div>
-      ${field({ name: `text_${index}`, label: 'الوصف', type: 'textarea', rows: 2, value: item.text })}</fieldset>`).join('')}`,
+      ${field({ name: `text_${index}`, label: 'الوصف', type: 'textarea', rows: 2, value: item.text })}
+      <details><summary>بالإنجليزية (اختياري)</summary>${field({ name: `title_en_${index}`, label: 'Title', value: item.title_en || '' })}${field({ name: `text_en_${index}`, label: 'Text', type: 'textarea', rows: 2, value: item.text_en || '' })}</details></fieldset>`).join('')}`,
+    onOpen: (form) => form.querySelectorAll('input[name^="title_en_"],textarea[name^="text_en_"]').forEach((input) => input.setAttribute('dir', 'ltr')),
     onSubmit: async (form) => {
-      const list = rows.map((_, index) => ({ icon: String(form.get(`icon_${index}`)), title: String(form.get(`title_${index}`) || '').trim(), text: String(form.get(`text_${index}`) || '').trim() }))
+      const value = (name) => String(form.get(name) || '').trim();
+      const list = rows.map((_, index) => ({ icon: String(form.get(`icon_${index}`)), title: value(`title_${index}`), text: value(`text_${index}`),
+        title_en: value(`title_en_${index}`), text_en: value(`text_en_${index}`) }))
         .filter((item) => item.title);
       if (!list.length) throw new Error('أضف نقطة واحدة على الأقل.');
+      if (list.some((item) => Boolean(item.title_en) !== Boolean(item.text_en))) throw new Error('اكتب عنوان النقطة ووصفها بالإنجليزية معًا، أو اتركهما فارغين.');
       await api('/api/admin/home-highlights', { method: 'PUT', body: { items: list } });
       toast('تم حفظ النقاط.');
     },
@@ -4183,6 +4250,18 @@ const handlers = {
   'resolve-support': ({ id }) => act(() => post(`/api/support/${id}/resolve`), 'تمت المعالجة.'),
   'reply-support': ({ id }) => supportReplyDialog(id),
   'new-ad': () => adDialog(null),
+  'new-facility': () => facilityDialog(null),
+  'edit-facility': ({ id }) => facilityDialog(id),
+  'move-facility': ({ id, direction }) => act(() => post(`/api/admin/facilities/${id}/move`, { direction }), 'تم الترتيب.'),
+  'toggle-facility': ({ id }) => {
+    const item = (state.data.facilities || []).find((entry) => entry.id === id);
+    return act(() => api(`/api/admin/facilities/${id}`, { method: 'PATCH', body: { active: !item?.active } }), item?.active ? 'أُخفي المرفق عن الملاك.' : 'أصبح المرفق ظاهرًا للملاك.');
+  },
+  'delete-facility': ({ id }) => {
+    const item = (state.data.facilities || []).find((entry) => entry.id === id);
+    return confirmDialog(item?.venues ? `حذف «${item.name}»؟ تستخدمه ${item.venues} قاعة، وسيبقى فيها كنص كتبه المالك. لإيقافه دون حذف استخدم «إخفاء».` : `حذف «${item?.name || ''}» نهائيًا؟`,
+      () => api(`/api/admin/facilities/${id}`, { method: 'DELETE' }), 'حذف');
+  },
   'new-faq': () => faqDialog(null),
   'edit-faq': ({ id }) => faqDialog(id),
   'move-faq': ({ id, direction }) => act(() => post(`/api/admin/faqs/${id}/move`, { direction }), 'تم الترتيب.'),

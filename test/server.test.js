@@ -2218,6 +2218,65 @@ test('customer profile, contact requests, and account deletion are handled safel
   assert.equal(adminData.body.supportTickets.find((item) => item.id === contact.body.id).status, 'resolved');
 });
 
+test('owners tick facilities the administration shows for the venue type, and renames and deletions keep venues intact', async (t) => {
+  const fixture = await createFixture();
+  t.after(fixture.close);
+  const admin = fixture.client();
+  assert.equal((await admin.request('/api/admin/login', { method: 'POST', body: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).status, 200);
+  const owner = fixture.client();
+  assert.equal((await owner.request('/api/auth/demo-login', { method: 'POST', body: { role: 'owner' } })).status, 200);
+
+  const catalog = (await owner.request('/api/bootstrap')).body.facilities;
+  const byName = (name) => catalog.find((item) => item.name === name);
+  assert.equal(byName('مصلى').name_en, 'Prayer room');
+  assert.equal(byName('تصوير').active, false, 'services offered by providers start hidden');
+  assert.deepEqual(byName('مسبح').venue_types, ['حديقة مناسبات', 'استراحة']);
+  assert.equal(byName('مصلى').venues, undefined, 'only the administration sees usage counts');
+
+  const venueData = {
+    name: 'استراحة الاختبار', governorate: 'محافظة ظفار', city: 'صلالة', area: 'الحافة', capacity: 100, price: 200,
+    booking_start: '17:00', booking_end: '23:00', market_code: 'OM', type: 'استراحة',
+    bank_name: 'بنك مسقط', bank_account_name: 'مالك القاعة', bank_iban: 'OM12TEST000000000000000002',
+  };
+  const create = (features, type = 'استراحة') => owner.request('/api/venues', { method: 'POST', body: { ...venueData, type, features } });
+  const hidden = await create(['مصلى', 'تصوير']);
+  assert.equal(hidden.status, 400);
+  assert.equal(hidden.body.code, 'facility_not_allowed');
+  assert.equal((await create(['مسبح'], 'قاعة مناسبات')).status, 400, 'a pool is offered to rest houses and gardens only');
+  const venue = await create(['مسبح', 'مصلى', 'ركن شواء خاص']);
+  assert.equal(venue.status, 201, JSON.stringify(venue.body));
+  const venueId = venue.body.venue.id;
+  const featuresOf = async () => (await admin.request('/api/bootstrap')).body.venues.find((item) => item.id === venueId).features;
+  assert.deepEqual(await featuresOf(), ['مسبح', 'مصلى', 'ركن شواء خاص'], 'the owner may add facilities of their own');
+  assert.equal((await owner.request('/api/admin/facilities', { method: 'POST', body: { group: 'spaces', name: 'سطح' } })).status, 403);
+
+  const pool = byName('مسبح');
+  const renamed = await admin.request(`/api/admin/facilities/${pool.id}`, { method: 'PATCH', body: { name: 'مسبح خاص', name_en: 'Private pool' } });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+  assert.deepEqual(await featuresOf(), ['مسبح خاص', 'مصلى', 'ركن شواء خاص'], 'a rename reaches every venue');
+  assert.equal(renamed.body.facilities.find((item) => item.id === pool.id).venues, 1);
+
+  // Hidden after the owner chose it: it stays on the venue, and saving the form again keeps it.
+  assert.equal((await admin.request(`/api/admin/facilities/${byName('مصلى').id}`, { method: 'PATCH', body: { active: false } })).status, 200);
+  const kept = await owner.request(`/api/venues/${venueId}`, { method: 'PATCH', body: { features: ['مسبح خاص', 'مصلى'] } });
+  assert.equal(kept.status, 200, JSON.stringify(kept.body));
+  assert.equal((await owner.request(`/api/venues/${venueId}`, { method: 'PATCH', body: { features: ['مسبح خاص', 'مصلى', 'تصوير'] } })).body.code, 'facility_not_allowed');
+
+  const added = await admin.request('/api/admin/facilities', { method: 'POST', body: { group: 'spaces', name: 'سطح مفتوح', name_en: 'Open rooftop', venue_types: ['استراحة'] } });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.equal((await admin.request('/api/admin/facilities', { method: 'POST', body: { group: 'spaces', name: 'سطح مفتوح' } })).status, 409);
+  assert.equal((await admin.request('/api/admin/facilities', { method: 'POST', body: { group: 'spaces', name: 'سطح، وحديقة' } })).status, 400);
+  assert.equal((await admin.request('/api/admin/facilities', { method: 'POST', body: { group: 'spaces', name: 'شرفة', venue_types: ['نوع غير موجود'] } })).status, 400);
+  const rooftop = added.body.facilities.find((item) => item.name === 'سطح مفتوح');
+  assert.equal((await admin.request('/api/venue-types', { method: 'PATCH', body: { current_name: 'استراحة', name: 'استراحات' } })).status, 200);
+  assert.deepEqual((await admin.request('/api/bootstrap')).body.facilities.find((item) => item.id === rooftop.id).venue_types, ['استراحات'],
+    'renaming a venue type keeps its facilities');
+
+  assert.equal((await admin.request(`/api/admin/facilities/${pool.id}`, { method: 'DELETE' })).status, 200);
+  assert.ok((await featuresOf()).includes('مسبح خاص'), 'a deleted facility stays on the venue as the owner\'s own text');
+  assert.ok(!(await admin.request('/api/bootstrap')).body.facilities.some((item) => item.id === pool.id));
+});
+
 test('venue types are admin-managed and accepted when creating venues', async (t) => {
   const fixture = await createFixture();
   t.after(fixture.close);

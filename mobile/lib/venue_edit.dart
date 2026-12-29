@@ -58,7 +58,12 @@ class _VenueEditPageState extends State<VenueEditPage> {
   late final _name = TextEditingController(text: text(v['name']));
   late final _area = TextEditingController(text: text(v['area']));
   late final _capacity = TextEditingController(text: v['setup_complete'] == false ? '' : text(v['capacity']));
-  late final _features = TextEditingController(text: (v['features'] as List? ?? const []).join('، '));
+  // Facilities from the administration's catalog are ticked; any other name is the owner's own text.
+  late final List<Map<String, dynamic>> _catalog = listOf(widget.state.data['facilities']);
+  late final Set<String> _kept = {...(v['features'] as List? ?? const []).map((item) => '$item')};
+  late final Set<String> _chosen = {..._kept.where((name) => _catalog.any((item) => text(item['name']) == name))};
+  late final _features = TextEditingController(text: _kept.where((name) => !_chosen.contains(name)).join('، '));
+  String _facilityQuery = '';
   late final _policies = TextEditingController(text: text(v['policies']));
   late final _offerTitle = TextEditingController(text: text(v['offer_title']));
   late final _offerDescription = TextEditingController(text: text(v['offer_description']));
@@ -253,7 +258,7 @@ class _VenueEditPageState extends State<VenueEditPage> {
       'latitude': text(v['latitude']),
       'longitude': text(v['longitude']),
       'capacity': int.tryParse(_capacity.text.trim()) ?? 0,
-      'features': _features.text.split(RegExp('[,،]')).map((item) => item.trim()).where((item) => item.isNotEmpty).toList(),
+      'features': {..._chosen, ..._features.text.split(RegExp('[,،]')).map((item) => item.trim()).where((item) => item.isNotEmpty)}.toList(),
       'packages': packages,
       'price': packages.map((item) => item['price'] as double).reduce((a, b) => a < b ? a : b),
       'offer_title': _offerTitle.text.trim(),
@@ -335,6 +340,64 @@ class _VenueEditPageState extends State<VenueEditPage> {
           },
         ),
       );
+
+  static const _facilityGroups = {
+    'spaces': 'القاعة والمساحات', 'amenities': 'الخدمات والمرافق العامة', 'access': 'الوصول والمواقف',
+    'tech': 'التجهيزات التقنية', 'comfort': 'الراحة والتكييف', 'hospitality': 'الضيافة والخدمات',
+  };
+
+  bool get _isAdmin => widget.state.role == 'admin';
+
+  /// Whether the administration shows this facility to owners for the chosen venue type.
+  bool _offered(Map item) {
+    if (item.isEmpty || item['active'] != true) return false;
+    final types = (item['venue_types'] as List? ?? const []).map((type) => '$type').toList();
+    return types.isEmpty || types.contains(_type);
+  }
+
+  /// The grouped, searchable checklist: what owners may tick for this type, plus what the venue already has.
+  List<Widget> _facilityPicker() {
+    final query = _facilityQuery.trim().toLowerCase();
+    final visible = _catalog.where((item) {
+      final name = text(item['name']);
+      if (!_isAdmin && !_offered(item) && !_kept.contains(name)) return false;
+      return query.isEmpty || '$name ${text(item['name_en'])}'.toLowerCase().contains(query) || tr(name).toLowerCase().contains(query);
+    }).toList();
+    return [
+      if (_chosen.isNotEmpty) Text('اخترت ${_chosen.length}', style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: TextField(
+          decoration: InputDecoration(prefixIcon: const Icon(Icons.search), labelText: tr('ابحث عن مرفق')),
+          onChanged: (value) => setState(() => _facilityQuery = value),
+        ),
+      ),
+      for (final MapEntry(key: group, value: label) in _facilityGroups.entries)
+        if (visible.any((item) => item['group'] == group))
+          ExpansionTile(
+            key: ValueKey('facility-$group-${query.isNotEmpty}'),
+            initiallyExpanded: query.isNotEmpty || visible.any((item) => item['group'] == group && _chosen.contains(text(item['name']))),
+            tilePadding: EdgeInsets.zero,
+            title: Text(() {
+              final count = visible.where((item) => item['group'] == group && _chosen.contains(text(item['name']))).length;
+              return count > 0 ? '${tr(label)} ($count)' : label;
+            }(), style: const TextStyle(fontWeight: FontWeight.w700)),
+            children: [
+              for (final item in visible.where((item) => item['group'] == group))
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _chosen.contains(text(item['name'])),
+                  title: Text(text(item['name'])),
+                  subtitle: _offered(item) ? null : Text(_isAdmin ? (item['active'] == true ? 'لنوع قاعة آخر' : 'مخفي عن الملاك') : 'لم يعد متاحًا للاختيار',
+                      style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                  onChanged: (checked) => setState(() => checked == true ? _chosen.add(text(item['name'])) : _chosen.remove(text(item['name']))),
+                ),
+            ],
+          ),
+    ];
+  }
 
   Widget _section(String title, List<Widget> children, {String detail = ''}) => Padding(
         padding: const EdgeInsets.only(bottom: 14),
@@ -441,10 +504,18 @@ class _VenueEditPageState extends State<VenueEditPage> {
                   decoration: InputDecoration(labelText: tr('نوع القاعة *')),
                   items: [for (final name in types) DropdownMenuItem(value: name, child: Text(name))],
                   validator: (value) => value == null ? 'اختر النوع' : null,
-                  onChanged: (value) => setState(() => _type = value ?? ''),
+                  onChanged: (value) => setState(() {
+                    _type = value ?? '';
+                    // A facility the new type does not offer is unticked, unless the venue already had it.
+                    _chosen.removeWhere((name) => !_kept.contains(name) && !_offered(_catalog.firstWhere((item) => text(item['name']) == name, orElse: () => {})));
+                  }),
                 ),
               ),
-              _field(_features, 'المرافق والتجهيزات (افصل بينها بفاصلة)', lines: 2),
+              if (_catalog.isEmpty) _field(_features, 'المرافق والتجهيزات (افصل بينها بفاصلة)', lines: 2),
+            ]),
+            if (_catalog.isNotEmpty) _section('المرافق والتجهيزات', [
+              ..._facilityPicker(),
+              _field(_features, 'مرافق أخرى (اختياري، افصل بينها بفاصلة)', lines: 2),
             ]),
             _section('مواعيد الحجز', [
               Row(children: [

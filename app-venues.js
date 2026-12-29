@@ -194,3 +194,75 @@ function initializeVenuesMap(groups) {
 function venueSummaryCard(item) {
   return `<button class="venue-similar-card" type="button" data-action="venue-details" data-id="${h(item.id)}">${item.image ? `<img src="${h(item.image)}" alt="" loading="lazy" />` : '<span class="venue-similar-placeholder">⌂</span>'}<span><strong>${h(item.name)}</strong><small>${h(item.city)} · ${h(item.type)}</small><b>${money(item.price, state.data.markets.find((market) => market.code === item.market_code)?.currency_code)}</b></span></button>`;
 }
+
+// ---------- facilities picker in the venue form ----------
+
+const FACILITY_GROUP_LABELS = {
+  spaces: 'القاعة والمساحات', amenities: 'الخدمات والمرافق العامة', access: 'الوصول والمواقف',
+  tech: 'التجهيزات التقنية', comfort: 'الراحة والتكييف', hospitality: 'الضيافة والخدمات',
+};
+
+/**
+ * The facilities checklist, grouped and searchable. An owner sees what the administration shows for the
+ * venue type, plus anything the venue already has (marked when it is no longer offered); the admin sees all.
+ * Names outside the catalog go in the "other facilities" box.
+ */
+function renderFacilityPicker(selected = []) {
+  const catalog = state.data?.facilities || [];
+  const known = new Set(catalog.map((item) => item.name));
+  const chosen = new Set(selected);
+  const others = selected.filter((name) => !known.has(name));
+  const groups = Object.entries(FACILITY_GROUP_LABELS).map(([key, label]) => {
+    const items = catalog.filter((item) => item.group === key);
+    if (!items.length) return '';
+    return `<details class="facility-group" data-facility-group${items.some((item) => chosen.has(item.name)) ? ' open' : ''}><summary>${h(label)} <small data-group-count></small></summary><div class="facility-options">${items.map((item) => `<label class="facility-option" data-facility-option data-active="${item.active}" data-kept="${chosen.has(item.name)}" data-types="${h(JSON.stringify(item.venue_types || []))}" data-search-text="${h(`${item.name} ${item.name_en || ''}`.toLocaleLowerCase())}"><input type="checkbox" name="facility" value="${h(item.name)}" ${chosen.has(item.name) ? 'checked' : ''} /><span>${h(item.name)}</span><small class="facility-note" data-facility-note hidden></small></label>`).join('')}</div></details>`;
+  }).join('');
+  return `<fieldset class="form-field full facility-picker" data-facility-picker><legend>المرافق والتجهيزات <small data-facility-count></small></legend>
+    ${catalog.length ? `<input type="search" class="facility-search" data-facility-search placeholder="ابحث عن مرفق…" aria-label="ابحث عن مرفق" />${groups}` : ''}
+    <label class="facility-other"><span>مرافق أخرى (اختياري، افصل بينها بفاصلة)</span><input name="features_other" value="${h(others.join('، '))}" /></label></fieldset>`;
+}
+
+/** Shows the facilities allowed for the chosen venue type, filters by the search box and keeps the counts current. */
+function bindFacilityPicker(root, typeSelect) {
+  const picker = root?.querySelector('[data-facility-picker]');
+  if (!picker) return;
+  const admin = state.user?.role === 'admin';
+  const search = picker.querySelector('[data-facility-search]');
+  const update = () => {
+    const type = typeSelect?.value || '';
+    const query = String(search?.value || '').trim().toLocaleLowerCase();
+    picker.querySelectorAll('[data-facility-option]').forEach((option) => {
+      const input = option.querySelector('input');
+      const types = JSON.parse(option.dataset.types || '[]');
+      const offered = option.dataset.active === 'true' && (!types.length || types.includes(type));
+      const kept = option.dataset.kept === 'true';
+      // A facility this type no longer offers is unticked, unless the venue already had it.
+      if (!admin && !offered && !kept) input.checked = false;
+      const note = option.querySelector('[data-facility-note]');
+      const noteText = offered ? '' : admin ? (option.dataset.active === 'true' ? 'لنوع قاعة آخر' : 'مخفي عن الملاك') : 'لم يعد متاحًا للاختيار';
+      note.textContent = noteText;
+      note.hidden = !noteText;
+      option.hidden = (!admin && !offered && !kept) || (query && !option.dataset.searchText.includes(query));
+    });
+    picker.querySelectorAll('[data-facility-group]').forEach((group) => {
+      const options = [...group.querySelectorAll('[data-facility-option]')];
+      group.hidden = options.every((option) => option.hidden);
+      const count = options.filter((option) => option.querySelector('input').checked).length;
+      group.querySelector('[data-group-count]').textContent = count ? `(${count})` : '';
+      if (query && !group.hidden) group.open = true;
+    });
+    const total = picker.querySelectorAll('[data-facility-option] input:checked').length;
+    picker.querySelector('[data-facility-count]').textContent = total ? `اخترت ${total}` : '';
+  };
+  picker.addEventListener('change', update);
+  search?.addEventListener('input', update);
+  typeSelect?.addEventListener('change', update);
+  update();
+}
+
+/** The ticked facilities and the owner's own, as the venue's feature list. */
+function readFacilityPicker(form) {
+  const ticked = form.getAll('facility').map(String);
+  const others = String(form.get('features_other') || '').split(/[,،]/).map((item) => item.trim()).filter(Boolean);
+  return [...new Set([...ticked, ...others])];
+}

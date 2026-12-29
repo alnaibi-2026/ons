@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'format.dart';
+import 'i18n.dart' show runtimeEnglish;
 import 'push.dart';
 
 /// Holds the signed-in user and the data the server returns for their role.
@@ -161,6 +162,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final known = {for (final item in notifications) text(item['id'])};
       final hadData = data.isNotEmpty;
       data = result;
+      runtimeEnglish
+        ..clear()
+        ..addAll({for (final item in listOf(result['facilities'])) if (text(item['name_en']).isNotEmpty) text(item['name']): text(item['name_en'])});
       final fresh = notifications.where((item) => item['read'] != true && !known.contains(text(item['id']))).toList();
       if (hadData && notificationAlerts && fresh.isNotEmpty) onMessage?.call('إشعار جديد: ${text(fresh.first['title'])}');
       applyCategoryTypes(result['providerCategoryTypes']);

@@ -1215,6 +1215,25 @@
     'محافظة جنوب الشرقية': 'South Ash Sharqiyah Governorate',
     'محافظة الظاهرة': 'Ad Dhahirah Governorate',
     'محافظة الوسطى': 'Al Wusta Governorate',
+    'القاعة والمساحات': 'Halls and spaces',
+    'الخدمات والمرافق العامة': 'General amenities',
+    'الوصول والمواقف': 'Access and parking',
+    'التجهيزات التقنية': 'Technical equipment',
+    'الراحة والتكييف': 'Comfort and cooling',
+    'الضيافة والخدمات': 'Hospitality and services',
+    'ابحث عن مرفق…': 'Search facilities…',
+    'ابحث عن مرفق': 'Search facilities',
+    'لم يعد متاحًا للاختيار': 'No longer offered',
+    'مرافق أخرى (اختياري، افصل بينها بفاصلة)': 'Other facilities (optional, separated by commas)',
+    'ظفار': 'Dhofar',
+    'مسندم': 'Musandam',
+    'الداخلية': 'Ad Dakhiliyah',
+    'شمال الباطنة': 'North Al Batinah',
+    'جنوب الباطنة': 'South Al Batinah',
+    'شمال الشرقية': 'North Ash Sharqiyah',
+    'جنوب الشرقية': 'South Ash Sharqiyah',
+    'الظاهرة': 'Ad Dhahirah',
+    'الوسطى': 'Al Wusta',
     'الإدارة': 'Administration',
   }));
 
@@ -1239,6 +1258,7 @@
     result = result.replace(/^([0-9٠-٩٬,]+) (?:قاعة|قاعات) مرتبطة بحسابك$/u, (_, count) => `${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} venue(s) linked to your account`);
     result = result.replace(/^و([0-9٠-٩٬,]+) قاعات أخرى\.$/u, (_, count) => `And ${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} more venues.`);
     result = result.replace(/^أهلًا، (.+)$/u, 'Hello, $1');
+    result = result.replace(/^اخترت ([0-9٠-٩]+)$/u, '$1 selected');
     result = result.replace(/^رُفض آخر طلب تغيير: /u, 'Your last change request was declined: ');
     result = result.replace(/^([0-9٠-٩]+) مقدم خدمة$/u, (_, count) => `${count.replace(/[٠-٩]/gu, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))} providers`);
     result = result.replace(/^([0-9٠-٩]+) صور أعمال$/u, '$1 work photos');
@@ -1277,6 +1297,10 @@
     return result;
   }
 
+  // Text people wrote themselves (admin content, venue names) is marked translate="no": it is shown
+  // as written, or in the English the admin wrote, never patched word by word into a mix of languages.
+  const untranslated = (element) => Boolean(element?.closest('[translate="no"]'));
+
   function setText(node) {
     const current = node.nodeValue;
     let original = textOriginals.get(node);
@@ -1284,7 +1308,7 @@
       original = current;
       textOriginals.set(node, original);
     }
-    const output = language === 'en' ? translate(original) : original;
+    const output = language === 'en' && !untranslated(node.parentElement) ? translate(original) : original;
     if (current !== output) node.nodeValue = output;
     textOutputs.set(node, output);
   }
@@ -1358,7 +1382,19 @@
     attributeFilter: ['aria-label', 'placeholder', 'title', 'alt'],
   });
 
+  /** Adds [Arabic, English] pairs that come from the server (facility names), matched whole only. */
+  function addTranslations(pairs) {
+    let changed = false;
+    for (const [arabic, english] of pairs || []) {
+      if (!arabic || !english || translations.get(arabic) === english) continue;
+      translations.set(arabic, english);
+      changed = true;
+    }
+    if (changed && language === 'en') localize();
+  }
+
   window.onsI18n = {
+    addTranslations,
     getLanguage: () => language,
     getLocale: () => language === 'en' ? 'en-OM' : 'ar-OM',
     setLanguage,

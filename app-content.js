@@ -49,7 +49,7 @@ function homeText(item, field) {
 function renderWhyOns(section = homeSection('why')) {
   const items = state.data?.homeHighlights || [];
   if (!items.length) return '';
-  return `<section class="home-section why-ons">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'))}<div class="why-grid">${items.map((item) => `<div class="why-card"><span class="why-icon">${icon(HIGHLIGHT_ICON_MAP[item.icon] || 'check')}</span><strong>${h(item.title)}</strong><p>${h(item.text)}</p></div>`).join('')}</div></section>`;
+  return `<section class="home-section why-ons">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'))}<div class="why-grid">${items.map((item) => `<div class="why-card"><span class="why-icon">${icon(HIGHLIGHT_ICON_MAP[item.icon] || 'check')}</span><strong translate="no">${h(homeText(item, 'title'))}</strong><p translate="no">${h(homeText(item, 'text'))}</p></div>`).join('')}</div></section>`;
 }
 
 function renderLatestVenues(activeVenues, section = homeSection('latest')) {
@@ -75,7 +75,7 @@ function renderBlogPreview(section = homeSection('blog')) {
 function renderFaqPreview(section = homeSection('faq')) {
   const items = (state.data?.faqs || []).filter((item) => item.active !== false).slice(0, section.limit || 5);
   if (!items.length) return '';
-  return `<section class="home-section">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'), '<button class="panel-link" type="button" data-page="help">كل الأسئلة</button>')}<div class="faq-list">${items.map((item) => `<details class="faq-item"><summary>${h(item.question)}</summary><p>${h(item.answer)}</p></details>`).join('')}</div></section>`;
+  return `<section class="home-section">${homeSectionHeading(homeText(section, 'title'), homeText(section, 'description'), '<button class="panel-link" type="button" data-page="help">كل الأسئلة</button>')}<div class="faq-list">${items.map((item) => faqDetails(item)).join('')}</div></section>`;
 }
 
 /** One content section of the home page by key; venue lists and ads are drawn by the discovery page. */
@@ -98,8 +98,19 @@ const HELP_TOPICS = [
   ['venues', 'إدارة القاعات'], ['services', 'الخدمات ومقدموها'], ['security', 'الخصوصية والأمان'],
 ];
 
+/**
+ * A question and its answer, in English when the admin wrote it. The text is the admin's own,
+ * so the word-by-word UI dictionary leaves it alone (translate="no") rather than mixing languages.
+ */
+function faqDetails(item, extraClass = '') {
+  const question = homeText(item, 'question');
+  const answer = homeText(item, 'answer');
+  const search = extraClass ? ` data-help-text="${h(`${item.question} ${item.answer} ${item.question_en || ''} ${item.answer_en || ''}`.toLocaleLowerCase())}"` : '';
+  return `<details class="faq-item${extraClass}"${search}><summary translate="no">${h(question)}</summary><p translate="no">${h(answer)}</p></details>`;
+}
+
 function helpDetails(items) {
-  return items.map((item) => `<details class="faq-item help-item" data-help-text="${h(`${item.question} ${item.answer}`.toLocaleLowerCase())}"><summary>${h(item.question)}</summary><p>${h(item.answer)}</p></details>`).join('');
+  return items.map((item) => faqDetails(item, ' help-item')).join('');
 }
 
 /** Help articles and questions the admin chose for this account's group, with a search box. */

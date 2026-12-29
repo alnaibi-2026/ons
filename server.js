@@ -24,6 +24,7 @@ import {
 } from './public-pages.js';
 import { renderSeoPage, seoPageFromPath, seoSitemapPaths } from './seo-pages.js';
 import { createSiteContent, ensureSiteContentSchema } from './site-content.js';
+import { assertFacilitiesAllowed, createFacilities, ensureFacilitiesSchema, loadFacilities, renameVenueTypeInFacilities } from './venue-facilities.js';
 import { createSiteInfo, ensureSiteInfoSchema, legalDocumentsFor, legalFooterLinks } from './site-info.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
@@ -2015,6 +2016,7 @@ export async function createRiwaqApp({
     saveAudit(db, null, `استُرجعت قاعدة البيانات من نسخة احتياطية (آخر نشاط فيها ${String(restoredInfo.meta?.lastActivity || '').slice(0, 16)})؛ البيانات التي كانت قبلها محفوظة باسم ${restoredInfo.meta?.safety || restoredInfo.replaced}`);
   }
   seedInitialData(db);
+  ensureFacilitiesSchema(db);
   seedProviderCategoryTypes(db);
   reconcileApprovedOwnerApplications(db);
   const adminCredentials = await seedAdmin(db, { adminEmail, adminPassword, log }).catch((error) => {
@@ -2214,6 +2216,12 @@ export async function createRiwaqApp({
     saveCover: (dataUrl) => packages.saveImage(dataUrl, { label: 'صورة المقال', maxBytes: 5 * 1024 * 1024, missingCode: 'invalid_cover', invalidCode: 'invalid_cover' }),
   });
   const siteInfo = createSiteInfo({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
+  const facilities = createFacilities({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
+  /** Owners tick only the facilities the administration shows for the venue type; the admin is not limited. */
+  const checkFacilities = (user, features, type, previous = []) => {
+    if (user.role !== 'owner') return;
+    assertFacilitiesAllowed(db, features, type, previous, (message) => { throw new HttpError(400, message, 'facility_not_allowed'); });
+  };
   const customerContact = (userId) => db.prepare('SELECT name,email,phone FROM users WHERE id=?').get(userId);
   /** Active accounts in a group, or picked by name, that have not turned phone notifications off. */
   const pushAudience = (key, chosenIds = null) => db.prepare(`SELECT u.id FROM users u
@@ -3441,6 +3449,7 @@ export async function createRiwaqApp({
         ...packages.bootstrap(user),
         ...content.bootstrap(user),
         ...siteInfo.bootstrap(user),
+        facilities: loadFacilities(db, { withCounts: user.role === 'admin' }),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         testData: user.role === 'admin' ? testData.status() : undefined,
         version: loadDataVersion(db, user),
@@ -4451,6 +4460,7 @@ export async function createRiwaqApp({
           if (renamed) {
             db.prepare('UPDATE venue_types SET name=? WHERE name=?').run(name, current.name);
             db.prepare('UPDATE venues SET type=? WHERE type=?').run(name, current.name);
+            renameVenueTypeInFacilities(db, current.name, name);
           }
           if (statusChanged) db.prepare('UPDATE venue_types SET active=? WHERE name=?').run(active ? 1 : 0, name);
         });
@@ -4948,7 +4958,8 @@ export async function createRiwaqApp({
     const extension = await packages.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit), host: req.headers.host })
       || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) })
       || await content.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit) })
-      || await siteInfo.handle({ method, pathname, user, readBody: () => readJson(req) });
+      || await siteInfo.handle({ method, pathname, user, readBody: () => readJson(req) })
+      || await facilities.handle({ method, pathname, user, readBody: () => readJson(req) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {
@@ -5051,7 +5062,8 @@ export async function createRiwaqApp({
       }
       httpErrorIf(!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 20000, 400, 'سعة القاعة غير صالحة.', 'invalid_capacity');
       httpErrorIf(!Number.isFinite(price) || price < 1 || price > 1_000_000, 400, 'سعر القاعة غير صالح.', 'invalid_price');
-      const features = parseJsonArray(body.features || [], 'الخدمات');
+      const features = parseJsonArray(body.features || [], 'المرافق', 40);
+      checkFacilities(user, features, type);
       const market = db.prepare('SELECT code FROM markets WHERE code=? AND active=1').get(body.market_code || 'OM');
       httpErrorIf(!market, 400, 'السوق غير مفعّل.', 'market_inactive');
       const id = `v-${randomId(12)}`;
@@ -5081,6 +5093,7 @@ export async function createRiwaqApp({
       httpErrorIf(!venue, 404, 'لم يُعثر على القاعة.', 'not_found');
       assertVenueAccess(user, venue);
       const needsEdit = ownerNeedsVenueEdit(db, user, venue);
+      const publishedFeatures = venue.features || [];
       if (needsEdit) venue = venueEditView(venue, loadVenueEdit(db, venue.id));
       if (user.role === 'owner' && Number(venue.setup_complete) === 0) {
         httpErrorIf(body.capacity === undefined || body.price === undefined || body.packages === undefined,
@@ -5120,7 +5133,8 @@ export async function createRiwaqApp({
       );
       const packages = body.packages === undefined ? venue.packages : validateVenuePackages(body.packages, price);
       const startingPrice = body.packages === undefined ? price : Math.min(...packages.map((item) => item.price));
-      const features = body.features === undefined ? venue.features : parseJsonArray(body.features, 'الخدمات');
+      const features = body.features === undefined ? venue.features : parseJsonArray(body.features, 'المرافق', 40);
+      if (body.features !== undefined || type !== venue.type) checkFacilities(user, features, type, [...publishedFeatures, ...(venue.features || [])]);
       const coordinates = validateVenueCoordinates(
         body.latitude === undefined ? venue.latitude : body.latitude,
         body.longitude === undefined ? venue.longitude : body.longitude,

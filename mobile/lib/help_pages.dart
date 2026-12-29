@@ -33,7 +33,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
   String _query = '';
 
   bool _matches(Map<String, dynamic> item) =>
-      _query.isEmpty || '${text(item['question'])} ${text(item['answer'])}'.toLowerCase().contains(_query.toLowerCase());
+      _query.isEmpty || '${text(item['question'])} ${text(item['answer'])} ${text(item['question_en'])} ${text(item['answer_en'])}'.toLowerCase().contains(_query.toLowerCase());
 
   @override
   Widget build(BuildContext context) {
@@ -88,10 +88,10 @@ class HelpTile extends StatelessWidget {
         child: ExpansionTile(
           shape: const Border(),
           collapsedShape: const Border(),
-          title: Text(text(item['question']), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+          title: Text(homeText(item, 'question'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
           childrenPadding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 14),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          children: [Text(text(item['answer']), style: const TextStyle(color: muted, height: 1.6))],
+          children: [Text(homeText(item, 'answer'), style: const TextStyle(color: muted, height: 1.6))],
         ),
       );
 }

@@ -803,6 +803,76 @@ test('administrators manage questions, blog posts and home highlights shown on p
   assert.deepEqual((await guest('/api/bootstrap', undefined, 'GET')).body.homeHighlights.map((item) => item.title), ['قاعات موثوقة']);
 });
 
+test('questions, help articles and home highlights carry an English version that the starter content fills in', async (t) => {
+  const f = await setup(t);
+  const guest = async () => (await (await fetch(`${f.baseUrl}/api/bootstrap`, { headers: { 'x-ons-guest': '1' } })).json());
+  const start = await guest();
+  assert.equal(start.faqs.find((item) => item.question === 'كيف أحجز قاعة عبر أنس؟').question_en, 'How do I book a venue on Ons?');
+  assert.equal(start.homeHighlights.find((item) => item.title === 'دفع آمن وموثّق').title_en, 'Secure, documented payment');
+  assert.equal(start.helpArticles.find((item) => item.question === 'كيف أنشئ حسابًا في أنس؟').question_en, 'How do I create an Ons account?');
+
+  const faq = await f.admin('/api/admin/faqs', { category: 'general', question: 'هل يوجد تطبيق للهاتف؟', answer: 'نعم، لأندرويد وآيفون.', question_en: 'Is there a phone app?', answer_en: 'Yes, for Android and iPhone.' });
+  assert.equal(faq.status, 201, JSON.stringify(faq.body));
+  assert.equal((await guest()).faqs.find((item) => item.id === faq.body.id).answer_en, 'Yes, for Android and iPhone.');
+  assert.equal((await f.admin('/api/admin/faqs', { category: 'general', question: 'سؤال بنصف ترجمة؟', answer: 'جواب عربي كامل.', question_en: 'Half translated?' })).status, 400,
+    'an English question needs its English answer');
+  await f.admin(`/api/admin/faqs/${faq.body.id}`, { category: 'general', question: 'هل يوجد تطبيق للهاتف؟', answer: 'نعم، لأندرويد وآيفون.' }, 'PATCH');
+  assert.equal((await guest()).faqs.find((item) => item.id === faq.body.id).question_en, '', 'clearing the English leaves Arabic only');
+
+  const article = await f.admin('/api/admin/help-articles', { topic: 'start', question: 'كيف أغيّر لغة التطبيق؟', answer: 'من الإعدادات اختر اللغة.', question_en: 'How do I change the app language?', answer_en: 'Choose the language in Settings.', audience: ['visitor'] });
+  assert.equal(article.status, 201, JSON.stringify(article.body));
+  assert.equal((await guest()).helpArticles.find((item) => item.id === article.body.id).answer_en, 'Choose the language in Settings.');
+  assert.equal((await f.admin('/api/admin/help-articles', { topic: 'start', question: 'سؤال بنصف ترجمة؟', answer: 'جواب عربي كامل.', answer_en: 'Only the answer.', audience: ['visitor'] })).status, 400);
+
+  assert.equal((await f.admin('/api/admin/home-highlights', { items: [{ icon: 'star', title: 'قاعات موثوقة', text: 'كل قاعة تراجعها الإدارة.', title_en: 'Trusted venues' }] }, 'PUT')).status, 400);
+  assert.equal((await f.admin('/api/admin/home-highlights', { items: [{ icon: 'star', title: 'قاعات موثوقة', text: 'كل قاعة تراجعها الإدارة.', title_en: 'Trusted venues', text_en: 'The administration reviews every venue.' }] }, 'PUT')).status, 200);
+  assert.deepEqual((await guest()).homeHighlights.map((item) => [item.title_en, item.text_en]), [['Trusted venues', 'The administration reviews every venue.']]);
+});
+
+test('an older database gains the English columns, and only starter content the admin left untouched is translated', async () => {
+  const { ensureSiteContentSchema } = await import('../site-content.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE faqs (id TEXT PRIMARY KEY, category TEXT NOT NULL DEFAULT 'general', question TEXT NOT NULL, answer TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE home_highlights (id TEXT PRIMARY KEY, icon TEXT NOT NULL DEFAULT 'check', title TEXT NOT NULL, text TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);`);
+  const now = '2026-01-01T00:00:00Z';
+  db.prepare('INSERT INTO faqs(id,category,question,answer,created_at,updated_at) VALUES(?,?,?,?,?,?)')
+    .run('FAQ-kept', 'booking', 'هل يمكنني إلغاء الحجز؟', 'يعتمد الإلغاء على سياسة القاعة الظاهرة في صفحتها قبل الحجز. تجد زر الإلغاء في «حجوزاتي» إذا كان الحجز ما زال ضمن المدة المسموحة.', now, now);
+  db.prepare('INSERT INTO faqs(id,category,question,answer,created_at,updated_at) VALUES(?,?,?,?,?,?)')
+    .run('FAQ-edited', 'booking', 'ما طرق الدفع المتاحة؟', 'جواب كتبه المدير بنفسه.', now, now);
+  db.prepare('INSERT INTO home_highlights(id,icon,title,text) VALUES(?,?,?,?)')
+    .run('HL-kept', 'star', 'تقييمات من حجوزات حقيقية', 'لا يقيّم القاعة إلا عميل حجزها وانتهت مناسبته فيها.');
+  ensureSiteContentSchema(db);
+  ensureSiteContentSchema(db);
+  assert.equal(db.prepare("SELECT question_en FROM faqs WHERE id='FAQ-kept'").get().question_en, 'Can I cancel my booking?');
+  assert.equal(db.prepare("SELECT question_en FROM faqs WHERE id='FAQ-edited'").get().question_en, '', 'an answer the admin rewrote is not given the starter English');
+  assert.equal(db.prepare("SELECT title_en FROM home_highlights WHERE id='HL-kept'").get().title_en, 'Reviews from real bookings');
+  db.close();
+});
+
+test('the facilities catalog is created once, and old spellings on venues and pending edits become the catalog names', async () => {
+  const { ensureFacilitiesSchema } = await import('../venue-facilities.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE venues (id TEXT PRIMARY KEY, features TEXT NOT NULL DEFAULT '[]');
+    CREATE TABLE venue_edit_drafts (venue_id TEXT PRIMARY KEY, draft_json TEXT NOT NULL);`);
+  db.prepare('INSERT INTO venues(id,features) VALUES(?,?)').run('v1', JSON.stringify(['حمام', 'صالة', 'غرفة تجهيز', 'دورات مياه', 'ركن خاص']));
+  db.prepare('INSERT INTO venue_edit_drafts(venue_id,draft_json) VALUES(?,?)').run('v1', JSON.stringify({ fields: { features: ['مواقف', 'تجهيزات صوتية'] } }));
+  ensureFacilitiesSchema(db);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT features FROM venues WHERE id='v1'").get().features),
+    ['دورات مياه', 'صالة استقبال', 'غرفة تجهيز العروس', 'ركن خاص'], 'duplicates merge and unknown names stay');
+  assert.deepEqual(JSON.parse(db.prepare("SELECT draft_json FROM venue_edit_drafts WHERE venue_id='v1'").get().draft_json).fields.features, ['مواقف سيارات', 'نظام صوتي']);
+  // Later starts leave the admin's choices alone: a name they set back is not converted again.
+  db.prepare("UPDATE venues SET features=? WHERE id='v1'").run(JSON.stringify(['حمام']));
+  db.prepare("UPDATE facilities SET active=1 WHERE name='تصوير'").run();
+  ensureFacilitiesSchema(db);
+  assert.deepEqual(JSON.parse(db.prepare("SELECT features FROM venues WHERE id='v1'").get().features), ['حمام']);
+  assert.equal(db.prepare("SELECT active FROM facilities WHERE name='تصوير'").get().active, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM facilities').get().count, 52);
+  db.close();
+});
+
 test('the payout hold is set by the administrator, and one bank batch records every transfer or none', async (t) => {
   const f = await thawaniSetup(t, { live: true });
   const settings = (body) => f.admin('/api/admin/settings', body, 'PUT');

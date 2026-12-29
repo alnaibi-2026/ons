@@ -29,12 +29,18 @@ const BUILTIN_DOCUMENTS = [
   ['disclaimer', 'إخلاء المسؤولية', 'Disclaimer', ['visitor', 'customer'], ['booking', 'settings']],
 ];
 
+// Each starter article carries its English text, shown to those who chose English.
 const DEFAULT_HELP = [
-  ['start', AUDIENCES, 'كيف أنشئ حسابًا في أنس؟', 'اضغط «إنشاء حساب» واكتب اسمك وبريدك أو رقم هاتفك وكلمة مرور. يمكنك تصفح القاعات والخدمات قبل التسجيل، ويُطلب الحساب عند إرسال أول طلب حجز.'],
-  ['booking', ['visitor', 'customer'], 'متى يُؤكَّد حجزي؟', 'يُؤكَّد الحجز بعد موافقة صاحب القاعة وإتمام الدفع خلال المهلة الظاهرة في حجزك. تصلك رسالة وإشعار عند كل تغيير في حالة الحجز.'],
-  ['cancel', ['visitor', 'customer'], 'كيف يُسترد المبلغ عند الإلغاء؟', 'يُحسب المبلغ المسترد حسب سياسة الإلغاء الظاهرة في صفحة القاعة، ويُحوَّل إلى حساب الاسترداد البنكي الذي تحفظه في الإعدادات.'],
-  ['venues', ['visitor', 'owner'], 'كيف أغلق يومًا في تقويم قاعتي؟', 'من «التقويم» في لوحة صاحب القاعة اختر اليوم ثم «إغلاق اليوم». لا يستطيع العملاء طلب يوم مغلق.'],
-  ['services', ['visitor', 'provider'], 'كيف أفعّل خدمتي بعد الموافقة؟', 'من «خدماتي» افتح الخدمة وأكمل السعر والصور ثم فعّلها. تظهر الخدمة للعملاء بعد تفعيلها.'],
+  ['start', AUDIENCES, 'كيف أنشئ حسابًا في أنس؟', 'اضغط «إنشاء حساب» واكتب اسمك وبريدك أو رقم هاتفك وكلمة مرور. يمكنك تصفح القاعات والخدمات قبل التسجيل، ويُطلب الحساب عند إرسال أول طلب حجز.',
+    'How do I create an Ons account?', 'Tap “Create account” and enter your name, your email or phone number, and a password. You can browse venues and services before signing up; you need an account when you send your first booking request.'],
+  ['booking', ['visitor', 'customer'], 'متى يُؤكَّد حجزي؟', 'يُؤكَّد الحجز بعد موافقة صاحب القاعة وإتمام الدفع خلال المهلة الظاهرة في حجزك. تصلك رسالة وإشعار عند كل تغيير في حالة الحجز.',
+    'When is my booking confirmed?', 'Your booking is confirmed once the venue owner approves it and you pay within the time shown in your booking. You get a message and a notification whenever its status changes.'],
+  ['cancel', ['visitor', 'customer'], 'كيف يُسترد المبلغ عند الإلغاء؟', 'يُحسب المبلغ المسترد حسب سياسة الإلغاء الظاهرة في صفحة القاعة، ويُحوَّل إلى حساب الاسترداد البنكي الذي تحفظه في الإعدادات.',
+    'How is my money refunded if I cancel?', 'The refund is worked out under the cancellation policy shown on the venue page, and it is transferred to the refund bank account you save in Settings.'],
+  ['venues', ['visitor', 'owner'], 'كيف أغلق يومًا في تقويم قاعتي؟', 'من «التقويم» في لوحة صاحب القاعة اختر اليوم ثم «إغلاق اليوم». لا يستطيع العملاء طلب يوم مغلق.',
+    'How do I close a day in my venue calendar?', 'In the venue owner dashboard open “Calendar”, choose the day, then “Close day”. Customers cannot request a closed day.'],
+  ['services', ['visitor', 'provider'], 'كيف أفعّل خدمتي بعد الموافقة؟', 'من «خدماتي» افتح الخدمة وأكمل السعر والصور ثم فعّلها. تظهر الخدمة للعملاء بعد تفعيلها.',
+    'How do I activate my service after approval?', 'In “My services” open the service, complete the price and photos, then activate it. Customers see the service once it is active.'],
 ];
 
 /**
@@ -207,12 +213,21 @@ export function ensureSiteInfoSchema(db) {
     );
     CREATE TABLE IF NOT EXISTS site_info (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
   `);
+  // English versions, shown to those who chose English; empty means Arabic only.
+  for (const column of ['question_en', 'answer_en']) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('help_articles') WHERE name=?").get(column)) {
+      db.exec(`ALTER TABLE help_articles ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
   if (!hadHelp) {
     const now = new Date().toISOString();
     const insert = db.prepare('INSERT INTO help_articles(id,topic,question,answer,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)');
     DEFAULT_HELP.forEach(([topic, audience, question, answer], index) => insert.run(`HELP-${randomBytes(6).toString('hex')}`,
       topic, question, answer, JSON.stringify(audience), index, now, now));
   }
+  // Starter articles the admin left as written get their English text, here and in older databases.
+  const helpEnglish = db.prepare(`UPDATE help_articles SET question_en=?,answer_en=? WHERE question=? AND answer=? AND question_en='' AND answer_en=''`);
+  DEFAULT_HELP.forEach(([, , question, answer, questionEn, answerEn]) => helpEnglish.run(questionEn, answerEn, question, answer));
 }
 
 /** The legal documents this user may see, keyed by document key, with their settings. */
@@ -288,7 +303,7 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
 
   const helpArticles = (user) => {
     const key = audienceOf(user);
-    return db.prepare('SELECT id,topic,question,answer,audience,position,active FROM help_articles ORDER BY position,created_at').all()
+    return db.prepare('SELECT id,topic,question,answer,question_en,answer_en,audience,position,active FROM help_articles ORDER BY position,created_at').all()
       .filter((row) => key === null || (row.active && shownTo(row.audience, key)))
       .map((row) => ({ ...row, audience: list(row.audience), active: Boolean(row.active) }));
   };
@@ -365,10 +380,15 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
   function readHelp(body) {
     const topic = String(body.topic || 'start');
     failIf(!HELP_TOPICS.some(([key]) => key === topic), 400, 'اختر قسمًا صالحًا.', 'invalid_topic');
+    const questionEn = text(body.question_en ?? '', 'السؤال بالإنجليزية', { min: 0, max: 200 });
+    const answerEn = text(body.answer_en ?? '', 'الجواب بالإنجليزية', { min: 0, max: 4000 });
+    failIf(Boolean(questionEn) !== Boolean(answerEn), 400, 'اكتب السؤال والجواب بالإنجليزية معًا، أو اتركهما فارغين.', 'invalid_text');
     return {
       topic,
       question: text(body.question, 'السؤال', { min: 5, max: 200 }),
       answer: text(body.answer, 'الجواب', { min: 5, max: 4000 }),
+      question_en: questionEn,
+      answer_en: answerEn,
       audience: choices(body.audience, AUDIENCES, 'فئة واحدة على الأقل يظهر لها السؤال'),
       active: body.active !== false,
     };
@@ -481,8 +501,8 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       const article = readHelp(await readBody());
       const id = `HELP-${randomBytes(6).toString('hex')}`;
       const position = Number(db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS next FROM help_articles').get().next);
-      db.prepare('INSERT INTO help_articles(id,topic,question,answer,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(id, article.topic, article.question, article.answer, JSON.stringify(article.audience), position, article.active ? 1 : 0, now(), now());
+      db.prepare('INSERT INTO help_articles(id,topic,question,answer,question_en,answer_en,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+        .run(id, article.topic, article.question, article.answer, article.question_en, article.answer_en, JSON.stringify(article.audience), position, article.active ? 1 : 0, now(), now());
       audit(db, user.id, `إضافة سؤال في مركز المساعدة: ${article.question}`);
       return { status: 201, body: { id } };
     }
@@ -496,8 +516,8 @@ export function createSiteInfo({ db, getNow, transaction, audit, HttpError }) {
       }
       if (method === 'PATCH' && !match[2]) {
         const article = readHelp(await readBody());
-        db.prepare('UPDATE help_articles SET topic=?,question=?,answer=?,audience=?,active=?,updated_at=? WHERE id=?')
-          .run(article.topic, article.question, article.answer, JSON.stringify(article.audience), article.active ? 1 : 0, now(), row.id);
+        db.prepare('UPDATE help_articles SET topic=?,question=?,answer=?,question_en=?,answer_en=?,audience=?,active=?,updated_at=? WHERE id=?')
+          .run(article.topic, article.question, article.answer, article.question_en, article.answer_en, JSON.stringify(article.audience), article.active ? 1 : 0, now(), row.id);
         audit(db, user.id, `تعديل سؤال في مركز المساعدة: ${article.question}`);
         return { status: 200, body: { id: row.id } };
       }

@@ -24,6 +24,7 @@ final List<(RegExp, String)> _patterns = [
   (RegExp(r'^عدد الضيوف \(حتى (\d+)\)$'), r'Number of guests (up to $1)'),
   (RegExp(r'^مسموح حتى (\d+) أيام قبل الموعد$'), r'Allowed up to $1 days before the event'),
   (RegExp(r'^أهلًا، (.+)$'), r'Hello, $1'),
+  (RegExp(r'^اخترت (\d+)$'), r'$1 selected'),
   (RegExp(r'^إشعار جديد: (.+)$'), r'New notification: $1'),
   (RegExp(r'^محجوب: (.+)$'), r'Blocked: $1'),
   (RegExp(r'^حجز خارجي: (.+)$'), r'Outside booking: $1'),
@@ -54,12 +55,15 @@ final List<(RegExp, String)> _patterns = [
   (RegExp(r'^حدد عدد الأيام لبند «(.+)» بين 1 و365\.$'), r'Set the days for “$1” between 1 and 365.'),
 ];
 
+/// English names the server sends (the administration's facility names), matched whole only.
+final Map<String, String> runtimeEnglish = {};
+
 String _translateOne(String value) {
-  final exact = englishStrings[value];
+  final exact = runtimeEnglish[value] ?? englishStrings[value];
   if (exact != null) return exact;
   final trimmed = value.trim();
   if (trimmed != value) {
-    final inner = englishStrings[trimmed];
+    final inner = runtimeEnglish[trimmed] ?? englishStrings[trimmed];
     if (inner != null) return value.replaceFirst(trimmed, inner);
   }
   for (final (pattern, template) in _patterns) {

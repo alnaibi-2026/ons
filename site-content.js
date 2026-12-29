@@ -14,20 +14,37 @@ export const FAQ_CATEGORIES = [
 
 export const HIGHLIGHT_ICONS = ['tag', 'calendar', 'shield', 'star', 'users', 'heart', 'check', 'support'];
 
+// Each starter item carries its English text, shown to those who chose English.
 const DEFAULT_HIGHLIGHTS = [
-  ['tag', 'أسعار واضحة قبل الطلب', 'ترى سعر الباقة والتأمين والضريبة قبل أن ترسل طلبك، فلا مفاجآت عند الدفع.'],
-  ['calendar', 'توفر يحدّثه صاحب القاعة', 'الأيام المحجوزة والمغلقة تظهر في التقويم، ويرفض النظام أي حجز على يوم غير متاح.'],
-  ['shield', 'دفع آمن وموثّق', 'ادفع بالبطاقة عبر بوابة دفع آمنة، أو بالتحويل البنكي مع رفع الإيصال لمراجعته.'],
-  ['star', 'تقييمات من حجوزات حقيقية', 'لا يقيّم القاعة إلا عميل حجزها وانتهت مناسبته فيها.'],
+  ['tag', 'أسعار واضحة قبل الطلب', 'ترى سعر الباقة والتأمين والضريبة قبل أن ترسل طلبك، فلا مفاجآت عند الدفع.',
+    'Clear prices before you book', 'You see the package price, security deposit and tax before you send your request, so there are no surprises at payment.'],
+  ['calendar', 'توفر يحدّثه صاحب القاعة', 'الأيام المحجوزة والمغلقة تظهر في التقويم، ويرفض النظام أي حجز على يوم غير متاح.',
+    'Availability kept current by the owner', 'Booked and closed days show on the calendar, and the system refuses any booking on an unavailable day.'],
+  ['shield', 'دفع آمن وموثّق', 'ادفع بالبطاقة عبر بوابة دفع آمنة، أو بالتحويل البنكي مع رفع الإيصال لمراجعته.',
+    'Secure, documented payment', 'Pay by card through a secure payment gateway, or by bank transfer with a receipt you upload for review.'],
+  ['star', 'تقييمات من حجوزات حقيقية', 'لا يقيّم القاعة إلا عميل حجزها وانتهت مناسبته فيها.',
+    'Reviews from real bookings', 'Only a customer who booked the venue and held their event there can review it.'],
 ];
 
 const DEFAULT_FAQS = [
-  ['booking', 'كيف أحجز قاعة عبر أنس؟', 'ابحث عن القاعة المناسبة، واختر التاريخ والباقة وعدد الضيوف، ثم أرسل طلب الحجز. بعد موافقة صاحب القاعة تُكمل الدفع خلال المهلة الظاهرة في حجزك. بعض القاعات تقبل الطلب فورًا وتنقلك للدفع مباشرة.'],
-  ['booking', 'ما طرق الدفع المتاحة؟', 'تظهر طرق الدفع المتاحة عند إتمام الحجز، مثل البطاقة البنكية عبر بوابة الدفع أو التحويل البنكي مع رفع الإيصال.'],
-  ['booking', 'هل يمكنني إلغاء الحجز؟', 'يعتمد الإلغاء على سياسة القاعة الظاهرة في صفحتها قبل الحجز. تجد زر الإلغاء في «حجوزاتي» إذا كان الحجز ما زال ضمن المدة المسموحة.'],
-  ['owners', 'كيف أضيف قاعتي إلى أنس؟', 'سجّل حسابًا ثم قدّم «طلب صاحب قاعة» من الإعدادات مع بيانات القاعة والترخيص والصور. تراجع الإدارة الطلب، وبعد الموافقة تدير قاعتك وحجوزاتها من مساحة صاحب القاعة.'],
-  ['general', 'كيف أتواصل مع فريق الدعم؟', 'من الإعدادات اختر «التواصل معنا» واكتب رسالتك، ويصلك الرد في الإشعارات وعلى بريدك الإلكتروني.'],
+  ['booking', 'كيف أحجز قاعة عبر أنس؟', 'ابحث عن القاعة المناسبة، واختر التاريخ والباقة وعدد الضيوف، ثم أرسل طلب الحجز. بعد موافقة صاحب القاعة تُكمل الدفع خلال المهلة الظاهرة في حجزك. بعض القاعات تقبل الطلب فورًا وتنقلك للدفع مباشرة.',
+    'How do I book a venue on Ons?', 'Find the right venue, choose the date, package and number of guests, then send a booking request. Once the venue owner approves it, complete the payment within the time shown in your booking. Some venues accept requests instantly and take you straight to payment.'],
+  ['booking', 'ما طرق الدفع المتاحة؟', 'تظهر طرق الدفع المتاحة عند إتمام الحجز، مثل البطاقة البنكية عبر بوابة الدفع أو التحويل البنكي مع رفع الإيصال.',
+    'What payment methods are available?', 'The available payment methods appear when you complete your booking, such as a bank card through the payment gateway or a bank transfer with an uploaded receipt.'],
+  ['booking', 'هل يمكنني إلغاء الحجز؟', 'يعتمد الإلغاء على سياسة القاعة الظاهرة في صفحتها قبل الحجز. تجد زر الإلغاء في «حجوزاتي» إذا كان الحجز ما زال ضمن المدة المسموحة.',
+    'Can I cancel my booking?', 'Cancellation follows the venue policy shown on its page before you book. You will find the cancel button in “My bookings” while the booking is still within the allowed period.'],
+  ['owners', 'كيف أضيف قاعتي إلى أنس؟', 'سجّل حسابًا ثم قدّم «طلب صاحب قاعة» من الإعدادات مع بيانات القاعة والترخيص والصور. تراجع الإدارة الطلب، وبعد الموافقة تدير قاعتك وحجوزاتها من مساحة صاحب القاعة.',
+    'How do I add my venue to Ons?', 'Create an account, then send a “Venue owner application” from Settings with the venue details, licence and photos. The administration reviews it, and once it is approved you manage your venue and its bookings from the venue owner workspace.'],
+  ['general', 'كيف أتواصل مع فريق الدعم؟', 'من الإعدادات اختر «التواصل معنا» واكتب رسالتك، ويصلك الرد في الإشعارات وعلى بريدك الإلكتروني.',
+    'How do I contact the support team?', 'In Settings choose “Contact us” and write your message. The reply reaches you in your notifications and by email.'],
 ];
+
+/** Adds the column when an older database lacks it. */
+function addColumn(db, table, column) {
+  if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+  }
+}
 
 export function ensureSiteContentSchema(db) {
   const has = (table) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
@@ -70,16 +87,24 @@ export function ensureSiteContentSchema(db) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('faqs') WHERE name='audience'").get()) {
     db.exec(`ALTER TABLE faqs ADD COLUMN audience TEXT NOT NULL DEFAULT '${ALL_AUDIENCES}'`);
   }
+  // English versions, shown to those who chose English; empty means Arabic only.
+  ['question_en', 'answer_en'].forEach((column) => addColumn(db, 'faqs', column));
+  ['title_en', 'text_en'].forEach((column) => addColumn(db, 'home_highlights', column));
   // Starter content, written once when the tables first appear; the admin edits or deletes it.
   const now = new Date().toISOString();
   if (!hadFaqs) {
     const insert = db.prepare('INSERT INTO faqs(id,category,question,answer,position,active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)');
     DEFAULT_FAQS.forEach(([category, question, answer], index) => insert.run(`FAQ-${randomBytes(6).toString('hex')}`, category, question, answer, index, now, now));
   }
+  // Starter questions the admin left as written get their English text, here and in older databases.
+  const faqEnglish = db.prepare(`UPDATE faqs SET question_en=?,answer_en=? WHERE question=? AND answer=? AND question_en='' AND answer_en=''`);
+  DEFAULT_FAQS.forEach(([, question, answer, questionEn, answerEn]) => faqEnglish.run(questionEn, answerEn, question, answer));
   if (!hadHighlights) {
     const insert = db.prepare('INSERT INTO home_highlights(id,icon,title,text,position) VALUES(?,?,?,?,?)');
     DEFAULT_HIGHLIGHTS.forEach(([icon, title, text], index) => insert.run(`HL-${randomBytes(6).toString('hex')}`, icon, title, text, index));
   }
+  const highlightEnglish = db.prepare(`UPDATE home_highlights SET title_en=?,text_en=? WHERE title=? AND text=? AND title_en='' AND text_en=''`);
+  DEFAULT_HIGHLIGHTS.forEach(([, title, text, titleEn, textEn]) => highlightEnglish.run(titleEn, textEn, title, text));
 }
 
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
@@ -136,10 +161,10 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
   const now = () => getNow().toISOString();
 
   /** The questions this audience sees (null = the administration, which sees all of them). */
-  const faqs = (key = 'visitor') => db.prepare('SELECT id,category,question,answer,audience,position,active FROM faqs ORDER BY position,created_at').all()
+  const faqs = (key = 'visitor') => db.prepare('SELECT id,category,question,answer,question_en,answer_en,audience,position,active FROM faqs ORDER BY position,created_at').all()
     .filter((row) => key === null || (row.active && shownTo(row.audience, key)))
     .map((row) => ({ ...row, audience: JSON.parse(row.audience || '[]'), active: Boolean(row.active) }));
-  const highlights = () => db.prepare('SELECT id,icon,title,text FROM home_highlights ORDER BY position,id').all();
+  const highlights = () => db.prepare('SELECT id,icon,title,text,title_en,text_en FROM home_highlights ORDER BY position,id').all();
   const postSummary = (row) => ({
     id: row.id, slug: row.slug, title: row.title, excerpt: row.excerpt, cover_path: row.cover_path,
     status: row.status, published_at: row.published_at, created_at: row.created_at, updated_at: row.updated_at,
@@ -171,8 +196,12 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
     const audience = body.audience === undefined ? AUDIENCES : body.audience;
     failIf(!Array.isArray(audience) || !audience.length || audience.some((item) => !AUDIENCES.includes(item)),
       400, 'اختر فئة واحدة على الأقل يظهر لها السؤال.', 'invalid_audience');
+    const questionEn = text(body.question_en ?? '', 'السؤال بالإنجليزية', { min: 0, max: 200 });
+    const answerEn = text(body.answer_en ?? '', 'الجواب بالإنجليزية', { min: 0, max: 3000 });
+    failIf(Boolean(questionEn) !== Boolean(answerEn), 400, 'اكتب السؤال والجواب بالإنجليزية معًا، أو اتركهما فارغين.', 'invalid_text');
     return {
       category, question: text(body.question, 'السؤال', { min: 5, max: 200 }), answer: text(body.answer, 'الجواب', { min: 5, max: 3000 }),
+      question_en: questionEn, answer_en: answerEn,
       audience: AUDIENCES.filter((item) => audience.includes(item)), active: body.active !== false,
     };
   }
@@ -222,8 +251,8 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
       const faq = readFaq(await readBody());
       const id = `FAQ-${randomBytes(6).toString('hex')}`;
       const position = Number(db.prepare('SELECT COALESCE(MAX(position),-1)+1 AS next FROM faqs').get().next);
-      db.prepare('INSERT INTO faqs(id,category,question,answer,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
-        .run(id, faq.category, faq.question, faq.answer, JSON.stringify(faq.audience), position, faq.active ? 1 : 0, now(), now());
+      db.prepare('INSERT INTO faqs(id,category,question,answer,question_en,answer_en,audience,position,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+        .run(id, faq.category, faq.question, faq.answer, faq.question_en, faq.answer_en, JSON.stringify(faq.audience), position, faq.active ? 1 : 0, now(), now());
       audit(db, user.id, `إضافة سؤال شائع: ${faq.question}`);
       return { status: 201, body: { id } };
     }
@@ -243,8 +272,8 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
       }
       if (method === 'PATCH' && !match[2]) {
         const faq = readFaq(await readBody());
-        db.prepare('UPDATE faqs SET category=?,question=?,answer=?,audience=?,active=?,updated_at=? WHERE id=?')
-          .run(faq.category, faq.question, faq.answer, JSON.stringify(faq.audience), faq.active ? 1 : 0, now(), row.id);
+        db.prepare('UPDATE faqs SET category=?,question=?,answer=?,question_en=?,answer_en=?,audience=?,active=?,updated_at=? WHERE id=?')
+          .run(faq.category, faq.question, faq.answer, faq.question_en, faq.answer_en, JSON.stringify(faq.audience), faq.active ? 1 : 0, now(), row.id);
         audit(db, user.id, `تعديل سؤال شائع: ${faq.question}`);
         return { status: 200, body: { id: row.id } };
       }
@@ -274,12 +303,15 @@ export function createSiteContent({ db, getNow, transaction, saveCover, audit, H
       const clean = items.map((item) => {
         failIf(!item || typeof item !== 'object', 400, 'بيانات النقطة غير صالحة.', 'invalid_highlights');
         failIf(!HIGHLIGHT_ICONS.includes(item.icon), 400, 'اختر أيقونة صالحة.', 'invalid_highlights');
-        return { icon: item.icon, title: text(item.title, 'عنوان النقطة', { min: 2, max: 60 }), text: text(item.text, 'وصف النقطة', { min: 5, max: 200 }) };
+        const titleEn = text(item.title_en ?? '', 'عنوان النقطة بالإنجليزية', { min: 0, max: 60 });
+        const textEn = text(item.text_en ?? '', 'وصف النقطة بالإنجليزية', { min: 0, max: 200 });
+        failIf(Boolean(titleEn) !== Boolean(textEn), 400, 'اكتب عنوان النقطة ووصفها بالإنجليزية معًا، أو اتركهما فارغين.', 'invalid_highlights');
+        return { icon: item.icon, title: text(item.title, 'عنوان النقطة', { min: 2, max: 60 }), text: text(item.text, 'وصف النقطة', { min: 5, max: 200 }), title_en: titleEn, text_en: textEn };
       });
       transaction(db, () => {
         db.prepare('DELETE FROM home_highlights').run();
-        const insert = db.prepare('INSERT INTO home_highlights(id,icon,title,text,position) VALUES(?,?,?,?,?)');
-        clean.forEach((item, index) => insert.run(`HL-${randomBytes(6).toString('hex')}`, item.icon, item.title, item.text, index));
+        const insert = db.prepare('INSERT INTO home_highlights(id,icon,title,text,title_en,text_en,position) VALUES(?,?,?,?,?,?,?)');
+        clean.forEach((item, index) => insert.run(`HL-${randomBytes(6).toString('hex')}`, item.icon, item.title, item.text, item.title_en, item.text_en, index));
         audit(db, user.id, 'تحديث قسم «لماذا الحجز من أنس»');
       });
       return { status: 200, body: { items: highlights() } };
