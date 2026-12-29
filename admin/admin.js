@@ -648,6 +648,11 @@ const PAGE_GROUPS = [
   ['الإعدادات', [['types', 'أنواع القاعات'], ['facilities', 'مرافق القاعات'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
+// The open page lives in the address (#whatsapp), so a reload or a shared link opens the same page.
+const pageFromHash = () => {
+  const key = decodeURIComponent(location.hash.slice(1));
+  return PAGES.some(([page]) => page === key) ? key : 'overview';
+};
 
 const ICONS = {
   overview: '<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/>',
@@ -3788,6 +3793,7 @@ const handlers = {
       ? await Promise.all([api('/api/admin/thawani/credentials'), api('/api/admin/ompay/credentials')]) : [null, null];
     if (page === 'overview') await loadReport();
     state.page = page;
+    if (pageFromHash() !== page) history.pushState(null, '', page === 'overview' ? location.pathname + location.search : `#${page}`);
     state.listPages = {};
     state.thawani = thawani;
     state.ompay = ompay;
@@ -4551,6 +4557,11 @@ document.addEventListener('submit', async (event) => {
   }
 });
 
+// The browser's back and forward buttons move between the pages that were opened.
+addEventListener('popstate', () => {
+  if (state.user && pageFromHash() !== state.page) handlers.nav({ page: pageFromHash() }).catch((cause) => toast(localizedError(cause.message), true));
+});
+
 setInterval(refreshIfChanged, 20_000);
 document.addEventListener('visibilitychange', refreshIfChanged);
 
@@ -4558,6 +4569,7 @@ document.addEventListener('visibilitychange', refreshIfChanged);
   document.documentElement.lang = state.language;
   document.documentElement.dir = state.language === 'en' ? 'ltr' : 'rtl';
   document.title = state.language === 'en' ? 'Ons Admin Panel' : 'لوحة إدارة أنس';
+  state.page = pageFromHash();
   render();
   try {
     await refresh();
