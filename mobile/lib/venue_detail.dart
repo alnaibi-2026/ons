@@ -10,18 +10,10 @@ import 'api.dart';
 import 'app_state.dart';
 import 'customer_screens.dart';
 import 'format.dart';
+import 'review_aspects.dart';
 import 'owner_pages.dart' show intlMonth;
 import 'venue_carousel.dart';
 import 'widgets.dart';
-
-const _reviewCriteria = {
-  'staff_interaction': 'الموظفين والتعامل',
-  'facilities_services': 'المرافق والخدمات',
-  'cleanliness': 'النظافة',
-  'location': 'الموقع',
-  'photo_accuracy': 'مطابقة الصور للواقع',
-  'owner_response_time': 'سرعة استجابة صاحب القاعة',
-};
 
 /// Everything the website's venue window shows, on one page.
 class VenueDetailPage extends StatelessWidget {
@@ -693,8 +685,8 @@ class _ReviewsState extends State<_Reviews> {
                         padding: const EdgeInsets.only(top: 6),
                         child: Wrap(spacing: 6, runSpacing: 4, children: [
                           for (final entry in (review['criteria'] as Map).entries)
-                            if (entry.value is num)
-                              Text('${_reviewCriteria[entry.key] ?? entry.key} ${entry.value}/5', style: const TextStyle(color: muted, fontSize: 12)),
+                            if (entry.value is num && reviewAspectName(entry.key).isNotEmpty)
+                              Text('${reviewAspectName(entry.key)} ${entry.value}/5', style: const TextStyle(color: muted, fontSize: 12)),
                         ]),
                       ),
                   ]),

@@ -6,16 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_state.dart';
 import 'customer_event.dart';
 import 'format.dart';
+import 'review_aspects.dart';
 import 'widgets.dart';
-
-const reviewCategories = {
-  'staff_interaction': 'الموظفين والتعامل',
-  'facilities_services': 'المرافق والخدمات',
-  'cleanliness': 'النظافة',
-  'location': 'الموقع',
-  'photo_accuracy': 'مطابقة الصور للواقع',
-  'owner_response_time': 'سرعة استجابة صاحب القاعة',
-};
 
 String _path(String collection, dynamic id, String action) => '/api/$collection/${Uri.encodeComponent(text(id))}/$action';
 
@@ -226,6 +218,7 @@ Future<void> reviewVenueBooking(BuildContext context, AppState state, Map<String
     return;
   }
   if (!context.mounted) return;
+  final aspects = reviewAspects('venue');
   final criteria = <String, int>{};
   final message = TextEditingController();
   final saved = await showDialog<bool>(
@@ -238,7 +231,7 @@ Future<void> reviewVenueBooking(BuildContext context, AppState state, Map<String
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final entry in reviewCategories.entries) ...[
+              for (final entry in aspects.entries) ...[
                 Text(entry.value),
                 StarPicker(value: criteria[entry.key] ?? 0, onChanged: (value) => setDialog(() => criteria[entry.key] = value)),
               ],
@@ -249,7 +242,7 @@ Future<void> reviewVenueBooking(BuildContext context, AppState state, Map<String
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
           FilledButton(
-            onPressed: criteria.length == reviewCategories.length ? () => Navigator.pop(context, true) : null,
+            onPressed: criteria.length == aspects.length ? () => Navigator.pop(context, true) : null,
             child: const Text('إرسال التقييم'),
           ),
         ],
@@ -265,6 +258,9 @@ Future<void> reviewVenueBooking(BuildContext context, AppState state, Map<String
 }
 
 Future<void> reviewServiceBooking(BuildContext context, AppState state, Map<String, dynamic> booking) async {
+  // Scored on the administrator's service aspects, or one overall star when there are none.
+  final aspects = reviewAspects('service');
+  final criteria = <String, int>{};
   var rating = 0;
   final message = TextEditingController();
   final saved = await showDialog<bool>(
@@ -272,20 +268,34 @@ Future<void> reviewServiceBooking(BuildContext context, AppState state, Map<Stri
     builder: (context) => StatefulBuilder(
       builder: (context, setDialog) => AlertDialog(
         title: const Text('تقييم الخدمة'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          StarPicker(value: rating, onChanged: (value) => setDialog(() => rating = value)),
-          TextField(controller: message, maxLength: 500, maxLines: 3, decoration: InputDecoration(labelText: tr('تعليقك (اختياري)'))),
-        ]),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (aspects.isEmpty)
+              StarPicker(value: rating, onChanged: (value) => setDialog(() => rating = value))
+            else
+              for (final entry in aspects.entries) ...[
+                Text(entry.value),
+                StarPicker(value: criteria[entry.key] ?? 0, onChanged: (value) => setDialog(() => criteria[entry.key] = value)),
+              ],
+            TextField(controller: message, maxLength: 500, maxLines: 3, decoration: InputDecoration(labelText: tr('تعليقك (اختياري)'))),
+          ]),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: rating > 0 ? () => Navigator.pop(context, true) : null, child: const Text('إرسال')),
+          FilledButton(
+            onPressed: (aspects.isEmpty ? rating > 0 : criteria.length == aspects.length) ? () => Navigator.pop(context, true) : null,
+            child: const Text('إرسال'),
+          ),
         ],
       ),
     ),
   );
   if (saved != true) return;
   await state.act(
-    () => state.api.post(_path('service-bookings', booking['id'], 'review'), {'rating': rating, 'message': message.text.trim()}),
+    () => state.api.post(_path('service-bookings', booking['id'], 'review'), {
+      if (aspects.isEmpty) 'rating': rating else 'criteria': criteria,
+      'message': message.text.trim(),
+    }),
     success: 'شكرًا لك! سُجل تقييمك.',
   );
 }

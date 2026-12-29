@@ -6,6 +6,7 @@ import 'api.dart';
 import 'app_state.dart';
 import 'customer_pages.dart';
 import 'format.dart';
+import 'review_aspects.dart';
 import 'widgets.dart';
 
 List<Map<String, dynamic>> ownerVenues(AppState state) =>
@@ -417,15 +418,6 @@ class _Legend extends StatelessWidget {
       ]);
 }
 
-const _reviewCategories = {
-  'staff_interaction': 'الموظفين والتعامل',
-  'facilities_services': 'المرافق والخدمات',
-  'cleanliness': 'النظافة',
-  'location': 'الموقع',
-  'photo_accuracy': 'مطابقة الصور للواقع',
-  'owner_response_time': 'سرعة استجابة صاحب القاعة',
-};
-
 class OwnerReviewsTab extends StatelessWidget {
   const OwnerReviewsTab({super.key, required this.state});
 
@@ -478,8 +470,8 @@ class OwnerReviewsTab extends StatelessWidget {
                   const SizedBox(height: 6),
                   Wrap(spacing: 6, runSpacing: 6, children: [
                     for (final entry in (booking['review_criteria'] as Map).entries)
-                      if (entry.value is num)
-                        Chip(label: Text('${_reviewCategories[entry.key] ?? entry.key} ${entry.value}/5', style: const TextStyle(fontSize: 12))),
+                      if (entry.value is num && reviewAspectName(entry.key).isNotEmpty)
+                        Chip(label: Text('${reviewAspectName(entry.key)} ${entry.value}/5', style: const TextStyle(fontSize: 12))),
                   ]),
                 ],
                 const SizedBox(height: 6),

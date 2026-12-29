@@ -645,7 +645,7 @@ const PAGE_GROUPS = [
   ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
   ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['help', 'مركز المساعدة'], ['contact', 'اتصل بنا'], ['about', 'من نحن'], ['legal', 'المستندات القانونية'], ['policies', 'بنود سياسات القاعات'], ['blog', 'المدونة']]],
-  ['الإعدادات', [['types', 'أنواع القاعات'], ['facilities', 'مرافق القاعات'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
+  ['الإعدادات', [['types', 'أنواع القاعات'], ['facilities', 'مرافق القاعات'], ['reviewCriteria', 'بنود التقييم'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
 ];
 const PAGES = PAGE_GROUPS.flatMap(([, pages]) => pages);
 // The open page lives in the address (#whatsapp), so a reload or a shared link opens the same page.
@@ -672,6 +672,7 @@ const ICONS = {
   audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   types: '<path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/>',
   facilities: '<path d="M4 20V9l8-5 8 5v11M9 20v-5h6v5"/><path d="m9 11 2 2 4-4"/>',
+  reviewCriteria: '<path d="m12 3 2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.3 6.8 19.1l1-5.8-4.3-4.1 5.9-.8z"/>',
   legal: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h7"/>',
   policies: '<path d="M5 4h14v16H5zM8 9l1.5 1.5L12 8M8 15l1.5 1.5L12 14M14 9h3M14 15h3"/>',
   home: '<path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6"/>',
@@ -1069,7 +1070,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, facilities, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, facilities, reviewCriteria, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -1285,17 +1286,22 @@ function overview() {
 function venues() {
   const d = state.data;
   const ownerOf = (v) => d.users.find((u) => u.id === v.owner_id);
-  const list = paginate('venues', filteredVenues());
-  const rows = list.items.map((v) => {
+  const all = filteredVenues();
+  const list = paginate('venues', all);
+  const perGovernorate = all.reduce((counts, v) => counts.set(v.governorate || '', (counts.get(v.governorate || '') || 0) + 1), new Map());
+  const rows = list.items.flatMap((v, index) => {
     const owner = ownerOf(v);
-    return `<tr><td><strong>${h(v.name)}</strong><small>${h(v.city)} · ${h(v.type)}</small></td>
+    // A heading row wherever the governorate changes, also at the top of each page.
+    const heading = index === 0 || list.items[index - 1].governorate !== v.governorate
+      ? [`<tr class="group-row"><th colspan="7">${h(v.governorate || 'بدون محافظة')} <small>(${perGovernorate.get(v.governorate || '')})</small></th></tr>`] : [];
+    return [...heading, `<tr><td><strong>${h(v.name)}</strong><small>${h(v.city)}${v.area ? ` · ${h(v.area)}` : ''} · ${h(v.type)}</small></td>
       <td>${h(owner ? owner.name : 'إدارة المنصة')}</td><td>${v.capacity}</td><td>${money(v.price, currencyOf(v))}</td>
       <td>${h(v.commission_rate)}%${v.is_featured ? ' · مميزة' : ''}</td><td>${statusPill(VENUE_STATUS, v.status)}${v.pending_edit ? '<small>تعديلات بانتظار المراجعة</small>' : v.edit_in_progress ? '<small>مسودة غير مرسلة</small>' : ''}</td>
       <td class="actions">${btn('تعديل', 'edit-venue', { id: v.id })}${ompayButton('venue', v.id, v.name)}${v.status === 'review' ? btn('اعتماد', 'publish-venue', { id: v.id }, 'primary') : ''}
       ${v.pending_edit ? btn('مراجعة التعديلات', 'review-venue-edit', { id: v.id }, 'primary') : ''}
       ${v.edit_in_progress ? btn('إلغاء المسودة', 'cancel-venue-edit', { id: v.id, revision: v.edit_in_progress.revision }, 'danger') : ''}
       ${v.upload_in_progress ? btn('إلغاء الرفع المتعثر', 'cancel-venue-upload', { id: v.id }, 'danger') : ''}
-      ${v.status === 'active' ? btn('إيقاف', 'set-venue-status', { id: v.id, status: 'inactive' }) : ''}${v.status === 'inactive' ? btn('تفعيل', 'set-venue-status', { id: v.id, status: 'active' }) : ''}</td></tr>`;
+      ${v.status === 'active' ? btn('إيقاف', 'set-venue-status', { id: v.id, status: 'inactive' }) : ''}${v.status === 'inactive' ? btn('تفعيل', 'set-venue-status', { id: v.id, status: 'active' }) : ''}</td></tr>`];
   });
   const filter = state.filters.venues || '';
   return `${head('القاعات', '<div class="account-export-actions"><button class="btn" type="button" data-action="export-venues-excel">تصدير Excel</button><button class="btn" type="button" data-action="export-venues-pdf">تصدير PDF</button><button class="btn primary" type="button" data-action="new-venue">إضافة قاعة</button></div>')}
@@ -1309,7 +1315,28 @@ function filteredVenues() {
   const d = state.data;
   const filter = state.filters.venues || '';
   const ownerOf = (v) => d.users.find((u) => u.id === v.owner_id);
-  return d.venues.filter((v) => (!filter || v.status === filter) && matchesSearch('venueSearch', [v.name, v.city, v.type, ownerOf(v)?.name]));
+  return d.venues.filter((v) => (!filter || v.status === filter) && matchesSearch('venueSearch', [v.name, v.city, v.area, v.governorate, v.type, ownerOf(v)?.name]))
+    .sort(byPlace);
+}
+
+/**
+ * Venues in the order of the markets' own lists: governorate, then wilaya as the markets list them
+ * (Muscat first, as in the forms), then area and name. Places not in a list follow, alphabetically.
+ */
+function byPlace(a, b) {
+  const order = new Map();
+  for (const market of state.data.markets || []) {
+    for (const [governorate, wilayas] of Object.entries(market.governorates || {})) {
+      if (!order.has(governorate)) order.set(governorate, { rank: order.size, wilayas: Array.isArray(wilayas) ? wilayas : [] });
+    }
+  }
+  const rank = (list, value) => { const at = list.indexOf(value); return at < 0 ? Infinity : at; };
+  const place = (v) => order.get(v.governorate) || { rank: Infinity, wilayas: [] };
+  const text = (x, y) => String(x || '').localeCompare(String(y || ''), 'ar');
+  const [pa, pb] = [place(a), place(b)];
+  return (pa.rank - pb.rank) || (pa.rank === Infinity && text(a.governorate, b.governorate))
+    || (rank(pa.wilayas, a.city) - rank(pb.wilayas, b.city)) || text(a.city, b.city)
+    || text(a.area, b.area) || text(a.name, b.name);
 }
 
 function venueExportRows() {
@@ -1318,11 +1345,11 @@ function venueExportRows() {
     const owner = d.users.find((u) => u.id === v.owner_id);
     const bookings = d.bookings.filter((b) => b.venue_id === v.id);
     return {
-      'القاعة': v.name || '',
-      'النوع': v.type || '',
       'المحافظة': v.governorate || '',
       'الولاية': v.city || '',
       'المنطقة': v.area || '',
+      'القاعة': v.name || '',
+      'النوع': v.type || '',
       'المالك': owner ? owner.name : 'إدارة المنصة',
       'بريد المالك': owner?.email || '',
       'هاتف المالك': owner?.phone || '',
@@ -2419,7 +2446,7 @@ function providers() {
       `<tr><td>${h(item.provider_name)}</td><td><a href="${h(item.path)}" target="_blank" rel="noopener"><img src="${h(item.path)}" alt="${h(item.name)}" style="width:90px;height:58px;object-fit:cover;border-radius:6px" /></a><small>${h(item.name)}</small></td>
        <td>${h(item.service_name || 'عام')}</td><td class="actions">${btn('اعتماد', 'approve-provider-portfolio', { id: item.id }, 'primary')}${btn('رفض', 'reject-provider-portfolio', { id: item.id }, 'danger')}</td></tr>`), 'لا توجد صور بانتظار الاعتماد.'))}
     ${panel(`تقييمات الخدمات بانتظار الاعتماد (${pendingReviews.length})`, table(['العميل والمقدم', 'الخدمة', 'التقييم', ''], pendingReviews.map((item) =>
-      `<tr><td>${h(item.customer_name)}<small>${h(item.provider_name)}</small></td><td>${h(item.service_name)}</td><td>${h(item.rating)} نجوم<small>${h(item.message)}</small></td>
+      `<tr><td>${h(item.customer_name)}<small>${h(item.provider_name)}</small></td><td>${h(item.service_name)}</td><td style="white-space:normal">${h(item.rating)} نجوم${aspectScores(item.criteria)}<small>${h(item.message)}</small></td>
        <td class="actions">${btn('اعتماد', 'approve-service-review', { id: item.booking_id }, 'primary')}${btn('رفض', 'reject-service-review', { id: item.booking_id }, 'danger')}</td></tr>`), 'لا توجد تقييمات بانتظار الاعتماد.'))}`;
 }
 
@@ -3111,6 +3138,51 @@ function facilities() {
   return `${head('مرافق القاعات', '<button class="btn primary" type="button" data-action="new-facility">مرفق جديد</button>')}
     <p class="list-note"><span>هذه القائمة يختار منها أصحاب القاعات في نموذج القاعة، ويرى العميل كل مرفق بلغته. المرفق المخفي لا يظهر للملاك للاختيار، ويبقى في القاعات التي اختارته. حدّد أنواع القاعات ليظهر المرفق لها فقط، أو اتركها فارغة ليظهر لكل الأنواع. حذف المرفق يُبقيه في القاعات التي اختارته كنص كتبه المالك.</span></p>
     ${panel('', table(['المرفق', 'أنواع القاعات', 'الحالة', 'القاعات', ''], rows, 'لا توجد مرافق بعد.'))}`;
+}
+
+/** A review's aspect scores by their current names, as it was scored. */
+const aspectScores = (criteria) => {
+  const names = Object.fromEntries((state.data.reviewCriteria || []).map((item) => [item.id, item.label]));
+  const parts = Object.entries(criteria && typeof criteria === 'object' ? criteria : {}).filter(([key]) => names[key]).map(([key, score]) => `${names[key]} ${score}/5`);
+  return parts.length ? `<small>${h(parts.join(' · '))}</small>` : '';
+};
+
+const REVIEW_SCOPE_LABELS = { venue: 'تقييم القاعات', service: 'تقييم الخدمات' };
+
+/** The aspects customers score, per scope; reviews already written keep the aspects they were scored on. */
+function reviewCriteria() {
+  const items = state.data.reviewCriteria || [];
+  const section = (scope) => {
+    const list = items.filter((item) => item.scope === scope);
+    const rows = list.map((item, index) => `<tr><td style="white-space:normal"><strong>${h(item.label)}</strong>${item.label_en ? `<small dir="ltr">${h(item.label_en)}</small>` : ''}</td>
+      <td>${item.active ? pill('ظاهر للعملاء', 'ok') : pill('مخفي', 'warn')}</td><td>${h(String(item.used || 0))}</td>
+      <td class="actions">${index ? btn('↑', 'move-review-criterion', { id: item.id, direction: 'up' }) : ''}${index < list.length - 1 ? btn('↓', 'move-review-criterion', { id: item.id, direction: 'down' }) : ''}${btn('تعديل', 'edit-review-criterion', { id: item.id })}${btn(item.active ? 'إخفاء' : 'إظهار', 'toggle-review-criterion', { id: item.id })}${item.used ? '' : btn('حذف', 'delete-review-criterion', { id: item.id }, 'danger')}</td></tr>`);
+    const note = scope === 'service' && !list.some((item) => item.active)
+      ? '<p class="list-note"><span>لا توجد بنود ظاهرة، فيقيّم العميل الخدمة بنجوم عامة واحدة.</span></p>' : '';
+    return panel(REVIEW_SCOPE_LABELS[scope], `${note}${table(['البند', 'الحالة', 'استُخدم في', ''], rows, 'لا توجد بنود بعد.')}
+      <p>${btn('بند جديد', 'new-review-criterion', { scope }, 'primary')}</p>`);
+  };
+  return `${head('بنود التقييم')}
+    <p class="list-note"><span>هذه البنود يقيّمها العميل من نجمة إلى خمس بعد الحجز، والتقييم العام متوسطها. التقييمات السابقة لا تتأثر بأي تغيير: يبقى كل تقييم بالبنود التي قُيّم بها وقتها ودرجته كما هي، والبند الجديد يظهر في التقييمات القادمة فقط. البند المستخدم في تقييمات سابقة لا يُحذف، بل يُخفى، حتى تبقى التقييمات القديمة تعرض اسمه.</span></p>
+    ${section('venue')}${section('service')}`;
+}
+
+function reviewCriterionDialog(id, scope) {
+  const item = id ? (state.data.reviewCriteria || []).find((entry) => entry.id === id) : null;
+  const target = item?.scope || scope;
+  openDialog({
+    title: item ? `تعديل «${item.label}»` : `بند جديد في ${REVIEW_SCOPE_LABELS[target]}`,
+    body: `${field({ name: 'label', label: 'اسم البند بالعربية', value: item?.label, required: true })}
+      ${field({ name: 'label_en', label: 'الاسم بالإنجليزية', value: item?.label_en || '' })}
+      <label class="check"><input type="checkbox" name="active" ${!item || item.active ? 'checked' : ''} /> <span>ظاهر للعملاء في التقييمات الجديدة</span></label>
+      ${item?.used ? `<p class="list-note"><span>استُخدم في ${h(String(item.used))} تقييم. تغيير الاسم يظهر في تلك التقييمات أيضًا، ودرجاتها لا تتغير.</span></p>` : ''}`,
+    onOpen: (form) => form.querySelector('input[name="label_en"]')?.setAttribute('dir', 'ltr'),
+    onSubmit: async (form) => {
+      const body = { scope: target, label: String(form.get('label')).trim(), label_en: String(form.get('label_en') || '').trim(), active: form.get('active') === 'on' };
+      await api(item ? `/api/admin/review-criteria/${item.id}` : '/api/admin/review-criteria', { method: item ? 'PATCH' : 'POST', body });
+      toast('تم حفظ البند.');
+    },
+  });
 }
 
 function facilityDialog(id) {
@@ -4318,6 +4390,18 @@ const handlers = {
     const item = (state.data.facilities || []).find((entry) => entry.id === id);
     return confirmDialog(item?.venues ? `حذف «${item.name}»؟ تستخدمه ${item.venues} قاعة، وسيبقى فيها كنص كتبه المالك. لإيقافه دون حذف استخدم «إخفاء».` : `حذف «${item?.name || ''}» نهائيًا؟`,
       () => api(`/api/admin/facilities/${id}`, { method: 'DELETE' }), 'حذف');
+  },
+  'new-review-criterion': ({ scope }) => reviewCriterionDialog(null, scope),
+  'edit-review-criterion': ({ id }) => reviewCriterionDialog(id),
+  'move-review-criterion': ({ id, direction }) => act(() => post(`/api/admin/review-criteria/${id}/move`, { direction }), 'تم الترتيب.'),
+  'toggle-review-criterion': ({ id }) => {
+    const item = (state.data.reviewCriteria || []).find((entry) => entry.id === id);
+    return act(() => api(`/api/admin/review-criteria/${id}`, { method: 'PATCH', body: { active: !item?.active } }),
+      item?.active ? 'أُخفي البند من التقييمات الجديدة.' : 'أصبح البند ظاهرًا في التقييمات الجديدة.');
+  },
+  'delete-review-criterion': ({ id }) => {
+    const item = (state.data.reviewCriteria || []).find((entry) => entry.id === id);
+    return confirmDialog(`حذف «${item?.label || ''}» نهائيًا؟`, () => api(`/api/admin/review-criteria/${id}`, { method: 'DELETE' }), 'حذف');
   },
   'new-faq': () => faqDialog(null),
   'edit-faq': ({ id }) => faqDialog(id),

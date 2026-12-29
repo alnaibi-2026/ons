@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'app_state.dart';
 import 'customer_screens.dart';
 import 'format.dart';
+import 'review_aspects.dart';
 import 'venue_detail.dart' show PhotoGallery;
 import 'widgets.dart';
 
@@ -509,7 +510,15 @@ class ServiceProviderPage extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(child: Text(text(review['customer']), overflow: TextOverflow.ellipsis)),
                       ]),
-                      subtitle: Text([text(review['service_name']), text(review['message'])].where((part) => part.isNotEmpty).join('\n')),
+                      subtitle: Text([
+                        text(review['service_name']),
+                        text(review['message']),
+                        if (review['criteria'] is Map)
+                          [
+                            for (final entry in (review['criteria'] as Map).entries)
+                              if (entry.value is num && reviewAspectName(entry.key).isNotEmpty) '${reviewAspectName(entry.key)} ${entry.value}/5',
+                          ].join(' · '),
+                      ].where((part) => part.isNotEmpty).join('\n')),
                     ),
                   ),
                 ),

@@ -1,6 +1,10 @@
 import 'dart:convert';
+import 'dart:math' show max;
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart' hide Text;
 
 import 'i18n.dart';
@@ -9,6 +13,26 @@ import 'api.dart';
 import 'app_state.dart';
 import 'format.dart';
 import 'widgets.dart';
+
+const _photoMaxBytes = 10 * 1024 * 1024;
+const _photoEdge = 1920;
+
+/// A venue photo at most 1920px on its long side, as JPEG, like the website sends; null keeps the original
+/// (already small, see-through, or not readable here).
+Uint8List? _shrinkPhoto(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null || decoded.hasAlpha) return null;
+  final photo = img.bakeOrientation(decoded);
+  final longest = max(photo.width, photo.height);
+  if (longest <= _photoEdge && bytes.length <= 600 * 1024) return null;
+  final resized = longest <= _photoEdge
+      ? photo
+      : photo.width >= photo.height
+          ? img.copyResize(photo, width: _photoEdge, interpolation: img.Interpolation.average)
+          : img.copyResize(photo, height: _photoEdge, interpolation: img.Interpolation.average);
+  final jpeg = img.encodeJpg(resized, quality: 85);
+  return jpeg.length < bytes.length ? jpeg : null;
+}
 
 /// A file the owner picked to upload with the venue.
 class _Upload {
@@ -150,7 +174,14 @@ class _VenueEditPageState extends State<VenueEditPage> {
         continue;
       }
       final bytes = await file.xFile.readAsBytes();
-      uploads.add(_Upload(file.name, 'data:$mime;base64,${base64Encode(bytes)}'));
+      if (images && bytes.length > _photoMaxBytes) {
+        state.onMessage?.call('الصورة «${file.name}» أكبر من 10 ميغابايت. اختر صورة أصغر.', error: true);
+        continue;
+      }
+      final shrunk = images ? await compute(_shrinkPhoto, bytes) : null;
+      uploads.add(shrunk == null
+          ? _Upload(file.name, 'data:$mime;base64,${base64Encode(bytes)}')
+          : _Upload(file.name, 'data:image/jpeg;base64,${base64Encode(shrunk)}'));
     }
     return uploads;
   }

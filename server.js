@@ -25,6 +25,7 @@ import {
 import { renderSeoPage, seoPageFromPath, seoSitemapPaths } from './seo-pages.js';
 import { createSiteContent, ensureSiteContentSchema } from './site-content.js';
 import { assertFacilitiesAllowed, createFacilities, ensureFacilitiesSchema, loadFacilities, renameVenueTypeInFacilities } from './venue-facilities.js';
+import { createReviewCriteria, ensureReviewCriteriaSchema, loadReviewCriteria, scoreReview } from './review-criteria.js';
 import { createSiteInfo, ensureSiteInfoSchema, legalDocumentsFor, legalFooterLinks } from './site-info.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
@@ -53,13 +54,15 @@ function sessionScope(req) {
 }
 const MAX_JSON_BYTES = 48 * 1024;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+// Venue photos are shrunk before they are sent; this stops an older app or a script storing camera originals.
+const MAX_VENUE_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 const MAX_OWNER_APPLICATION_IMAGES = 8;
 const MAX_OWNER_APPLICATION_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_OWNER_APPLICATION_JSON_BYTES = MAX_JSON_BYTES
   + Math.ceil(MAX_OWNER_APPLICATION_IMAGES * MAX_OWNER_APPLICATION_IMAGE_BYTES * 4 / 3);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const REVIEW_CATEGORY_KEYS = ['staff_interaction', 'facilities_services', 'cleanliness', 'location', 'photo_accuracy', 'owner_response_time'];
 const AD_PLACEMENTS = new Set(['search_top', 'search_inline', 'offers']);
 const PAYMENT_GATEWAY_PROVIDERS = new Set(['thawani', 'custom']);
 let PROVIDER_CATEGORIES = new Set(['photography', 'hospitality', 'wedding_cars']);
@@ -1781,17 +1784,17 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
     providerProfile: user.role === 'provider' ? providerProfileOf(db, user.id) : undefined,
     serviceProviders: user.role === 'customer' ? loadServiceProviders(db) : undefined,
     serviceReviews: user.role === 'customer'
-      ? db.prepare(`SELECT r.booking_id AS id,b.provider_id,b.service_name,r.rating,r.message,r.created_at,u.name AS customer
+      ? db.prepare(`SELECT r.booking_id AS id,b.provider_id,b.service_name,r.rating,r.criteria,r.message,r.created_at,u.name AS customer
           FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id JOIN users u ON u.id=b.customer_id
           JOIN users p ON p.id=b.provider_id
           WHERE r.status='approved' AND p.active=1 ORDER BY r.created_at DESC LIMIT 600`).all()
-        .map((review) => ({ ...review, customer: String(review.customer || '').trim().split(/\s+/)[0] || 'عميل' }))
+        .map((review) => ({ ...review, criteria: safeJson(review.criteria, {}) || {}, customer: String(review.customer || '').trim().split(/\s+/)[0] || 'عميل' }))
       : undefined,
     serviceReviewModeration: user.role === 'admin'
       ? db.prepare(`SELECT r.*,b.service_id,b.service_name,b.provider_id,u.name AS customer_name,p.name AS provider_name
           FROM service_reviews r JOIN service_bookings b ON b.id=r.booking_id
           JOIN users u ON u.id=b.customer_id JOIN users p ON p.id=b.provider_id
-          ORDER BY r.created_at DESC LIMIT 500`).all()
+          ORDER BY r.created_at DESC LIMIT 500`).all().map((review) => ({ ...review, criteria: safeJson(review.criteria, {}) || {} }))
       : [],
     providerUnavailableDates: user.role === 'provider'
       ? db.prepare('SELECT date FROM provider_unavailable_dates WHERE provider_id=? ORDER BY date').all(user.id).map((row) => row.date)
@@ -2017,6 +2020,7 @@ export async function createRiwaqApp({
   }
   seedInitialData(db);
   ensureFacilitiesSchema(db);
+  ensureReviewCriteriaSchema(db);
   seedProviderCategoryTypes(db);
   reconcileApprovedOwnerApplications(db);
   const adminCredentials = await seedAdmin(db, { adminEmail, adminPassword, log }).catch((error) => {
@@ -2217,6 +2221,7 @@ export async function createRiwaqApp({
   });
   const siteInfo = createSiteInfo({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
   const facilities = createFacilities({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
+  const reviewCriteria = createReviewCriteria({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
   /** Owners tick only the facilities the administration shows for the venue type; the admin is not limited. */
   const checkFacilities = (user, features, type, previous = []) => {
     if (user.role !== 'owner') return;
@@ -3462,6 +3467,7 @@ export async function createRiwaqApp({
         ...content.bootstrap(user),
         ...siteInfo.bootstrap(user),
         facilities: loadFacilities(db, { withCounts: user.role === 'admin' }),
+        reviewCriteria: loadReviewCriteria(db, { withCounts: user.role === 'admin' }),
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         testData: user.role === 'admin' ? testData.status() : undefined,
         version: loadDataVersion(db, user),
@@ -4201,11 +4207,15 @@ export async function createRiwaqApp({
           httpErrorIf(!bookingHasEnded(booking, 'Asia/Muscat', getNow()), 409, 'لا يمكن تقييم الخدمة قبل انتهائها.', 'review_too_early');
           const deadline = new Date(Date.parse(`${booking.date}T00:00:00Z`) + 5 * 86400000).toISOString().slice(0, 10);
           httpErrorIf(localNow >= `${deadline}T${booking.end}:00`, 409, 'انتهت مهلة التقييم بعد خمسة أيام.', 'review_expired');
-          httpErrorIf(!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5, 400, 'اختر تقييمًا من نجمة إلى خمس نجوم.', 'invalid_rating');
+          // Scored on the service aspects shown now; an app from before they existed sends one overall star.
+          const scored = body.criteria === undefined ? null
+            : scoreReview(db, 'service', body.criteria, (status, message, code) => { throw new HttpError(status, message, code); });
+          const rating = scored ? scored.rating : body.rating;
+          httpErrorIf(!Number.isInteger(rating) || rating < 1 || rating > 5, 400, 'اختر تقييمًا من نجمة إلى خمس نجوم.', 'invalid_rating');
           const message = validateText(body.message ?? '', 'التعليق', { min: 0, max: 500 });
           httpErrorIf(db.prepare('SELECT 1 FROM service_reviews WHERE booking_id=?').get(id), 409, 'سبق تقييم هذا الحجز.', 'duplicate_review');
-          db.prepare('INSERT INTO service_reviews(booking_id,rating,message,status,rejection_reason,created_at) VALUES(?,?,?,?,?,?)')
-            .run(id, body.rating, message, 'pending', '', getNow().toISOString());
+          db.prepare('INSERT INTO service_reviews(booking_id,rating,criteria,message,status,rejection_reason,created_at) VALUES(?,?,?,?,?,?,?)')
+            .run(id, rating, JSON.stringify(scored?.criteria || {}), message, 'pending', '', getNow().toISOString());
           createNotification(db, booking.provider_id, 'أُرسل تقييم لخدمتك بانتظار الاعتماد', booking.service_name);
         }
         saveAudit(db, user.id, `حجز خدمة ${id}: ${action}`);
@@ -4971,7 +4981,8 @@ export async function createRiwaqApp({
       || await whatsapp.handle({ method, pathname, user, readBody: () => readJson(req) })
       || await content.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit) })
       || await siteInfo.handle({ method, pathname, user, readBody: () => readJson(req) })
-      || await facilities.handle({ method, pathname, user, readBody: () => readJson(req) });
+      || await facilities.handle({ method, pathname, user, readBody: () => readJson(req) })
+      || await reviewCriteria.handle({ method, pathname, user, readBody: () => readJson(req) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {
@@ -5465,7 +5476,7 @@ export async function createRiwaqApp({
         httpErrorIf(!parsed, 400, 'اختر صورة JPEG أو PNG أو WebP صالحة.', 'invalid_image');
         const mimeExtension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]];
         const content = Buffer.from(parsed[2], 'base64');
-        httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'حجم الصورة يتجاوز الحد المسموح للرفع.', 'image_too_large');
+        httpErrorIf(!content.length || content.length > MAX_VENUE_PHOTO_BYTES, 413, 'حجم الصورة أكبر من 10 ميغابايت.', 'image_too_large');
         const signatures = {
           jpg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
           png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
@@ -5519,6 +5530,7 @@ export async function createRiwaqApp({
         const kind = body.kind;
         const mimeExtension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' }[mimeType];
         httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 413, 'حجم الملف يتجاوز الحد المسموح للرفع.', 'media_too_large');
+        httpErrorIf(kind === 'image' && content.length > MAX_VENUE_PHOTO_BYTES, 413, 'حجم الصورة أكبر من 10 ميغابايت.', 'media_too_large');
         httpErrorIf(
           (kind === 'image' && !mimeType.startsWith('image/'))
             || (kind === 'attachment' && !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(mimeType))
@@ -5620,16 +5632,9 @@ export async function createRiwaqApp({
       httpErrorIf(!venue || venue.status !== 'active', 404, 'القاعة غير متاحة.', 'not_found');
       const body = await readJson(req);
       const bookingId = validateText(body.booking_id, 'رقم الحجز', { max: 32 });
-      httpErrorIf(!body.criteria || typeof body.criteria !== 'object' || Array.isArray(body.criteria)
-        || Object.keys(body.criteria).length !== REVIEW_CATEGORY_KEYS.length
-        || REVIEW_CATEGORY_KEYS.some((key) => !Object.hasOwn(body.criteria, key)),
-      400, 'أكمل تقييم جميع الجوانب الستة.', 'invalid_review_criteria');
-      const criteria = Object.fromEntries(REVIEW_CATEGORY_KEYS.map((key) => {
-        const score = Number(body.criteria[key]);
-        httpErrorIf(!Number.isInteger(score) || score < 1 || score > 5, 400, 'يجب أن يكون كل تقييم بين نجمة وخمس نجوم.', 'invalid_review_criteria');
-        return [key, score];
-      }));
-      const rating = Math.round(Object.values(criteria).reduce((sum, score) => sum + score, 0) / REVIEW_CATEGORY_KEYS.length);
+      const scored = scoreReview(db, 'venue', body.criteria, (status, message, code) => { throw new HttpError(status, message, code); });
+      httpErrorIf(!scored, 409, 'تقييم القاعات غير متاح حاليًا.', 'review_criteria_missing');
+      const { criteria, rating } = scored;
       const message = body.message === undefined ? '' : validateText(body.message, 'التعليق', { min: 0, max: 500 });
       const created = getNow().toISOString();
       dbTransaction(db, () => {
@@ -5874,7 +5879,7 @@ export async function createRiwaqApp({
             : null;
           httpErrorIf(!parsed, 400, 'يجب إرفاق صورة إيصال التحويل بصيغة JPEG أو PNG أو WebP.', 'receipt_required');
           const content = Buffer.from(parsed[2], 'base64');
-          httpErrorIf(!content.length || content.length > MAX_UPLOAD_BYTES, 400, 'صورة الإيصال غير صالحة أو تتجاوز ١٠ ميغابايت.', 'invalid_receipt');
+          httpErrorIf(!content.length || content.length > MAX_RECEIPT_BYTES, 400, 'صورة الإيصال غير صالحة أو تتجاوز ١٠ ميغابايت.', 'invalid_receipt');
           const signatures = {
             jpeg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
             png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),

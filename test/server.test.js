@@ -435,7 +435,13 @@ test('service booking enforces provider availability, approval, simulated paymen
   assert.equal((await customer.request(`/api/service-bookings/${id}/pay`, { method: 'POST', body: {} })).status, 409);
   assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { rating: 5 } })).status, 409);
   clock = new Date('2030-01-05T16:00:00Z');
-  assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { rating: 5 } })).status, 200);
+  // Scored on the service aspects shown now; the overall rating is their average.
+  assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { criteria: { quality: 5 } } })).body.code, 'invalid_review_criteria');
+  const serviceScores = { punctuality: 5, quality: 4, courtesy: 5, as_described: 2 };
+  assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { criteria: serviceScores } })).status, 200);
+  const stored = fixture.db.prepare('SELECT rating,criteria FROM service_reviews WHERE booking_id=?').get(id);
+  assert.equal(stored.rating, 4);
+  assert.deepEqual(JSON.parse(stored.criteria), serviceScores);
   assert.equal((await customer.request(`/api/service-bookings/${id}/review`, { method: 'POST', body: { rating: 5 } })).status, 409);
   assert.equal((await rival.request('/api/bootstrap')).body.serviceBookings.length, 0);
   const balance = (await provider.request('/api/bootstrap')).body.serviceBalances[0];
@@ -3474,6 +3480,32 @@ test('booking availability, approval, and payment are enforced transactionally b
     body: { booking_id: bookingId, criteria: reviewCriteria, message: 'محاولة ثانية' },
   });
   assert.equal(duplicateReview.status, 409);
+
+  // The admin changes the venue aspects: the review already written keeps its scores, names and rating.
+  const aspects = (response) => response.body.reviewCriteria.filter((item) => item.scope === 'venue');
+  assert.equal((await owner.request('/api/admin/review-criteria', { method: 'POST', body: { scope: 'venue', label: 'الإضاءة' } })).status, 403);
+  const added = await admin.request('/api/admin/review-criteria', { method: 'POST', body: { scope: 'venue', label: 'الإضاءة والصوت', label_en: 'Lighting and sound' } });
+  assert.equal(added.status, 201);
+  const lighting = aspects(added).find((item) => item.label === 'الإضاءة والصوت');
+  assert.equal(lighting.used, 0);
+  assert.equal(aspects(added).find((item) => item.id === 'cleanliness').used, 1);
+  const renamed = await admin.request('/api/admin/review-criteria/cleanliness', { method: 'PATCH', body: { label: 'نظافة القاعة' } });
+  assert.equal(renamed.status, 200);
+  assert.equal((await admin.request('/api/admin/review-criteria/location', { method: 'PATCH', body: { active: false } })).status, 200);
+  assert.equal((await admin.request('/api/admin/review-criteria/cleanliness', { method: 'DELETE' })).body.code, 'review_criterion_used');
+  const afterChange = (await owner.request('/api/bootstrap')).body;
+  const keptReview = afterChange.bookings.find((booking) => booking.id === bookingId);
+  assert.deepEqual(keptReview.review_criteria, reviewCriteria);
+  assert.equal(keptReview.rating, 3);
+  assert.equal(afterChange.venues.find((venue) => venue.id === venueId).rating, 3);
+  assert.equal(afterChange.reviewCriteria.find((item) => item.id === 'cleanliness').label, 'نظافة القاعة');
+  assert.equal(afterChange.reviewCriteria.find((item) => item.id === 'location').active, false);
+  // An unused aspect can be removed, and one venue aspect always stays shown.
+  assert.equal((await admin.request(`/api/admin/review-criteria/${lighting.id}`, { method: 'DELETE' })).status, 200);
+  for (const item of aspects(renamed).filter((entry) => entry.active && entry.id !== 'staff_interaction')) {
+    await admin.request(`/api/admin/review-criteria/${item.id}`, { method: 'PATCH', body: { active: false } });
+  }
+  assert.equal((await admin.request('/api/admin/review-criteria/staff_interaction', { method: 'PATCH', body: { active: false } })).body.code, 'last_venue_criterion');
 
   const support = await customer.request(`/api/bookings/${bookingId}/support`, {
     method: 'POST',

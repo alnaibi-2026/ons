@@ -54,6 +54,7 @@ const OMAN_REGISTRATION_LOCATIONS = {
   'محافظة الوسطى': ['هيماء', 'محوت', 'الدقم', 'الجازر'],
 };
 
+// Used only until the server's own list arrives (it is in every bootstrap).
 const REVIEW_CATEGORIES = [
   ['staff_interaction', 'الموظفين والتعامل'],
   ['facilities_services', 'المرافق والخدمات'],
@@ -62,6 +63,23 @@ const REVIEW_CATEGORIES = [
   ['photo_accuracy', 'مطابقة الصور للواقع'],
   ['owner_response_time', 'سرعة استجابة صاحب القاعه'],
 ];
+
+/** The aspects a new venue or service review is scored on, as [id, name], in the administrator's order. */
+function reviewAspects(scope) {
+  const list = state.data?.reviewCriteria;
+  if (!Array.isArray(list)) return scope === 'venue' ? REVIEW_CATEGORIES : [];
+  return list.filter((item) => item.scope === scope && item.active).map((item) => [item.id, item.label]);
+}
+
+/** The name of any aspect a review was scored on, hidden ones included, so older reviews keep theirs. */
+function reviewAspectName(key) {
+  return state.data?.reviewCriteria?.find((item) => item.id === key)?.label
+    || REVIEW_CATEGORIES.find(([id]) => id === key)?.[1] || '';
+}
+
+const RATING_OPTIONS = '<option value="" selected disabled>اختر التقييم</option><option value="5">★★★★★ · ممتاز</option><option value="4">★★★★☆ · جيد جدًا</option><option value="3">★★★☆☆ · جيد</option><option value="2">★★☆☆☆ · يحتاج تحسينًا</option><option value="1">★☆☆☆☆ · ضعيف</option>';
+const aspectFields = (aspects) => aspects.map(([key, label]) =>
+  `<label class="form-field"><span>${h(label)} <b>*</b></span><select name="criteria_${h(key)}" required>${RATING_OPTIONS}</select></label>`).join('');
 
 let PROVIDER_CATEGORIES = [
   ['photography', 'التصوير'],
@@ -391,6 +409,7 @@ async function loadData({ keepPage = true, data } = {}) {
   state.data = data || await api('/api/bootstrap');
   // The administration's English facility names, so ticked facilities show in English everywhere.
   window.onsI18n?.addTranslations?.((state.data.facilities || []).filter((item) => item.name_en).map((item) => [item.name, item.name_en]));
+  window.onsI18n?.addTranslations?.((state.data.reviewCriteria || []).filter((item) => item.label_en).map((item) => [item.label, item.label_en]));
   if (!state.user.is_guest && state.data.user?.roles) state.user.roles = state.data.user.roles;
   if (state.user.is_guest) {
     const storedFavorites = localStorage.getItem(`${customerPreferenceKey()}favorites`) || '';
@@ -1174,7 +1193,7 @@ function openServiceProvider(providerId, category = '') {
   }).join('');
   const reviews = (state.data.serviceReviews || []).filter((review) => review.provider_id === providerId);
   const reviewsMarkup = reviews.length
-    ? `<div class="venue-review-list">${reviews.slice(0, 20).map((review) => `<article class="venue-review-card"><div class="venue-review-heading"><strong>${'★'.repeat(Number(review.rating))}${'☆'.repeat(5 - Number(review.rating))} <span>${h(review.customer)} · ${h(review.service_name)}</span></strong><time datetime="${h(review.created_at)}">${dateLabel(String(review.created_at).slice(0, 10))}</time></div>${review.message ? `<p>${h(review.message)}</p>` : ''}</article>`).join('')}</div>`
+    ? `<div class="venue-review-list">${reviews.slice(0, 20).map((review) => `<article class="venue-review-card"><div class="venue-review-heading"><strong>${'★'.repeat(Number(review.rating))}${'☆'.repeat(5 - Number(review.rating))} <span>${h(review.customer)} · ${h(review.service_name)}</span></strong><time datetime="${h(review.created_at)}">${dateLabel(String(review.created_at).slice(0, 10))}</time></div>${review.message ? `<p>${h(review.message)}</p>` : ''}${reviewCriteriaMarkup(review.criteria)}</article>`).join('')}</div>`
     : '<p class="help-text">لا توجد تقييمات معتمدة بعد.</p>';
   const fromPrice = Math.min(...provider.services.map((service) => Number(service.price)));
   const categories = [...new Set(provider.services.map((service) => service.category))]
@@ -1419,17 +1438,22 @@ function openServiceBooking(service) {
 }
 
 function openServiceAction(booking, action) {
+  const serviceAspects = action === 'review' ? reviewAspects('service') : [];
   const labels = { approve: 'الموافقة على الطلب', reject: 'رفض الطلب', pay: cardThroughThawani() ? 'الدفع بالبطاقة' : 'الدفع التجريبي', cancel: 'إلغاء الحجز', review: 'تقييم الخدمة' };
   const policy = booking.cancellation_policy === 'deadline' ? `${paymentText('الاسترداد التجريبي الكامل', 'الاسترداد الكامل')} مشروط بالإلغاء قبل الموعد بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : paymentText('المبلغ المدفوع تجريبيًا غير قابل للاسترداد.', 'المبلغ المدفوع غير قابل للاسترداد.');
   openDialog({
     title: labels[action],
     body: action === 'review'
-      ? `<label class="form-field"><span>التقييم</span><select name="rating"><option value="5">٥ نجوم</option><option value="4">٤ نجوم</option><option value="3">٣ نجوم</option><option value="2">نجمتان</option><option value="1">نجمة</option></select></label><label class="form-field"><span>التعليق</span><textarea name="message" maxlength="500"></textarea></label><p class="help-text">التقييم متاح بعد انتهاء الخدمة ولمدة خمسة أيام.</p>`
+      ? `${serviceAspects.length ? `<div class="form-grid review-criteria-grid">${aspectFields(serviceAspects)}</div>` : '<label class="form-field"><span>التقييم</span><select name="rating"><option value="5">٥ نجوم</option><option value="4">٤ نجوم</option><option value="3">٣ نجوم</option><option value="2">نجمتان</option><option value="1">نجمة</option></select></label>'}<label class="form-field"><span>التعليق</span><textarea name="message" maxlength="500"></textarea></label><p class="help-text">التقييم متاح بعد انتهاء الخدمة ولمدة خمسة أيام.</p>`
       : `<p>${h(booking.service_name)} · ${h(booking.date)}</p><p class="help-text">${action === 'cancel' ? policy : action === 'pay' ? (paymentText('', 'live') ? `تنتقل إلى صفحة الدفع الآمنة لدفع ${money(booking.price, 'OMR')} بالبطاقة.` : 'هذا دفع تجريبي ولا يُخصم أي مبلغ حقيقي.') : 'سيُبلّغ العميل بالقرار.'}</p>`,
     buttons: [{ label: 'تراجع', action: 'close' }, { label: labels[action], className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       if (action === 'pay' && cardThroughThawani()) return startThawaniPayment(booking.id, 'service-bookings');
-      const body = action === 'review' ? { rating: Number(form.get('rating')), message: String(form.get('message') || '') } : {};
+      const body = action === 'review'
+        ? { ...(serviceAspects.length
+          ? { criteria: Object.fromEntries(serviceAspects.map(([key]) => [key, Number(form.get(`criteria_${key}`))])) }
+          : { rating: Number(form.get('rating')) }), message: String(form.get('message') || '') }
+        : {};
       await api(`/api/service-bookings/${encodeURIComponent(booking.id)}/${action}`, { method: 'POST', body });
       closeDialog();
       await refresh({ keepPage: true, message: 'تم تحديث الحجز.' });
@@ -1736,9 +1760,11 @@ function customerHasConfirmedVenueBooking(venue) {
 }
 
 function reviewCriteriaMarkup(criteria) {
-  const entries = REVIEW_CATEGORIES.filter(([key]) => Number.isInteger(criteria?.[key]));
+  // The aspects this review was scored on when it was written, whatever the list is now.
+  const entries = Object.entries(criteria && typeof criteria === 'object' ? criteria : {})
+    .filter(([key, score]) => Number.isInteger(score) && reviewAspectName(key));
   return entries.length
-    ? `<div class="review-criteria-summary"><strong>تفاصيل التقييم</strong>${entries.map(([key, label]) => `<span>${h(label)} <b>${number(criteria[key])}/5</b></span>`).join('')}</div>`
+    ? `<div class="review-criteria-summary"><strong>تفاصيل التقييم</strong>${entries.map(([key, score]) => `<span><span>${h(reviewAspectName(key))}</span> <b>${number(score)}/5</b></span>`).join('')}</div>`
     : '';
 }
 
@@ -3596,14 +3622,14 @@ async function openReview(id) {
   const venue = state.data.venues.find((item) => item.id === booking.venue_id);
   if (!venue || booking.status !== 'confirmed') return toast('التقييم متاح بعد الدفع وتأكيد الحجز.', true);
   await api(`/api/bookings/${encodeURIComponent(booking.id)}/review-eligibility`);
-  const ratingOptions = '<option value="" selected disabled>اختر التقييم</option><option value="5">★★★★★ · ممتاز</option><option value="4">★★★★☆ · جيد جدًا</option><option value="3">★★★☆☆ · جيد</option><option value="2">★★☆☆☆ · يحتاج تحسينًا</option><option value="1">★☆☆☆☆ · ضعيف</option>';
+  const aspects = reviewAspects('venue');
   openDialog({
     title: 'قيّمي تجربتك',
     eyebrow: h(venue.name),
-    body: `<p class="help-text">التقييم متاح لمدة خمسة أيام بعد انتهاء الحجز.</p><div class="form-grid review-criteria-grid">${REVIEW_CATEGORIES.map(([key, label]) => `<label class="form-field"><span>${h(label)} <b>*</b></span><select name="criteria_${h(key)}" required>${ratingOptions}</select></label>`).join('')}<label class="form-field full"><span>تعليقك (اختياري)</span><textarea name="message" maxlength="500"></textarea></label></div>`,
+    body: `<p class="help-text">التقييم متاح لمدة خمسة أيام بعد انتهاء الحجز.</p><div class="form-grid review-criteria-grid">${aspectFields(aspects)}<label class="form-field full"><span>تعليقك (اختياري)</span><textarea name="message" maxlength="500"></textarea></label></div>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال التقييم', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
-      const criteria = Object.fromEntries(REVIEW_CATEGORIES.map(([key]) => [key, Number(form.get(`criteria_${key}`))]));
+      const criteria = Object.fromEntries(aspects.map(([key]) => [key, Number(form.get(`criteria_${key}`))]));
       await api(`/api/venues/${encodeURIComponent(venue.id)}/reviews`, {
         method: 'POST', body: { booking_id: booking.id, criteria, message: form.get('message') },
       });
@@ -3778,7 +3804,12 @@ function addOrEditVenue(venue = null) {
         toast('الصور JPEG أو PNG أو WebP، وملف الترخيص PDF أو صورة فقط.', true);
         return;
       }
-      const imageDataUrl = image instanceof File && image.size ? await fileToDataUrl(image) : '';
+      const tooLarge = [image, ...galleryFiles].find((file) => file instanceof File && file.size > VENUE_PHOTO_MAX_BYTES);
+      if (tooLarge) {
+        toast(`الصورة «${tooLarge.name}» أكبر من 10 ميغابايت. اختر صورة أصغر.`, true);
+        return;
+      }
+      const imageDataUrl = image instanceof File && image.size ? await venuePhotoDataUrl(image) : '';
       const data = Object.fromEntries(['name', 'governorate', 'city', 'area', 'type', 'market_code'].map((key) => [key, String(form.get(key) || '').trim()]));
       data.booking_start = String(form.get('booking_start') || '');
       data.booking_end = String(form.get('booking_end') || '');
@@ -3842,7 +3873,7 @@ function addOrEditVenue(venue = null) {
           for (const file of galleryFiles) {
             currentFile = file.name;
             const kind = 'image';
-            const dataUrl = await fileToDataUrl(file);
+            const dataUrl = await venuePhotoDataUrl(file);
             const uploaded = await api(`/api/venues/${encodeURIComponent(result.venue.id)}/media`, {
               method: 'POST',
               body: { name: file.name, kind, data_url: dataUrl },
@@ -3947,6 +3978,37 @@ function addOrEditVenue(venue = null) {
     if (priceLabel) priceLabel.textContent = 'السعر الابتدائي (أقل سعر باقة)';
   }
   initializeVenueMapPicker(venue);
+}
+
+const VENUE_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+const VENUE_PHOTO_EDGE = 1920;
+
+/**
+ * A venue photo goes up at most 1920px on its long side, as JPEG: sharp on any screen, and usually under half a
+ * megabyte, so pages open fast and the hosting does not fill. Small photos, and any the browser cannot redraw,
+ * go up as they are.
+ */
+async function venuePhotoDataUrl(file) {
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, VENUE_PHOTO_EDGE / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.size <= 600 * 1024) {
+      bitmap.close();
+      return fileToDataUrl(file);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    return fileToDataUrl(blob && blob.size < file.size ? blob : file);
+  } catch {
+    return fileToDataUrl(file);
+  }
 }
 
 function fileToDataUrl(file) {
