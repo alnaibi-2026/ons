@@ -26,6 +26,7 @@ import { renderSeoPage, seoPageFromPath, seoSitemapPaths } from './seo-pages.js'
 import { createSiteContent, ensureSiteContentSchema } from './site-content.js';
 import { assertFacilitiesAllowed, createFacilities, ensureFacilitiesSchema, loadFacilities, renameVenueTypeInFacilities } from './venue-facilities.js';
 import { createReviewCriteria, ensureReviewCriteriaSchema, loadReviewCriteria, scoreReview } from './review-criteria.js';
+import { createLaunchReset } from './launch-reset.js';
 import { createSiteInfo, ensureSiteInfoSchema, legalDocumentsFor, legalFooterLinks } from './site-info.js';
 import { createCodeLimiter, findRecoverableUser, resetPassword } from './password-recovery.js';
 import { loadPeriodReport } from './admin-report.js';
@@ -683,7 +684,8 @@ function seedInitialData(db) {
     if (governorate) setGovernorate.run(governorate, venue.id);
   }
   const count = db.prepare('SELECT COUNT(*) AS count FROM venues').get().count;
-  if (Number(count) > 0) return;
+  // After the launch reset the table is empty on purpose: the samples are for a brand-new database only.
+  if (Number(count) > 0 || db.prepare("SELECT 1 FROM platform_settings WHERE key='launch_reset_at'").get()) return;
   const insertVenue = db.prepare(`INSERT INTO venues(id,venue_number,governorate,name,city,area,capacity,price,rating,reviews,type,features,market_code,owner_id,status,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'active',?,?)`);
   const timestamp = now();
@@ -745,6 +747,8 @@ async function seedAdmin(db, { adminEmail, adminPassword, log }) {
 }
 
 async function seedDemoAccounts(db, log) {
+  // After the launch reset the platform is live: no demo accounts or demo hall come back on restart.
+  if (db.prepare("SELECT 1 FROM platform_settings WHERE key='launch_reset_at'").get()) return {};
   const demoUsers = [
     { email: 'demo.owner@riwaq.local', name: 'صاحب القاعه التجريبي', role: 'owner' },
     { email: 'demo.customer@riwaq.local', name: 'العميل التجريبي', role: 'customer' },
@@ -2222,6 +2226,7 @@ export async function createRiwaqApp({
   const siteInfo = createSiteInfo({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
   const facilities = createFacilities({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
   const reviewCriteria = createReviewCriteria({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError });
+  const launchReset = createLaunchReset({ db, getNow, transaction: dbTransaction, audit: saveAudit, HttpError, passwordMatches, dataDirectory, uploadsDirectory, log });
   /** Owners tick only the facilities the administration shows for the venue type; the admin is not limited. */
   const checkFacilities = (user, features, type, previous = []) => {
     if (user.role !== 'owner') return;
@@ -4982,7 +4987,8 @@ export async function createRiwaqApp({
       || await content.handle({ method, pathname, user, readBody: (limit) => readJson(req, limit) })
       || await siteInfo.handle({ method, pathname, user, readBody: () => readJson(req) })
       || await facilities.handle({ method, pathname, user, readBody: () => readJson(req) })
-      || await reviewCriteria.handle({ method, pathname, user, readBody: () => readJson(req) });
+      || await reviewCriteria.handle({ method, pathname, user, readBody: () => readJson(req) })
+      || await launchReset.handle({ method, pathname, user, readBody: () => readJson(req) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {

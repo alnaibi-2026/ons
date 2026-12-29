@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { approveWaitingServices } from './approve-services.js';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
@@ -526,6 +526,46 @@ test('Meta reports delivery to a signed webhook, and a failed message says why',
   assert.equal(listed.error_code, '131049');
   assert.equal(listed.phone.includes('91234567'), false);
   assert.match(listed.phone, /4567$/);
+});
+
+test('the launch reset clears every account, venue and booking, keeps the setup, and leaves a backup', async (t) => {
+  const f = await packagesSetup(t);
+  const created = await f.customer.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-03', guests: 10, package: 'أساسية' });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const uploaded = await f.owner.request(`/api/venues/${f.venue.id}/image`, { data_url: PNG });
+  assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+  const uploads = path.join(path.dirname(f.app.db.prepare('PRAGMA database_list').get().file), 'uploads');
+  const picture = uploaded.body.image.split('/').at(-1);
+  assert.ok((await readdir(uploads)).includes(picture));
+
+  assert.equal((await f.owner.request('/api/admin/launch-reset')).status, 403);
+  const preview = (await f.admin('/api/admin/launch-reset')).body;
+  assert.ok(preview.accounts >= 2 && preview.venues >= 1 && preview.bookings === 1);
+  assert.equal((await f.admin('/api/admin/launch-reset', { password: PASSWORD, phrase: 'نعم' })).body.code, 'confirmation_required');
+  assert.equal((await f.admin('/api/admin/launch-reset', { password: 'wrong-password', phrase: preview.phrase })).body.code, 'invalid_password');
+  assert.equal(f.app.db.prepare('SELECT COUNT(*) AS n FROM bookings').get().n, 1);
+
+  const done = await f.admin('/api/admin/launch-reset', { password: PASSWORD, phrase: preview.phrase });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const count = (table) => f.app.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+  assert.equal(count("users WHERE role<>'admin'"), 0);
+  assert.equal(count('venues'), 0);
+  assert.equal(count('bookings'), 0);
+  assert.ok(count('facilities') > 0 && count('review_criteria') > 0 && count('faqs') > 0 && count('venue_types') > 0);
+  assert.equal((await f.admin('/api/admin/thawani/credentials')).body.configured ?? true, true);
+  assert.equal((await readdir(uploads)).includes(picture), false);
+  const backups = await readdir(path.join(path.dirname(uploads), 'backups'));
+  assert.ok(backups.includes(done.body.backup));
+  // The administrator stays signed in, and a restart does not bring the sample venues back.
+  assert.equal((await f.admin('/api/bootstrap')).status, 200);
+  const restarted = await createRiwaqApp({ dbPath: f.app.db.prepare('PRAGMA database_list').get().file, uploadsDirectory: uploads,
+    adminEmail: 'admin@example.test', adminPassword: PASSWORD, log: () => {} });
+  try {
+    assert.equal(restarted.db.prepare('SELECT COUNT(*) AS n FROM venues').get().n, 0);
+    assert.equal(restarted.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role<>'admin'").get().n, 0);
+  } finally {
+    restarted.db.close();
+  }
 });
 
 test('owners renew a package in its last days, are reminded before it ends, and a yearly registration fee is renewed', async (t) => {

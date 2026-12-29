@@ -2630,7 +2630,16 @@ function settings() {
       </div></section>
       <div class="settings-actions"><button class="btn primary" type="submit">حفظ إعدادات النظام</button></div>
      </form>
-    ${testDataPanel()}`;
+    ${testDataPanel()}
+    ${launchResetPanel()}`;
+}
+
+/** Clears everything made while trying the platform, for the real launch. */
+function launchResetPanel() {
+  return panel('تهيئة المنصة للإطلاق', `<p>تحذف كل الحسابات ما عدا حسابات المدير، وكل القاعات والخدمات والحجوزات والمدفوعات والتقييمات والرسائل والإشعارات، والصور والملفات المرفوعة عليها.</p>
+    <p>يبقى كما هو: حساب المدير، وإعدادات النظام، وربط الدفع وواتساب والقوالب، وصفحات المحتوى والأسئلة والمدونة، والمستندات القانونية، وأنواع القاعات والمرافق وبنود التقييم والباقات.</p>
+    <p>تُحفظ نسخة احتياطية كاملة من قاعدة البيانات قبل الحذف. وأنصح أيضًا بتنزيل نسخة احتياطية إلى جهازك قبلها.</p>
+    <p>${btn('تهيئة المنصة للإطلاق', 'launch-reset', {}, 'danger')}</p>`);
 }
 
 /** Sample venues and services for trying the site and the app before launch. */
@@ -3924,6 +3933,23 @@ const handlers = {
   }),
   'remove-test-data': () => confirmDialog('حذف كل القاعات والخدمات التجريبية والحسابين التجريبيين وكل الحجوزات التي سُجلت عليها؟ لا يمكن التراجع.', () =>
     api('/api/admin/test-data', { method: 'DELETE' }), 'حذف'),
+  'launch-reset': async () => {
+    const info = await api('/api/admin/launch-reset');
+    openDialog({
+      title: 'تهيئة المنصة للإطلاق',
+      submit: 'احذف نهائيًا',
+      preventCloseWhileSubmitting: true,
+      body: `<p>سيُحذف نهائيًا: <b>${h(String(info.accounts))}</b> حساب، و<b>${h(String(info.venues))}</b> قاعة، و<b>${h(String(info.services))}</b> خدمة، و<b>${h(String(info.bookings))}</b> حجز.</p>
+        ${info.paid ? `<p class="form-error" style="display:block">منها ${h(String(info.paid))} حجز مدفوع. إذا كانت مبالغ حقيقية فأرجعها لأصحابها قبل الحذف، فلن يبقى سجلها بعده.</p>` : ''}
+        <p>لا يمكن التراجع إلا باسترجاع النسخة الاحتياطية.</p>
+        ${field({ name: 'password', label: 'كلمة مرور المدير', type: 'password', required: true })}
+        ${field({ name: 'phrase', label: `اكتب «${info.phrase}» للتأكيد`, required: true })}`,
+      onSubmit: async (form) => {
+        const result = await post('/api/admin/launch-reset', { password: String(form.get('password')), phrase: String(form.get('phrase')).trim() });
+        toast(`تمت التهيئة. حُذف ${result.removed.accounts} حساب و${result.removed.venues} قاعة و${result.removed.bookings} حجز. النسخة الاحتياطية: ${result.backup}`);
+      },
+    });
+  },
   'revoke-admin-session': ({ id }) => confirmDialog('هل تريد إنهاء جلسة المدير هذه؟', () =>
     api(`/api/admin/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }), 'إنهاء الجلسة'),
   'owner-application-detail': ({ id }) => ownerApplicationDialog(id),
