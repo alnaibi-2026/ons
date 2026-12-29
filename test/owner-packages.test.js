@@ -476,6 +476,16 @@ test('Meta reports delivery to a signed webhook, and a failed message says why',
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const hook = saved.body.webhook;
   assert.equal(hook.configured, true);
+  // Saving subscribes the business account to the app, or Meta never reports on its messages.
+  assert.ok(graph.requests.some((item) => item.method === 'POST' && item.url.endsWith('/9876543210/subscribed_apps')));
+  assert.ok(hook.subscribed_at);
+  assert.equal(hook.subscribe_error, '');
+  graph.fetchImpl.reject = true;
+  const retried = await f.admin('/api/admin/whatsapp/webhook/subscribe', {});
+  graph.fetchImpl.reject = false;
+  assert.equal(retried.body.webhook.subscribed_at, '');
+  assert.match(retried.body.webhook.subscribe_error, /Meta/);
+  assert.ok((await f.admin('/api/admin/whatsapp/webhook/subscribe', {})).body.webhook.subscribed_at);
   assert.match(hook.url, /\/api\/whatsapp\/webhook$/);
   assert.equal(JSON.stringify(saved.body).includes(secret), false);
   assert.equal(f.app.db.prepare('SELECT ciphertext FROM whatsapp_settings').get().ciphertext.includes(secret), false);

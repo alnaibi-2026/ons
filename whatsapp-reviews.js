@@ -185,6 +185,11 @@ export function ensureWhatsAppSchema(db) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('whatsapp_settings') WHERE name='webhook_event_at'").get()) {
     db.exec("ALTER TABLE whatsapp_settings ADD COLUMN webhook_event_at TEXT NOT NULL DEFAULT ''");
   }
+  // Meta sends a business account's reports only to apps that account is subscribed to.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('whatsapp_settings') WHERE name='webhook_subscribed_at'").get()) {
+    db.exec("ALTER TABLE whatsapp_settings ADD COLUMN webhook_subscribed_at TEXT NOT NULL DEFAULT ''");
+    db.exec("ALTER TABLE whatsapp_settings ADD COLUMN webhook_subscribe_error TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 
@@ -293,6 +298,7 @@ export function createWhatsAppReviews({
         verify_token: settings?.verify_token || '',
         configured: Boolean(settings?.app_secret),
         last_event_at: db.prepare('SELECT webhook_event_at FROM whatsapp_settings WHERE id=1').get()?.webhook_event_at || '',
+        ...db.prepare('SELECT webhook_subscribed_at AS subscribed_at, webhook_subscribe_error AS subscribe_error FROM whatsapp_settings WHERE id=1').get(),
       },
       delivery: db.prepare('SELECT status,COUNT(*) AS count FROM whatsapp_messages WHERE created_at>=? GROUP BY status').all(since),
       messages: db.prepare(`SELECT id,purpose,template_name,phone,status,error_code,error_detail,created_at,updated_at
@@ -352,7 +358,7 @@ export function createWhatsAppReviews({
    * Saves the app secret Meta signs delivery reports with, and makes the verify token Meta asks for once when the
    * webhook is set up. Both stay encrypted with the access token.
    */
-  function saveWebhook(body, actorId) {
+  async function saveWebhook(body, actorId) {
     const current = read();
     failIf(!current, 409, 'اربط رقم واتساب أولًا.', 'whatsapp_not_connected');
     const appSecret = String(body.app_secret ?? '').trim() || current.app_secret || '';
@@ -362,6 +368,23 @@ export function createWhatsAppReviews({
       enabled: undefined, display_phone: undefined, verified_name: undefined, updated_at: undefined });
     db.prepare('UPDATE whatsapp_settings SET iv=?,tag=?,ciphertext=?,updated_at=? WHERE id=1').run(iv, tag, ciphertext, stamp());
     audit(db, actorId, 'حفظ إعدادات تقارير تسليم رسائل واتساب');
+    await subscribeApp();
+    return status();
+  }
+
+  /**
+   * Subscribes the business account to this app, without which Meta delivers the messages but never reports on
+   * them. Remembers the outcome for the admin page instead of failing the save.
+   */
+  async function subscribeApp() {
+    const settings = requireConnection();
+    let error = '';
+    if (!settings.waba_id) error = 'أضف معرّف حساب واتساب للأعمال (WABA ID) من «تعديل الربط»، ثم أعد المحاولة.';
+    else {
+      try { await graph(`${encodeURIComponent(settings.waba_id)}/subscribed_apps`, settings.access_token, {}); } catch (cause) { error = cause.message; }
+    }
+    db.prepare('UPDATE whatsapp_settings SET webhook_subscribed_at=?,webhook_subscribe_error=? WHERE id=1')
+      .run(error ? '' : stamp(), error.slice(0, 300));
     return status();
   }
 
@@ -867,7 +890,8 @@ export function createWhatsAppReviews({
       return { status: 200, body: await sendTest(body.phone, body.template_id, user.id) };
     }
     if (pathname === '/api/admin/whatsapp/templates/sync' && method === 'POST') return { status: 200, body: await syncTemplates() };
-    if (pathname === '/api/admin/whatsapp/webhook' && method === 'PUT') return { status: 200, body: saveWebhook(await readBody(), user.id) };
+    if (pathname === '/api/admin/whatsapp/webhook' && method === 'PUT') return { status: 200, body: await saveWebhook(await readBody(), user.id) };
+    if (pathname === '/api/admin/whatsapp/webhook/subscribe' && method === 'POST') return { status: 200, body: await subscribeApp() };
     if (pathname === '/api/admin/whatsapp/templates' && method === 'POST') {
       return { status: 201, body: { template: saveTemplate(null, await readBody(), user.id) } };
     }

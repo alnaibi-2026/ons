@@ -2017,6 +2017,7 @@ function whatsappDeliveryPanel(w) {
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
   const setup = hook.configured
     ? `<p>${hook.last_event_at ? pill('يستقبل التقارير', 'ok') : pill('بانتظار أول تقرير من Meta', 'warn')}
+        ${hook.subscribed_at ? pill('حساب الأعمال مشترك في التطبيق', 'ok') : ''}
         ${hook.last_event_at ? `<small>آخر تقرير: ${h(String(hook.last_event_at).slice(0, 16).replace('T', ' '))}</small>` : '<small>أكمل الخطوة في Meta بالرابط ورمز التحقق أدناه، ثم أرسل رسالة تجريبية.</small>'}</p>`
     : `<p>${pill('غير مفعّلة', 'warn')} <small>بدونها لا تعرف المنصة هل وصلت الرسالة أم امتنعت Meta عن تسليمها.</small></p>`;
   const rows = (w.messages || []).map((m) => {
@@ -2024,7 +2025,10 @@ function whatsappDeliveryPanel(w) {
     return `<tr><td>${h(String(m.created_at).slice(0, 16).replace('T', ' '))}</td><td>${h(MESSAGE_PURPOSE[m.purpose] || m.purpose || '—')}<small><bdi>${h(m.template_name)}</bdi></small></td>
       <td><bdi>${h(m.phone)}</bdi></td><td>${pill(label, tone)}</td><td style="white-space:normal"><small>${h(m.error_detail || '')}${m.error_code ? ` <bdi>(${h(m.error_code)})</bdi>` : ''}</small></td></tr>`;
   });
-  return `${setup}
+  const subscribe = hook.configured && !hook.subscribed_at
+    ? `<p>${pill('حساب الأعمال غير مشترك في التطبيق', 'bad')} <small>بدون هذا تصل الرسائل ولا تصل تقاريرها.${hook.subscribe_error ? ` ${h(hook.subscribe_error)}` : ''}</small>
+        ${btn('إعادة المحاولة', 'whatsapp-subscribe', {}, 'primary')}</p>` : '';
+  return `${setup}${subscribe}
     <div class="table-wrap"><table><tbody>
       <tr><th>رابط Webhook (Callback URL)</th><td><bdi>${h(hook.url || '')}</bdi></td></tr>
       <tr><th>رمز التحقق (Verify token)</th><td>${hook.verify_token ? `<bdi>${h(hook.verify_token)}</bdi>` : '<small>يظهر بعد حفظ الرمز السري</small>'}</td></tr></tbody></table></div>
@@ -4333,6 +4337,11 @@ const handlers = {
     (v) => post(`/api/admin/package-orders/${id}/stop`, { reason: v.reason }), 'إيقاف'),
   'whatsapp-connect': () => whatsappDialog(),
   'whatsapp-webhook': () => whatsappWebhookDialog(),
+  'whatsapp-subscribe': async () => {
+    const result = await api('/api/admin/whatsapp/webhook/subscribe', { method: 'POST', body: {} });
+    toast(result.webhook?.subscribed_at ? 'اشترك حساب الأعمال في التطبيق، وستصل تقارير الرسائل.' : 'لم يكتمل الاشتراك. انظر السبب في الصفحة.', !result.webhook?.subscribed_at);
+    await refresh();
+  },
   'whatsapp-toggle': ({ enable }) => act(() => api('/api/admin/whatsapp/enabled', { method: 'PUT', body: { enabled: enable === '1' } }), 'تم التحديث.'),
   'whatsapp-test': ({ id }) => simpleDialog('رسالة واتساب تجريبية', [{ name: 'phone', label: 'رقم هاتفك (مثال: 91234567)', required: true }],
     (v) => post('/api/admin/whatsapp/test', { phone: v.phone, template_id: id || 'review' }), 'إرسال'),
