@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { HttpError, fail, failIf } from './http-error.js';
 
@@ -87,6 +87,26 @@ export const AUDIENCES = {
 };
 const MAX_CHOSEN = 500;
 
+/** How far a message has got, so a late "delivered" never overwrites "read". */
+const STATUS_RANK = { accepted: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+
+/** Why Meta did not deliver a message, in words the administrator can act on. */
+const FAILURE_REASONS = {
+  131049: 'امتنعت Meta عن التسليم للحد من الرسائل التي يتلقاها هذا المستخدم من الشركات. يتكرر مع الأرقام الجديدة ومع من لم يراسل رقم المنصة من قبل، ويخف مع تفاعل الناس.',
+  131026: 'الرقم لا يستقبل الرسالة: غير مسجل في واتساب، أو لم يوافق على شروط واتساب الحديثة، أو نسخة التطبيق قديمة.',
+  131050: 'أوقف المستلم استلام الرسائل التسويقية من الشركات في واتساب.',
+  131047: 'مرّت أكثر من 24 ساعة على آخر رسالة من المستلم، فلا تُرسل إلا القوالب المعتمدة.',
+  131042: 'مشكلة في الدفع بحساب Meta: تحقق من وسيلة الدفع في إعدادات الفوترة.',
+  131031: 'حساب واتساب للأعمال مقيّد أو موقوف. راجع Business Support Home.',
+  131048: 'أوقفت Meta الإرسال مؤقتًا لأن رسائل كثيرة أُبلغ عنها أو حُظرت. خفّف الإرسال.',
+  131056: 'أُرسلت رسائل كثيرة إلى الرقم نفسه في وقت قصير. حاول بعد قليل.',
+  131021: 'لا يمكن الإرسال إلى رقم المنصة نفسه.',
+  130472: 'الرقم ضمن تجربة من Meta تمنع بعض رسائل التسويق.',
+  132015: 'القالب موقوف مؤقتًا من Meta بسبب جودته.',
+  132016: 'القالب معطّل من Meta بسبب جودته.',
+  131000: 'خطأ عام من Meta. حاول لاحقًا.',
+};
+
 export function ensureWhatsAppSchema(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -144,11 +164,27 @@ export function ensureWhatsAppSchema(db) {
     created_by TEXT,
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS whatsapp_messages (
+    id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL DEFAULT '',
+    ref_id TEXT NOT NULL DEFAULT '',
+    template_name TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'accepted' CHECK (status IN ('accepted','sent','delivered','read','failed')),
+    error_code TEXT NOT NULL DEFAULT '',
+    error_detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS whatsapp_messages_recent ON whatsapp_messages(created_at);
   CREATE TABLE IF NOT EXISTS whatsapp_optins (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     opted_in INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
   );`);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('whatsapp_settings') WHERE name='webhook_event_at'").get()) {
+    db.exec("ALTER TABLE whatsapp_settings ADD COLUMN webhook_event_at TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 
@@ -250,7 +286,18 @@ export function createWhatsAppReviews({
     const audiences = Object.fromEntries(MANUAL_PURPOSES.map((purpose) => [purpose,
       Object.fromEntries(Object.keys(AUDIENCES).map((key) => [key, audience(key, purpose).length]))]));
     const optedIn = db.prepare('SELECT user_id FROM whatsapp_optins WHERE opted_in=1').all().map((item) => item.user_id);
+    const since = new Date(getNow().getTime() - 30 * 86_400_000).toISOString();
     return {
+      webhook: {
+        url: webhookUrl(),
+        verify_token: settings?.verify_token || '',
+        configured: Boolean(settings?.app_secret),
+        last_event_at: db.prepare('SELECT webhook_event_at FROM whatsapp_settings WHERE id=1').get()?.webhook_event_at || '',
+      },
+      delivery: db.prepare('SELECT status,COUNT(*) AS count FROM whatsapp_messages WHERE created_at>=? GROUP BY status').all(since),
+      messages: db.prepare(`SELECT id,purpose,template_name,phone,status,error_code,error_detail,created_at,updated_at
+        FROM whatsapp_messages ORDER BY created_at DESC LIMIT 50`).all()
+        .map((item) => ({ ...item, id: undefined, phone: item.phone ? `•••• ${item.phone.slice(-4)}` : '' })),
       connected: Boolean(settings),
       enabled: Boolean(row?.enabled),
       display_phone: row?.display_phone || '',
@@ -290,6 +337,87 @@ export function createWhatsAppReviews({
     return result;
   }
 
+  function sealSecrets(secrets) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(secrets), 'utf8'), cipher.final()]);
+    return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') };
+  }
+
+  // ---------- delivery reports (webhook) ----------
+
+  const webhookUrl = () => `${publicUrl()}/api/whatsapp/webhook`;
+
+  /**
+   * Saves the app secret Meta signs delivery reports with, and makes the verify token Meta asks for once when the
+   * webhook is set up. Both stay encrypted with the access token.
+   */
+  function saveWebhook(body, actorId) {
+    const current = read();
+    failIf(!current, 409, 'اربط رقم واتساب أولًا.', 'whatsapp_not_connected');
+    const appSecret = String(body.app_secret ?? '').trim() || current.app_secret || '';
+    failIf(!/^[a-f0-9]{32}$/i.test(appSecret), 400, 'الرمز السري للتطبيق (App secret) 32 حرفًا من 0-9 وa-f. تجده في إعدادات التطبيق ← الإعدادات الأساسية.', 'invalid_app_secret');
+    const verifyToken = current.verify_token || randomBytes(18).toString('base64url');
+    const { iv, tag, ciphertext } = sealSecrets({ ...current, app_secret: appSecret.toLowerCase(), verify_token: verifyToken,
+      enabled: undefined, display_phone: undefined, verified_name: undefined, updated_at: undefined });
+    db.prepare('UPDATE whatsapp_settings SET iv=?,tag=?,ciphertext=?,updated_at=? WHERE id=1').run(iv, tag, ciphertext, stamp());
+    audit(db, actorId, 'حفظ إعدادات تقارير تسليم رسائل واتساب');
+    return status();
+  }
+
+  /** Meta's one-time check when the webhook is saved there: echo the challenge only for our verify token. */
+  function webhookChallenge(params) {
+    const settings = readQuietly();
+    const token = String(params.get('hub.verify_token') || '');
+    if (params.get('hub.mode') !== 'subscribe' || !settings?.verify_token || token.length !== settings.verify_token.length) return null;
+    if (!timingSafeEqual(Buffer.from(token), Buffer.from(settings.verify_token))) return null;
+    return String(params.get('hub.challenge') || '').slice(0, 200);
+  }
+
+  function failureReason(error) {
+    const code = Number(error?.code);
+    const known = FAILURE_REASONS[code];
+    const detail = String(error?.error_data?.details || error?.message || error?.title || '').replace(/\s+/g, ' ').slice(0, 200);
+    return known || detail || 'تعذر التسليم.';
+  }
+
+  /** A signed report from Meta: each message's progress, and why one failed. Returns false when the signature is wrong. */
+  function webhook(raw, headers) {
+    const settings = readQuietly();
+    if (!settings?.app_secret) return false;
+    const given = String(headers['x-hub-signature-256'] || '');
+    const expected = `sha256=${createHmac('sha256', settings.app_secret).update(raw, 'utf8').digest('hex')}`;
+    if (given.length !== expected.length || !timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return false;
+    let payload;
+    try { payload = JSON.parse(raw); } catch { return true; }
+    const now = stamp();
+    db.prepare('UPDATE whatsapp_settings SET webhook_event_at=? WHERE id=1').run(now);
+    for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+      for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+        for (const report of Array.isArray(change?.value?.statuses) ? change.value.statuses : []) {
+          const id = String(report?.id || '').slice(0, 200);
+          const state = String(report?.status || '');
+          if (!id || !(state in STATUS_RANK) || state === 'accepted') continue;
+          const row = db.prepare('SELECT * FROM whatsapp_messages WHERE id=?').get(id);
+          if (!row || STATUS_RANK[state] <= STATUS_RANK[row.status]) continue;
+          const error = state === 'failed' ? (Array.isArray(report.errors) ? report.errors[0] : null) : null;
+          const reason = error ? failureReason(error) : '';
+          db.prepare('UPDATE whatsapp_messages SET status=?,error_code=?,error_detail=?,updated_at=? WHERE id=?')
+            .run(state, error ? String(error.code || '').slice(0, 20) : '', reason, now, id);
+          if (state !== 'failed' || !row.ref_id) continue;
+          // What the platform thought was sent is now known to have failed.
+          db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose=? AND ref_id=?")
+            .run(reason.slice(0, 200), now, row.purpose, row.ref_id);
+          if (row.purpose === 'review') {
+            const [kind, bookingId] = row.ref_id.split(':');
+            db.prepare("UPDATE review_requests SET status='failed',detail=? WHERE booking_id=? AND kind=?").run(reason.slice(0, 200), bookingId || '', kind || '');
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   /** Checks the number (and the business account, when given) with Meta before saving, so a wrong token or id is caught at once. */
   async function connect(body, actorId) {
     const current = readQuietly();
@@ -301,14 +429,12 @@ export function createWhatsAppReviews({
     failIf(!/^[A-Za-z0-9_\-.|]{20,1000}$/.test(token), 400, 'أدخل رمز الوصول الدائم (Access token).', 'invalid_access_token');
     const info = await graph(`${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name`, token);
     if (wabaId) await graph(`${encodeURIComponent(wabaId)}?fields=id,name`, token);
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ phone_number_id: phoneNumberId, waba_id: wabaId, access_token: token }), 'utf8'),
-      cipher.final()]);
+    const { iv, tag, ciphertext } = sealSecrets({ phone_number_id: phoneNumberId, waba_id: wabaId, access_token: token,
+      app_secret: current?.app_secret || '', verify_token: current?.verify_token || '' });
     db.prepare(`INSERT INTO whatsapp_settings(id,iv,tag,ciphertext,enabled,display_phone,verified_name,updated_at)
       VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET iv=excluded.iv,tag=excluded.tag,ciphertext=excluded.ciphertext,
       enabled=excluded.enabled,display_phone=excluded.display_phone,verified_name=excluded.verified_name,updated_at=excluded.updated_at`)
-      .run(iv.toString('base64'), cipher.getAuthTag().toString('base64'), ciphertext.toString('base64'), body.enabled === false ? 0 : 1,
+      .run(iv, tag, ciphertext, body.enabled === false ? 0 : 1,
         String(info?.display_phone_number || '').slice(0, 40), String(info?.verified_name || '').slice(0, 120), stamp());
     audit(db, actorId, `ربط رقم واتساب ${info?.display_phone_number || phoneNumberId}`);
     // Templates the administrator already made in WhatsApp Manager with the same names are picked up at once.
@@ -446,8 +572,9 @@ export function createWhatsAppReviews({
     return status();
   }
 
-  async function sendTemplate(settings, template, to, values) {
-    return graph(`${encodeURIComponent(settings.phone_number_id)}/messages`, settings.access_token, {
+  /** Sends one template and keeps Meta's message id, so delivery reports can say what became of it. */
+  async function sendTemplate(settings, template, to, values, track = {}) {
+    const result = await graph(`${encodeURIComponent(settings.phone_number_id)}/messages`, settings.access_token, {
       messaging_product: 'whatsapp',
       to,
       type: 'template',
@@ -461,6 +588,13 @@ export function createWhatsAppReviews({
           : [{ type: 'body', parameters: values.map((value) => ({ type: 'text', text: String(value ?? '').slice(0, 300) || '-' })) }],
       },
     });
+    const id = String(result?.messages?.[0]?.id || '').slice(0, 200);
+    if (id) {
+      const now = stamp();
+      db.prepare(`INSERT OR IGNORE INTO whatsapp_messages(id,purpose,ref_id,template_name,phone,status,created_at,updated_at)
+        VALUES(?,?,?,?,?,'accepted',?,?)`).run(id, track.purpose || template.purpose || '', track.refId || '', template.name || '', to, now, now);
+    }
+    return result;
   }
 
   /** True when verification codes can go out on WhatsApp: the number is on and Meta approved the code template. */
@@ -476,7 +610,7 @@ export function createWhatsAppReviews({
     failIf(!settings?.enabled || !template, 409, 'إرسال رموز التحقق عبر واتساب غير متاح حاليًا. استخدم البريد الإلكتروني.', 'whatsapp_codes_unavailable');
     const to = whatsappNumber(phone);
     failIf(!to, 400, 'أدخل رقم هاتف صحيحًا.', 'invalid_phone');
-    await sendTemplate(settings, template, to, [code]);
+    await sendTemplate(settings, template, to, [code], { purpose: 'otp' });
     return { sent: true };
   }
 
@@ -486,7 +620,7 @@ export function createWhatsAppReviews({
     failIf(!template, 404, 'القالب غير موجود.', 'not_found');
     const to = whatsappNumber(phone);
     failIf(!to, 400, 'أدخل رقم هاتف صحيحًا للتجربة.', 'invalid_phone');
-    await sendTemplate(settings, template, to, TEMPLATE_PURPOSES[template.purpose].sample);
+    await sendTemplate(settings, template, to, TEMPLATE_PURPOSES[template.purpose].sample, { purpose: 'test' });
     audit(db, actorId, `إرسال رسالة واتساب تجريبية (${template.name})`);
     return { ok: true };
   }
@@ -594,7 +728,7 @@ export function createWhatsAppReviews({
       if (!record.run(item.id, item.kind, usable && to ? 'whatsapp' : 'email', 'sent', '', stamp()).changes) continue;
       try {
         if (usable && to) {
-          await sendTemplate(whatsapp, usable, to, [item.customer_name || 'عميلنا', item.item_name, link]);
+          await sendTemplate(whatsapp, usable, to, [item.customer_name || 'عميلنا', item.item_name, link], { purpose: 'review', refId: `${item.kind}:${item.id}` });
         } else if (sendEmail && item.email && !/\.(local|invalid)$/.test(item.email)) {
           await sendEmail({
             to: item.email,
@@ -620,7 +754,7 @@ export function createWhatsAppReviews({
       VALUES(?,?,?,?,?,?,?,?,?)`).run(purpose, refId, userId, template.id, to, to ? 'sent' : 'skipped', to ? '' : 'no phone', now, now);
     if (!claimed.changes || !to) return;
     try {
-      await sendTemplate(settings, template, to, values);
+      await sendTemplate(settings, template, to, values, { purpose, refId });
     } catch (error) {
       db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose=? AND ref_id=?")
         .run(String(error.code || error.message).slice(0, 200), stamp(), purpose, refId);
@@ -682,7 +816,7 @@ export function createWhatsAppReviews({
       // Claimed before sending, so a restart never sends the same offer twice.
       if (!mark('sent').changes) continue;
       try {
-        await sendTemplate(settings, { name: item.template_name, language: item.language }, item.phone, [item.name || 'عميلنا']);
+        await sendTemplate(settings, { name: item.template_name, language: item.language }, item.phone, [item.name || 'عميلنا'], { purpose: item.purpose, refId: item.ref_id });
       } catch (error) {
         db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose=? AND ref_id=?")
           .run(String(error.code || error.message).slice(0, 200), stamp(), item.purpose, item.ref_id);
@@ -733,6 +867,7 @@ export function createWhatsAppReviews({
       return { status: 200, body: await sendTest(body.phone, body.template_id, user.id) };
     }
     if (pathname === '/api/admin/whatsapp/templates/sync' && method === 'POST') return { status: 200, body: await syncTemplates() };
+    if (pathname === '/api/admin/whatsapp/webhook' && method === 'PUT') return { status: 200, body: saveWebhook(await readBody(), user.id) };
     if (pathname === '/api/admin/whatsapp/templates' && method === 'POST') {
       return { status: 201, body: { template: saveTemplate(null, await readBody(), user.id) } };
     }
@@ -749,5 +884,5 @@ export function createWhatsAppReviews({
     return null;
   }
 
-  return { handle, run, status, optedIn, codesReady, sendCode };
+  return { handle, run, status, optedIn, codesReady, sendCode, webhook, webhookChallenge };
 }

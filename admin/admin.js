@@ -1985,6 +1985,7 @@ function whatsapp() {
     <td>${h(b.sent)}${b.queued ? `<small>بانتظار الإرسال: ${h(b.queued)}</small>` : ''}${b.failed ? `<small>تعذر: ${h(b.failed)}</small>` : ''}${b.skipped ? `<small>لم تُرسل (ألغى الموافقة أو أُوقف حسابه): ${h(b.skipped)}</small>` : ''}</td></tr>`);
   return `${head('واتساب والقوالب', w.connected && w.waba_id ? btn('تحديث حالة القوالب من Meta', 'whatsapp-sync') : '')}
     ${panel('ربط الرقم', connection)}
+    ${w.connected ? panel('تقارير التسليم', whatsappDeliveryPanel(w)) : ''}
     <p class="list-note"><span>كل رسالة تبدأ بها المنصة تحتاج قالبًا تعتمده Meta. عدّل النص هنا ثم اضغط «إرسال لاعتماد Meta»، وبعد الموافقة (عادة من دقائق إلى يوم) اضغط «تحديث حالة القوالب». تُرسل الرسائل من 10 صباحًا حتى 9 مساءً بتوقيت عُمان فقط.</span></p>
     ${panel('الرسائل التلقائية', `<div class="template-grid">${automatic}</div>`)}
     ${panel('الإعلانات والعروض (تسويقية)', `<p class="list-note"><span>تُرسل لمجموعة (العملاء، أصحاب القاعات، مقدمو الخدمات، الجميع) أو لحسابات تختارها بالاسم، وتصل فقط لمن فعّل «استلام العروض عبر واتساب» من إعدادات حسابه، كما تشترط Meta. الموافقون الآن: العملاء ${h(audiences.customers ?? 0)} · الملاك ${h(audiences.owners ?? 0)} · مقدمو الخدمات ${h(audiences.providers ?? 0)}.</span></p>
@@ -2001,6 +2002,52 @@ function whatsapp() {
       <li>اضغط «ربط رقم واتساب» وأدخل معرّف الرقم (Phone number ID) ومعرّف حساب واتساب للأعمال (WhatsApp Business Account ID) والرمز. تجدها كلها في صفحة API Setup.</li>
       <li>أرسل القوالب للاعتماد من هذه الصفحة، وبعد اعتمادها جرّب كل قالب برسالة لرقمك ثم شغّل الإرسال التلقائي.</li></ol>
       <p class="list-note"><span>يُحفظ الرمز مشفرًا على الخادم ولا يظهر مرة أخرى في اللوحة.</span></p>`)}`;
+}
+
+const MESSAGE_STATUS = {
+  accepted: ['قبلتها Meta', ''], sent: ['أُرسلت', ''], delivered: ['سُلِّمت', 'ok'], read: ['قُرئت', 'ok'], failed: ['فشلت', 'bad'],
+};
+const MESSAGE_PURPOSE = { otp: 'رمز تحقق', test: 'تجربة', review: 'طلب تقييم', thanks: 'شكر', booking_reminder: 'تذكير بالموعد',
+  renewal_reminder: 'تذكير تجديد', promotion: 'عرض', notice: 'إشعار' };
+
+/** Whether Meta reports back, what became of the last messages, and why any failed. */
+function whatsappDeliveryPanel(w) {
+  const hook = w.webhook || {};
+  const counts = Object.fromEntries((w.delivery || []).map((item) => [item.status, item.count]));
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const setup = hook.configured
+    ? `<p>${hook.last_event_at ? pill('يستقبل التقارير', 'ok') : pill('بانتظار أول تقرير من Meta', 'warn')}
+        ${hook.last_event_at ? `<small>آخر تقرير: ${h(String(hook.last_event_at).slice(0, 16).replace('T', ' '))}</small>` : '<small>أكمل الخطوة في Meta بالرابط ورمز التحقق أدناه، ثم أرسل رسالة تجريبية.</small>'}</p>`
+    : `<p>${pill('غير مفعّلة', 'warn')} <small>بدونها لا تعرف المنصة هل وصلت الرسالة أم امتنعت Meta عن تسليمها.</small></p>`;
+  const rows = (w.messages || []).map((m) => {
+    const [label, tone] = MESSAGE_STATUS[m.status] || [m.status, ''];
+    return `<tr><td>${h(String(m.created_at).slice(0, 16).replace('T', ' '))}</td><td>${h(MESSAGE_PURPOSE[m.purpose] || m.purpose || '—')}<small><bdi>${h(m.template_name)}</bdi></small></td>
+      <td><bdi>${h(m.phone)}</bdi></td><td>${pill(label, tone)}</td><td style="white-space:normal"><small>${h(m.error_detail || '')}${m.error_code ? ` <bdi>(${h(m.error_code)})</bdi>` : ''}</small></td></tr>`;
+  });
+  return `${setup}
+    <div class="table-wrap"><table><tbody>
+      <tr><th>رابط Webhook (Callback URL)</th><td><bdi>${h(hook.url || '')}</bdi></td></tr>
+      <tr><th>رمز التحقق (Verify token)</th><td>${hook.verify_token ? `<bdi>${h(hook.verify_token)}</bdi>` : '<small>يظهر بعد حفظ الرمز السري</small>'}</td></tr></tbody></table></div>
+    <p>${btn(hook.configured ? 'تغيير الرمز السري للتطبيق' : 'تفعيل تقارير التسليم', 'whatsapp-webhook', {}, hook.configured ? '' : 'primary')}</p>
+    <ol class="steps">
+      <li>في developers.facebook.com افتح تطبيقك ← الإعدادات ← الإعدادات الأساسية، وانسخ «الرمز السري للتطبيق» (App secret) وألصقه بالزر أعلاه.</li>
+      <li>افتح WhatsApp ← الإعداد (Configuration) ← Webhook ← تعديل، وألصق الرابط ورمز التحقق أعلاه، ثم «تحقق وحفظ».</li>
+      <li>في حقول Webhook نفسها اضغط «اشتراك» (Subscribe) بجانب <bdi>messages</bdi>.</li></ol>
+    ${total ? `<p class="list-note"><span>آخر 30 يومًا: ${h(String(total))} رسالة · سُلِّمت أو قُرئت ${h(String((counts.delivered || 0) + (counts.read || 0)))} · فشلت ${h(String(counts.failed || 0))} · بلا تقرير بعد ${h(String((counts.accepted || 0) + (counts.sent || 0)))}</span></p>` : ''}
+    ${rows.length ? table(['الوقت', 'الرسالة', 'إلى', 'الحالة', 'سبب الفشل'], rows) : '<p><small>لا توجد رسائل مسجلة بعد.</small></p>'}`;
+}
+
+function whatsappWebhookDialog() {
+  openDialog({
+    title: 'تقارير تسليم واتساب',
+    body: `${field({ name: 'app_secret', label: 'الرمز السري للتطبيق (App secret)', type: 'password', required: true })}
+      <p class="list-note"><span>يُحفظ مشفرًا على الخادم، وتستخدمه المنصة للتأكد أن التقارير مرسلة من Meta فعلًا.</span></p>`,
+    onOpen: (form) => form.querySelector('input[name="app_secret"]')?.setAttribute('dir', 'ltr'),
+    onSubmit: async (form) => {
+      await api('/api/admin/whatsapp/webhook', { method: 'PUT', body: { app_secret: String(form.get('app_secret') || '').trim() } });
+      toast('حُفظ. أكمل الخطوتين في Meta بالرابط ورمز التحقق.');
+    },
+  });
 }
 
 function whatsappDialog() {
@@ -4285,6 +4332,7 @@ const handlers = {
   'stop-package-order': ({ id }) => simpleDialog('إيقاف الباقة', [{ name: 'reason', label: 'السبب (يصل للمالك)', required: true }],
     (v) => post(`/api/admin/package-orders/${id}/stop`, { reason: v.reason }), 'إيقاف'),
   'whatsapp-connect': () => whatsappDialog(),
+  'whatsapp-webhook': () => whatsappWebhookDialog(),
   'whatsapp-toggle': ({ enable }) => act(() => api('/api/admin/whatsapp/enabled', { method: 'PUT', body: { enabled: enable === '1' } }), 'تم التحديث.'),
   'whatsapp-test': ({ id }) => simpleDialog('رسالة واتساب تجريبية', [{ name: 'phone', label: 'رقم هاتفك (مثال: 91234567)', required: true }],
     (v) => post('/api/admin/whatsapp/test', { phone: v.phone, template_id: id || 'review' }), 'إرسال'),

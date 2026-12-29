@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { approveWaitingServices } from './approve-services.js';
@@ -395,7 +396,7 @@ function fakeGraph() {
       return reply(200, { id: `tpl-${created.name}`, status: 'PENDING', category: created.category });
     }
     if (method === 'GET') return reply(200, { display_phone_number: '+968 7170 0000', verified_name: 'Ons', id: '1234567890' });
-    return reply(200, { messages: [{ id: 'wamid.test' }] });
+    return reply(200, { messages: [{ id: `wamid.test-${requests.length}` }] });
   };
   // Templates Meta knows, by name: the review request was approved in WhatsApp Manager beforehand.
   const templates = new Map([['ons_review_request', 'APPROVED']]);
@@ -461,6 +462,60 @@ test('only the admin connects WhatsApp, and customers get one review request the
   assert.ok(emails.some((message) => message.to === 'customer@example.test' && message.text.includes(`review=${bookingId}`)));
 
   assert.equal((await f.admin('/api/admin/whatsapp', undefined, 'DELETE')).body.connected, false);
+});
+
+test('Meta reports delivery to a signed webhook, and a failed message says why', async (t) => {
+  const graph = fakeGraph();
+  const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl });
+  const secret = '0123456789abcdef0123456789abcdef';
+  assert.equal((await f.admin('/api/admin/whatsapp/webhook', { app_secret: secret }, 'PUT')).body.code, 'whatsapp_not_connected');
+  await f.admin('/api/admin/whatsapp', { phone_number_id: '1234567890', waba_id: '9876543210', access_token: 'EAAG-test-token-1234567890' }, 'PUT');
+  assert.equal((await f.admin('/api/admin/whatsapp/webhook', { app_secret: 'short' }, 'PUT')).body.code, 'invalid_app_secret');
+  assert.equal((await f.owner.request('/api/admin/whatsapp/webhook', { app_secret: secret }, 'PUT')).status, 403);
+  const saved = await f.admin('/api/admin/whatsapp/webhook', { app_secret: secret }, 'PUT');
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const hook = saved.body.webhook;
+  assert.equal(hook.configured, true);
+  assert.match(hook.url, /\/api\/whatsapp\/webhook$/);
+  assert.equal(JSON.stringify(saved.body).includes(secret), false);
+  assert.equal(f.app.db.prepare('SELECT ciphertext FROM whatsapp_settings').get().ciphertext.includes(secret), false);
+  // Saving the number again keeps the secret and the token Meta was given.
+  await f.admin('/api/admin/whatsapp', { phone_number_id: '1234567890', waba_id: '9876543210', access_token: '' }, 'PUT');
+  assert.equal((await f.admin('/api/admin/whatsapp')).body.webhook.verify_token, hook.verify_token);
+
+  const challenge = (token) => fetch(`${f.baseUrl}/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(token)}&hub.challenge=4242`);
+  const good = await challenge(hook.verify_token);
+  assert.equal(good.status, 200);
+  assert.equal(await good.text(), '4242');
+  assert.equal((await challenge('wrong-token')).status, 403);
+
+  assert.equal((await f.admin('/api/admin/whatsapp/test', { phone: '91234567' })).status, 200);
+  const sent = f.app.db.prepare("SELECT * FROM whatsapp_messages WHERE purpose='test'").get();
+  assert.equal(sent.status, 'accepted');
+  const report = (status, extra = {}) => JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages',
+    value: { statuses: [{ id: sent.id, status, recipient_id: '96891234567', ...extra }] } }] }] });
+  const post = (raw, key = secret) => fetch(`${f.baseUrl}/api/whatsapp/webhook`, { method: 'POST', body: raw,
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', key).update(raw).digest('hex')}` } });
+  assert.equal((await post(report('delivered'), 'ffffffffffffffffffffffffffffffff')).status, 401);
+  assert.equal(f.app.db.prepare('SELECT status FROM whatsapp_messages WHERE id=?').get(sent.id).status, 'accepted');
+  assert.equal((await post(report('delivered'))).status, 200);
+  assert.equal(f.app.db.prepare('SELECT status FROM whatsapp_messages WHERE id=?').get(sent.id).status, 'delivered');
+  // A late "sent" never moves a delivered message back.
+  await post(report('sent'));
+  assert.equal(f.app.db.prepare('SELECT status FROM whatsapp_messages WHERE id=?').get(sent.id).status, 'delivered');
+
+  f.app.db.prepare("UPDATE whatsapp_messages SET status='sent' WHERE id=?").run(sent.id);
+  await post(report('failed', { errors: [{ code: 131049, title: 'This message was not delivered to maintain healthy ecosystem engagement.' }] }));
+  const failed = f.app.db.prepare('SELECT * FROM whatsapp_messages WHERE id=?').get(sent.id);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.error_code, '131049');
+  assert.ok(failed.error_detail.length > 0 && !failed.error_detail.includes('ecosystem'));
+  const shown = (await f.admin('/api/admin/whatsapp')).body;
+  assert.ok(shown.webhook.last_event_at);
+  const listed = shown.messages.find((item) => item.status === 'failed');
+  assert.equal(listed.error_code, '131049');
+  assert.equal(listed.phone.includes('91234567'), false);
+  assert.match(listed.phone, /4567$/);
 });
 
 test('owners renew a package in its last days, are reminded before it ends, and a yearly registration fee is renewed', async (t) => {

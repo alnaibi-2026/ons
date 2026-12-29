@@ -2476,6 +2476,18 @@ export async function createRiwaqApp({
       return jsonResponse(res, accepted ? 200 : 401, accepted ? { ok: true } : { error: 'invalid signature', code: 'invalid_signature' });
     }
 
+    // Meta's WhatsApp delivery reports: a one-time check of our verify token, then signed reports of each message.
+    if (pathname === '/api/whatsapp/webhook' && method === 'GET') {
+      const challenge = whatsapp.webhookChallenge(url.searchParams);
+      res.writeHead(challenge === null ? 403 : 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(challenge ?? 'forbidden');
+    }
+    if (pathname === '/api/whatsapp/webhook' && method === 'POST') {
+      const raw = await readRawBody(req, 512 * 1024);
+      const accepted = whatsapp.webhook(raw, req.headers);
+      return jsonResponse(res, accepted ? 200 : 401, accepted ? { ok: true } : { error: 'invalid signature', code: 'invalid_signature' });
+    }
+
     if (method === 'GET' && pathname === '/api/public-config') {
       return jsonResponse(res, 200, {
         firebasePush: firebase.enabled,
