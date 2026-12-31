@@ -10,6 +10,7 @@ import 'api.dart';
 import 'app_state.dart';
 import 'booking_actions.dart';
 import 'customer_screens.dart';
+import 'event_planner.dart';
 import 'format.dart';
 import 'provider_extras.dart';
 import 'service_directory.dart';
@@ -457,6 +458,14 @@ class OwnerVenuesTab extends StatelessWidget {
                                 success: enabled ? 'شُغّل التأكيد الفوري: تُقبل الطلبات الجديدة مباشرة.' : 'أُوقف التأكيد الفوري: ستراجع الطلبات بنفسك.',
                               ),
                             ),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VenueVideosPage(state: state, venueId: text(venue['id'])))),
+                              icon: const Icon(Icons.videocam_outlined),
+                              label: Text('${tr('فيديوهات القاعة')} (${listOf(venue['videos']).length})'),
+                            ),
+                          ),
                           const SectionTitle('الأيام المغلقة'),
                           BlockedDates(
                             state: state,

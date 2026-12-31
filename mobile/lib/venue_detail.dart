@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'customer_screens.dart';
+import 'event_planner.dart';
 import 'format.dart';
 import 'review_aspects.dart';
 import 'owner_pages.dart' show intlMonth;
@@ -84,6 +85,7 @@ class VenueDetailPage extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 100),
             children: [
               PhotoGallery(api: state.api, images: images),
+              VenueVideosStrip(state: state, venue: venue),
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -141,7 +143,11 @@ class VenueDetailPage extends StatelessWidget {
                       ),
                   const Text('السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.', style: TextStyle(color: muted, fontSize: 12)),
                   const SectionTitle('التقويم والتوفر'),
-                  _AvailabilityCalendar(api: state.api, venueId: text(venue['id'])),
+                  _AvailabilityCalendar(
+                api: state.api,
+                venueId: text(venue['id']),
+                onTakenDay: own || state.role != 'customer' ? null : (date) => joinWaitlist(context, state, text(venue['id']), date),
+              ),
                   const SectionTitle('خيارات الدفع والتأمين'),
                   _Block(children: [
                     Wrap(spacing: 6, runSpacing: 6, children: [
@@ -516,10 +522,13 @@ class _PhotoViewerState extends State<_PhotoViewer> {
 
 /// The venue's availability for a month: booked or closed days in red, open days in green.
 class _AvailabilityCalendar extends StatefulWidget {
-  const _AvailabilityCalendar({required this.api, required this.venueId});
+  const _AvailabilityCalendar({required this.api, required this.venueId, this.onTakenDay});
 
   final OnsApi api;
   final String venueId;
+
+  /// Called with a taken future day, to offer the waiting list.
+  final ValueChanged<String>? onTakenDay;
 
   @override
   State<_AvailabilityCalendar> createState() => _AvailabilityCalendarState();
@@ -608,7 +617,7 @@ class _AvailabilityCalendarState extends State<_AvailabilityCalendar> {
                         : past
                             ? muted
                             : good;
-                    return Container(
+                    final cell = Container(
                       margin: const EdgeInsets.all(2),
                       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(8)),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -622,11 +631,14 @@ class _AvailabilityCalendarState extends State<_AvailabilityCalendar> {
                             style: TextStyle(color: ink, fontSize: 9)),
                       ]),
                     );
+                    final onTaken = widget.onTakenDay;
+                    return booked && !past && onTaken != null ? InkWell(onTap: () => onTaken(date), borderRadius: BorderRadius.circular(8), child: cell) : cell;
                   }),
               ],
             ),
             const SizedBox(height: 6),
-            const Text('الأيام المتاحة للحجز مميزة باللون الأخضر.', style: TextStyle(color: muted, fontSize: 12)),
+            Text('${tr('الأيام المتاحة للحجز مميزة باللون الأخضر.')}${widget.onTakenDay == null ? '' : ' ${tr('اضغط على يوم محجوز لننبهك إذا توفر.')}'}',
+                style: const TextStyle(color: muted, fontSize: 12)),
           ],
         ]),
       ),

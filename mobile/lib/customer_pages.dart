@@ -8,6 +8,7 @@ import 'app_state.dart';
 import 'booking_actions.dart';
 import 'content_pages.dart';
 import 'customer_screens.dart';
+import 'event_planner.dart';
 import 'format.dart';
 import 'help_pages.dart';
 import 'legal_screen.dart';
@@ -379,6 +380,7 @@ class MyBookingsTab extends StatelessWidget {
           const SizedBox(width: 8),
           _Metric('مناسبات قادمة', '${upcoming.length}', color: good),
         ]),
+        WaitlistSection(state: state),
         const SectionTitle('المناسبة القادمة'),
         Card(
           child: ListTile(

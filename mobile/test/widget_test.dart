@@ -786,6 +786,61 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('the event page shows the countdown, the package, the checklist and the invitation', (tester) async {
+    tester.view.physicalSize = const Size(900, 4000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final data = bootstrap('customer');
+    final sent = <String>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        if (request.url.path.startsWith('/api/customer/events/RW-0001')) {
+          if (request.method != 'GET') sent.add('${request.method} ${request.url.path} ${request.body}');
+          final done = sent.any((line) => line.contains('"done":true'));
+          return json({
+            'booking': {'id': 'RW-0001', 'venue': 'قاعة اللؤلؤة', 'date': '2099-01-10', 'start': '17:00', 'end': '23:00', 'status': 'confirmed', 'total': 345, 'currency': 'OMR'},
+            'services': [],
+            'plan': [
+              {'id': 'p1', 'service_name': 'ضيافة فاخرة', 'provider_name': 'مطبخ', 'price': 80, 'status': 'held', 'reason': ''},
+            ],
+            'tasks': [
+              {'id': 't1', 'title': 'إرسال الدعوات', 'due_date': '2098-12-20', 'done': done},
+            ],
+            'themes': {'classic': 'كلاسيكي'},
+            'invitation': {
+              'id': 'i1', 'title': 'حفل الزفاف', 'hosts': 'عائلة', 'theme': 'classic', 'door_link': 'https://example.test/door/access/i1/k',
+              'totals': {'guests': 1, 'seats': 2, 'yes': 1, 'no': 0, 'pending': 0, 'attending': 2, 'checked_in': 0},
+              'guests': [
+                {'id': 'g1', 'name': 'مريم', 'phone': '+96890000000', 'seats': 2, 'response': 'yes', 'attending': 2, 'checked_in_at': null, 'link': 'https://example.test/invite/abc'},
+              ],
+            },
+          });
+        }
+        return request.url.path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    await tester.runAsync(() async {
+      await state.start();
+      await state.signedIn({'user': data['user']});
+      state.setLanguage('ar');
+    });
+    await tester.pumpWidget(MaterialApp(home: CustomerEventPage(state: state, bookingId: 'RW-0001')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text('باقي على مناسبتك'), findsOneWidget);
+    expect(find.text('ضيافة فاخرة'), findsOneWidget);
+    expect(find.text('بانتظار موافقة القاعة'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    expect(sent.single, contains('PATCH /api/customer/events/RW-0001/tasks/t1 {"done":true}'));
+    expect(find.text('مريم'), findsOneWidget);
+    expect(find.text('حفل الزفاف'), findsOneWidget);
+    expect(find.text('واتساب'), findsOneWidget);
+    state.dispose();
+  });
   testWidgets('a customer opens their event and sees the linked services', (tester) async {
     final data = bootstrap('customer');
     final state = AppState(OnsApi(

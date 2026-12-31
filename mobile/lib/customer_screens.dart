@@ -8,6 +8,7 @@ import 'booking_actions.dart';
 import 'content_pages.dart';
 import 'customer_pages.dart';
 import 'venue_detail.dart';
+import 'event_planner.dart';
 import 'format.dart';
 import 'map_view.dart';
 import 'service_directory.dart';
@@ -581,6 +582,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
   String _availability = '';
   bool _available = false;
   bool _busy = false;
+  List<String> _services = const [];
 
   Map<String, dynamic> get venue => widget.venue;
   Map<String, dynamic>? get _market => listOf(widget.state.data['markets']).where((market) => market['code'] == venue['market_code']).firstOrNull;
@@ -655,12 +657,14 @@ class _BookVenuePageState extends State<BookVenuePage> {
         'cancellation_policy': venue['cancellation_policy'],
         'cancellation_days': venue['cancellation_days'],
         'cancellation_allowed': venue['cancellation_allowed'],
+        if (_services.isNotEmpty) 'services': _services,
       });
       await widget.state.reload();
       if (!mounted) return;
       final booking = result['booking'] as Map? ?? {};
       widget.state.onMessage?.call(
-          booking['status'] == 'awaiting_payment' ? 'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع من حجوزاتي.' : 'أُرسل طلبك. انتظر موافقة صاحب القاعة قبل الدفع.');
+          '${tr(booking['status'] == 'awaiting_payment' ? 'قُبل الطلب تلقائيًا ويمكنك إتمام الدفع من حجوزاتي.' : 'أُرسل طلبك. انتظر موافقة صاحب القاعة قبل الدفع.')}'
+          '${_services.isEmpty ? '' : ' ${tr('تُرسل الخدمات المختارة لمقدميها بعد موافقة القاعة.')}'}');
       Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (failure) {
       if (mounted) showMessage(context, '$failure', error: true);
@@ -703,6 +707,19 @@ class _BookVenuePageState extends State<BookVenuePage> {
               padding: const EdgeInsets.only(top: 6),
               child: Text(_availability, style: TextStyle(color: _available ? good : muted)),
             ),
+          if (_date != null && !_available && _availability.contains('غير متاحة'))
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: () => joinWaitlist(context, widget.state, text(venue['id']), isoDate(_date!)),
+                icon: const Icon(Icons.notifications_active_outlined),
+                label: const Text('أبلغني إذا توفر هذا اليوم'),
+              ),
+            ),
+          if (_date != null && _available) ...[
+            const SizedBox(height: 12),
+            EventServicesPicker(state: widget.state, date: isoDate(_date!), onChanged: (ids) => setState(() => _services = ids)),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _guests,

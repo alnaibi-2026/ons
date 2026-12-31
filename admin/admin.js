@@ -1307,6 +1307,9 @@ function venues() {
   return `${head('القاعات', '<div class="account-export-actions"><button class="btn" type="button" data-action="export-venues-excel">تصدير Excel</button><button class="btn" type="button" data-action="export-venues-pdf">تصدير PDF</button><button class="btn primary" type="button" data-action="new-venue">إضافة قاعة</button></div>')}
     ${chips([['', `الكل (${d.venues.length})`], ...Object.entries(VENUE_STATUS).map(([k, [label]]) => [k, `${label} (${d.venues.filter((v) => v.status === k).length})`])], filter, 'filter-venues')}
     ${searchBox('venueSearch', 'البحث في القاعات', 'اسم القاعة أو المدينة أو المالك')}
+    ${(d.pendingVideos || []).length ? panel(`فيديوهات قاعات بانتظار المراجعة (${d.pendingVideos.length})`, table(['القاعة', 'الفيديو', 'الحجم', ''], d.pendingVideos.map((item) =>
+      `<tr><td>${h(item.venue)}</td><td><video src="${h(item.path)}" controls preload="metadata" style="width:200px;max-height:130px;border-radius:6px;background:#000"></video><small>${h(item.name)}</small></td>
+       <td>${h((item.size / 1048576).toFixed(1))} م.ب</td><td class="actions">${btn('اعتماد', 'approve-venue-video', { id: item.id }, 'primary')}${btn('رفض', 'reject-venue-video', { id: item.id }, 'danger')}</td></tr>`))) : ''}
     ${panel('', table(['القاعة', 'المالك', 'السعة', 'السعر', 'العمولة', 'الحالة', ''], rows, 'لا توجد نتائج مطابقة.') + list.pager)}`;
 }
 
@@ -4236,6 +4239,8 @@ const handlers = {
       onOpen: bindVehicleFields,
     });
   },
+  'approve-venue-video': ({ id }) => act(() => post(`/api/admin/venue-videos/${id}/approve`), 'اعتُمد الفيديو ويظهر الآن للعملاء.'),
+  'reject-venue-video': ({ id }) => askReason('رفض فيديو القاعة', 'سبب الرفض، يصل لصاحب القاعة', `/api/admin/venue-videos/${id}/reject`),
   'approve-provider-portfolio': ({ id }) => act(() => post(`/api/admin/provider-portfolio/${id}/approve`), 'تم اعتماد صورة أعمال المقدم.'),
   'reject-provider-portfolio': ({ id }) => askReason('رفض صورة أعمال', 'سبب الرفض', `/api/admin/provider-portfolio/${id}/reject`),
   'review-service': ({ id }) => serviceReviewDialog(id),

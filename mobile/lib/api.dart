@@ -122,6 +122,33 @@ class OnsApi {
     } catch (_) {
       throw ApiError('تعذر الاتصال بالخادم. تحقق من الإنترنت وأعد المحاولة.');
     }
+    return _read(response);
+  }
+
+  /// Sends a file as the raw request body (a video), streamed from disk rather than held in memory.
+  Future<Map<String, dynamic>> upload(String path, Stream<List<int>> bytes, int length, String contentType) async {
+    final request = http.StreamedRequest('POST', Uri.parse('$baseUrl$path'));
+    request.headers['Accept'] = 'application/json';
+    request.headers['X-Ons-Client'] = 'mobile';
+    request.headers['Content-Type'] = contentType;
+    if (_cookies.isNotEmpty) {
+      request.headers['Cookie'] = _cookies.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
+    }
+    if (_csrf.isNotEmpty) request.headers['X-CSRF-Token'] = _csrf;
+    request.contentLength = length;
+    bytes.listen(request.sink.add, onDone: request.sink.close, onError: request.sink.addError, cancelOnError: true);
+    http.Response response;
+    try {
+      response = await http.Response.fromStream(await _client.send(request).timeout(const Duration(minutes: 10)));
+    } on TimeoutException {
+      throw ApiError('انتهت مهلة رفع الملف. تحقق من الإنترنت وأعد المحاولة.');
+    } catch (_) {
+      throw ApiError('تعذر رفع الملف. تحقق من الإنترنت وأعد المحاولة.');
+    }
+    return _read(response);
+  }
+
+  Future<Map<String, dynamic>> _read(http.Response response) async {
     await _storeCookies(response.headers['set-cookie']);
     Map<String, dynamic> data = {};
     if (response.body.isNotEmpty) {

@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'customer_screens.dart';
+import 'event_planner.dart';
 import 'format.dart';
 import 'widgets.dart';
 
@@ -22,6 +23,7 @@ class CustomerEventPage extends StatefulWidget {
 class _CustomerEventPageState extends State<CustomerEventPage> {
   Map<String, dynamic>? _booking;
   List<Map<String, dynamic>> _services = const [];
+  Map<String, dynamic> _extras = const {};
   String _error = '';
   bool _loading = true;
 
@@ -42,6 +44,7 @@ class _CustomerEventPageState extends State<CustomerEventPage> {
       setState(() {
         _booking = Map<String, dynamic>.from(result['booking'] as Map? ?? {});
         _services = listOf(result['services']);
+        _extras = result;
         _loading = false;
       });
     } on ApiError catch (failure) {
@@ -137,6 +140,12 @@ class _CustomerEventPageState extends State<CustomerEventPage> {
                           ]),
                         ),
                       ),
+                    EventExtras(
+                      state: widget.state,
+                      booking: booking,
+                      extras: _extras,
+                      onUpdate: (result) => setState(() => _extras = {..._extras, ...result}),
+                    ),
                   ]),
                 ),
     );

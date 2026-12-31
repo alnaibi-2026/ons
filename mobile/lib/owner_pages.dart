@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'customer_pages.dart';
+import 'event_planner.dart';
 import 'format.dart';
 import 'review_aspects.dart';
 import 'widgets.dart';
@@ -129,7 +130,14 @@ class _OwnerDashboardTabState extends State<OwnerDashboardTab> {
           eyebrow: 'مساحة صاحب القاعة',
           title: 'أهلًا، ${text(state.user?['name'])} 👋',
           detail: 'طلباتك وقاعاتك مرتبطة بحسابك مباشرة.',
-          actions: [OutlinedButton.icon(onPressed: () => widget.go('owner-calendar'), icon: const Icon(Icons.calendar_month), label: const Text('عرض التقويم'))],
+          actions: [
+            OutlinedButton.icon(onPressed: () => widget.go('owner-calendar'), icon: const Icon(Icons.calendar_month), label: const Text('عرض التقويم')),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OwnerInsightsPage(state: state))),
+              icon: const Icon(Icons.insights),
+              label: const Text('الإحصاءات والأسعار'),
+            ),
+          ],
         ),
         Card(
           child: Padding(
