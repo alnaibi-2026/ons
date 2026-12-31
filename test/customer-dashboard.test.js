@@ -203,30 +203,25 @@ test('dialog errors show once and disappear after the notification timeout', asy
   assert.equal(notifications.length, 0);
 });
 
-test('login page offers email, and the phone only when the administrator allows it, without Google or Apple', async () => {
+test('sign-in is one box for a phone number or an email with a password, without Google or Apple', async () => {
   const context = await customerApp();
   context.location = { hostname: 'localhost', protocol: 'http:' };
   context.localStorage = { getItem: () => 'ar' };
   context.window.onsI18n.getLanguage = () => 'ar';
   const elements = {};
   context.document.getElementById = (id) => elements[id] ||= { innerHTML: '', textContent: '', value: '' };
-  vm.runInContext(`
-    state.authMode = 'login';
-    state.authMethod = 'email';
-    state.phoneLoginEnabled = true;
-  `, context);
-
+  vm.runInContext(`state.authMode = 'login'; state.phoneLoginEnabled = true;`, context);
   vm.runInContext('renderAuth()', context);
   let html = elements['page-content'].innerHTML;
-  assert.match(html, /data-auth-method="email"/);
-  assert.match(html, /data-auth-method="phone"/);
-  vm.runInContext(`state.authMethod = 'phone'; renderAuth();`, context);
-  assert.match(elements['page-content'].innerHTML, /name="phone"[^>]*required/);
-  assert.match(elements['page-content'].innerHTML, /اتركها فارغة ليصلك رمز على واتساب/);
+  assert.doesNotMatch(html, /data-auth-method=/, 'no choice of method');
+  assert.match(html, /رقم الهاتف أو البريد الإلكتروني/);
+  assert.match(html, /name="password"[^>]*required/);
+  assert.doesNotMatch(html, /اتركها فارغة ليصلك رمز على واتساب/);
+  assert.match(html, /نسيت كلمة المرور/);
   vm.runInContext(`state.phoneLoginEnabled = false; renderAuth();`, context);
   html = elements['page-content'].innerHTML;
-  assert.doesNotMatch(html, /data-auth-method="phone"|name="phone"/);
-  assert.match(html, /name="email"/);
+  assert.doesNotMatch(html, /name="phone"|رقم الهاتف أو البريد/);
+  assert.match(html, /name="email"[^>]*type="email"/);
   // Sign-in needs no account type: users enter with their main role and switch roles in Settings.
   assert.doesNotMatch(html, /login-account-role|نوع الحساب/);
   assert.match(html, /الدخول كضيف/);
@@ -296,35 +291,27 @@ test('guest account-only actions explain their limitation without a registration
   assert.match(vm.runInContext('renderCustomerBookings()', context), /لا توجد حجوزات في وضع الضيف/);
 });
 
-test('email registration requires a phone number field', async () => {
+test('sign-up asks for the phone number and an email, with no account type', async () => {
   const context = await customerApp();
   context.location = { hostname: 'localhost', protocol: 'http:' };
   context.localStorage = { getItem: () => 'ar' };
   context.window.onsI18n.getLanguage = () => 'ar';
   const elements = {};
   context.document.getElementById = (id) => elements[id] ||= { innerHTML: '', textContent: '', value: '' };
-  vm.runInContext(`
-    state.authMode = 'register';
-    state.authMethod = 'email';
-  `, context);
-
+  vm.runInContext(`state.authMode = 'register'; state.phoneLoginEnabled = true;`, context);
   vm.runInContext('renderAuth()', context);
-  const html = elements['page-content'].innerHTML;
-  assert.match(html, /name="email"/);
-  assert.match(html, /name="phone"/);
-  assert.match(html, /رقم الهاتف/);
-  assert.match(html, /رقم IBAN \(اختياري\)/);
-  assert.match(html, /name="country"/);
-  assert.match(html, /name="governorate"/);
-  assert.match(html, /name="city"/);
-  assert.match(html, /بنك مسقط/);
-  assert.match(html, /name="provider_service_type"/);
-  assert.match(html, /name="provider_full_name"/);
-  assert.match(html, /name="has_commercial_record"/);
-  assert.match(html, /name="provider_bank_account_number"/);
-  assert.match(html, /مستخدم عادي/);
-  assert.match(html, /مقدم خدمة/);
-  assert.match(html, /صاحب قاعة/);
+  let html = elements['page-content'].innerHTML;
+  assert.match(html, /name="phone"[^>]*required/);
+  assert.match(html, /name="email"[^>]*required/);
+  assert.match(html, /name="name"[^>]*required/);
+  assert.doesNotMatch(html, /registration-role-picker|اختر نوع الحساب|name="role"/);
+  assert.doesNotMatch(html, /name="provider_service_type"|name="governorate"/);
+  assert.match(html, /التقدم لتكون صاحب قاعة أو مقدم خدمة/);
+  // Without WhatsApp codes the sign-up falls back to email, still with a phone field.
+  vm.runInContext(`state.phoneLoginEnabled = false; state.phoneRequired = true; renderAuth();`, context);
+  html = elements['page-content'].innerHTML;
+  assert.match(html, /name="email"[^>]*required/);
+  assert.match(html, /name="phone"[^>]*required/);
 });
 
 test('customer settings include the password change action', async () => {

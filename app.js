@@ -950,7 +950,7 @@ function ownerRegistrationFields(prefix = '') {
 function renderAuth() {
   document.getElementById('navigation').innerHTML = '';
   document.getElementById('breadcrumb-current').textContent = 'تسجيل الدخول';
-  const byPhone = state.phoneLoginEnabled && state.authMethod === 'phone';
+  const byPhone = state.phoneLoginEnabled && state.authMode === 'register';
   const rememberedEmail = state.authMode === 'login'
     ? state.authEmail || (state.user?.role === 'admin' ? state.user.email : '')
     : '';
@@ -959,34 +959,22 @@ function renderAuth() {
       <label class="language-switch-wrap auth-language"><span class="visually-hidden">اللغة</span><select class="language-switch" id="app-language-auth" aria-label="اللغة"><option value="ar">العربية</option><option value="en">English</option></select></label>
       <div class="auth-brand"><img class="brand-mark" src="/ons-logo.jpg" alt="" /><div><strong>مرحبًا بك في ${h(state.platformName)}</strong><small>لكل مناسبة، مكان يليق بها</small></div></div>
       <p class="auth-description">${state.authMode === 'login' ? 'سجّل الدخول لمتابعة حجوزاتك وإدارة قاعاتك.' : 'أنشئ حسابًا جديدًا وابدأ رحلتك مع أنس.'}</p>
-      ${state.phoneLoginEnabled ? `<div class="auth-method-tabs" role="tablist" aria-label="طريقة التسجيل">
-        <button type="button" class="${byPhone ? 'active' : ''}" data-auth-method="phone" aria-selected="${byPhone}">رقم الهاتف (واتساب)</button>
-        <button type="button" class="${byPhone ? '' : 'active'}" data-auth-method="email" aria-selected="${!byPhone}">البريد الإلكتروني</button></div>` : ''}
       <form id="auth-form" class="auth-form">
         ${state.authMode === 'register' ? `<label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label>` : ''}
-        ${byPhone
-    ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز التحقق على واتساب هذا الرقم.</p>${state.authMode === 'register' ? '<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>' : ''}`
-    : `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="username" maxlength="254" required placeholder="${state.authMode === 'login' ? 'البريد المسجل' : 'name@example.com'}" value="${h(rememberedEmail)}" /></label>`}
-        ${state.authMode === 'register' && !byPhone ? (state.phoneRequired
-    ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز على واتساب لتوثيق رقمك مع رمز البريد.</p>`
-    : `<label class="form-field"><span>رقم الهاتف العُماني (اختياري)</span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX"  /></div></label>${state.whatsappCodes ? '<p class="help-text">إذا أضفت رقمك يصلك رمز على واتساب لتوثيقه.</p>' : ''}`) : ''}
-        ${byPhone && state.authMode === 'login'
-    ? '<label class="form-field"><span>كلمة المرور (اختياري)</span><input name="password" type="password" autocomplete="current-password" maxlength="200" placeholder="اتركها فارغة ليصلك رمز على واتساب" /></label>'
-    : `<label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" ${state.authMode === 'register' ? `minlength="${state.passwordMinLength}"` : ''} maxlength="200" required placeholder="كلمة المرور" /></label>${state.authMode === 'register' ? passwordRulesNote() : ''}`}
-        ${state.authMode === 'register' ? `<fieldset class="registration-role-picker"><legend>اختر نوع الحساب <b>*</b></legend><div class="registration-role-options">
-          <label class="registration-role-option ${state.registrationRole === 'customer' ? 'active' : ''}"><input type="radio" name="role" value="customer" ${state.registrationRole === 'customer' ? 'checked' : ''}/><strong>مستخدم عادي</strong><small>استكشف القاعات واحجز مناسباتك</small></label>
-          <label class="registration-role-option ${state.registrationRole === 'provider' ? 'active' : ''}"><input type="radio" name="role" value="provider" ${state.registrationRole === 'provider' ? 'checked' : ''}/><strong>مقدم خدمة</strong><small>التصوير أو الضيافة أو تأجير السيارات</small></label>
-          <label class="registration-role-option ${state.registrationRole === 'owner' ? 'active' : ''}"><input type="radio" name="role" value="owner" ${state.registrationRole === 'owner' ? 'checked' : ''}/><strong>صاحب قاعة</strong><small>أدر قاعتك وطلبات الحجوزات</small></label>
-        </div></fieldset><p class="help-text">يخضع حساب صاحب القاعة ومقدم الخدمة لموافقة الإدارة.</p>` : ''}
-        ${state.authMode === 'register' ? ownerRegistrationFields('auth') : ''}
-        ${state.authMode === 'register' ? providerRegistrationFields('auth') : ''}
+        ${state.authMode === 'login'
+    ? `<label class="form-field"><span>${state.phoneLoginEnabled ? 'رقم الهاتف أو البريد الإلكتروني' : 'البريد الإلكتروني'} <b>*</b></span><input name="email" type="${state.phoneLoginEnabled ? 'text' : 'email'}" dir="ltr" autocomplete="username" maxlength="254" required placeholder="${state.phoneLoginEnabled ? '9XXXXXXX أو name@example.com' : 'البريد المسجل'}" value="${h(rememberedEmail)}" /></label>`
+    : byPhone
+      ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز التحقق على واتساب هذا الرقم.</p><label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" dir="ltr" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>`
+      : `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" dir="ltr" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>${state.phoneRequired ? '<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label>' : '<label class="form-field"><span>رقم الهاتف العُماني (اختياري)</span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX"  /></div></label>'}`}
+        <label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" ${state.authMode === 'register' ? `minlength="${state.passwordMinLength}"` : ''} maxlength="200" required placeholder="كلمة المرور" /></label>${state.authMode === 'register' ? passwordRulesNote() : ''}
+        ${state.authMode === 'register' ? '<p class="help-text">تبدأ بحساب مستخدم عادي، ويمكنك من الإعدادات التقدم لتكون صاحب قاعة أو مقدم خدمة.</p>' : ''}
         <p id="auth-error" class="auth-error" role="alert" hidden></p>
-        <button class="button button-primary button-block" type="submit" ${requestInFlight ? 'disabled' : ''}>${byPhone && state.authMode === 'login' ? 'متابعة' : state.authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
+        <button class="button button-primary button-block" type="submit" ${requestInFlight ? 'disabled' : ''}>${state.authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
       </form>
       ${state.authMode === 'login' ? '<button class="auth-toggle" type="button" data-action="forgot-password">نسيت كلمة المرور؟</button>' : ''}
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
       ${state.authMode === 'login' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
-      <p class="auth-note">${byPhone ? 'ادخل برقمك وكلمة المرور، أو برمز يصلك على واتساب.' : 'ادخل ببريدك وكلمة المرور، ويمكنك التبديل بين أدوار حسابك من الإعدادات.'}</p>
+      <p class="auth-note">${state.phoneLoginEnabled ? 'ادخل برقم هاتفك أو بريدك وكلمة المرور. إذا نسيتها استعدها برمز يصلك على واتساب.' : 'ادخل ببريدك وكلمة المرور، ويمكنك التبديل بين أدوار حسابك من الإعدادات.'}</p>
       <p class="auth-policy-links">${authPolicyLinks()}</p>
     </div><div class="auth-art"><span class="eyebrow">لكل مناسبة، مكان يليق بها</span><h1>حيث تبدأ حكاية الفرح</h1><p>اكتشف قاعات عُمان، احجز بثقة، وكن جزءًا من أجمل الذكريات.</p><span class="auth-art-mark">أنس</span></div></section>`;
   document.getElementById('app-language-auth').value = appLanguage();
@@ -5050,7 +5038,7 @@ async function submitAuth(event) {
   if (data.role === 'owner') data.venue_images = formData.getAll('venue_images');
   state.authEmail = String(data.email || '');
   requestInFlight = true;
-  const byPhone = state.phoneLoginEnabled && state.authMethod === 'phone';
+  const byPhone = state.phoneLoginEnabled && state.authMode === 'register';
   try {
     const phone = String(data.phone || '').replace(/\D/g, '');
     if (phone && !/^[79]\d{7}$/.test(phone)) throw new Error('أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.');
@@ -5058,6 +5046,8 @@ async function submitAuth(event) {
       if (String(data.password || '').length < state.passwordMinLength) {
         throw new Error(`يجب أن تتكون كلمة المرور من ${state.passwordMinLength} حروف على الأقل.`);
       }
+      // Everyone starts as a customer; owners and providers apply from the settings.
+      data.role = 'customer';
       if (byPhone) {
         await requestOtp('phone', `+968${phone}`, 'register', data);
         return;
@@ -5066,13 +5056,9 @@ async function submitAuth(event) {
       await requestOtp('email', String(data.email || '').trim(), 'register', { ...data, phone: phone ? `+968${phone}` : '' });
       return;
     }
-    if (byPhone) {
-      if (!data.password) {
-        await requestOtp('phone', `+968${phone}`, 'login');
-        return;
-      }
-      data.email = `+968${phone}`;
-    }
+    // One box signs in with a phone number or an email; a number is sent in full.
+    const typed = String(data.email || '').trim().replace(/[\s-]/g, '');
+    if (state.authMode === 'login' && /^(\+?968)?[79]\d{7}$/.test(typed)) data.email = `+968${typed.slice(-8)}`;
     const route = state.authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
     const result = await api(route, { method: 'POST', body: data });
     state.user = result.user;

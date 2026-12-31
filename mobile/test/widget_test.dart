@@ -1107,7 +1107,10 @@ void main() {
     state.dispose();
   });
 
-  testWidgets('a new person signs in with a phone number and a WhatsApp code, and finishes the account with the same code', (tester) async {
+  testWidgets('one box signs in with a phone number and a password, and sign-up asks for the number and an email', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final data = bootstrap('customer');
     final calls = <String, Map<String, dynamic>>{};
     final state = AppState(OnsApi(
@@ -1117,38 +1120,34 @@ void main() {
         if (path == '/api/public-config') return json({'passwordMinLength': 8, 'phoneSignup': true, 'whatsappCodes': true});
         if (request.method == 'POST') calls[path] = jsonDecode(request.body.isEmpty ? '{}' : request.body) as Map<String, dynamic>;
         if (path == '/api/auth/otp/request') return json({'sent': true, 'channel': 'phone', 'expires_in': 600});
-        if (path == '/api/auth/otp/verify') return json({'verified': true, 'channel': 'phone', 'new_account': true});
         if (path == '/api/auth/otp/register') return json({'user': data['user'], 'csrf': 'token'}, status: 201);
+        if (path == '/api/auth/login') return json({'user': data['user'], 'csrf': 'token'});
         return path == '/api/bootstrap' ? json(data) : json({});
       }),
     ));
     await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
     await tester.runAsync(state.start);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('رقم الهاتف (واتساب)'));
-    await tester.pumpAndSettle();
-    expect(find.text('نسيت كلمة المرور؟'), findsOneWidget, reason: 'a phone account can recover its password with a WhatsApp code');
-    await tester.enterText(find.byKey(const ValueKey('auth-phone')), '91234567');
-    await tester.ensureVisible(find.text('متابعة'));
-    await tester.runAsync(() async {
-      await tester.tap(find.text('متابعة'));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pumpAndSettle();
-    expect(calls['/api/auth/otp/request'], {'channel': 'phone', 'identifier': '+96891234567', 'purpose': 'login', 'role': ''});
-    expect(calls.containsKey('/api/auth/login'), isFalse, reason: 'no password, so a code instead');
+    expect(find.text('رقم الهاتف (واتساب)'), findsNothing, reason: 'no choice of method any more');
+    expect(find.text('رقم الهاتف أو البريد الإلكتروني'), findsOneWidget);
+    expect(find.text('نسيت كلمة المرور؟'), findsOneWidget);
 
-    await tester.enterText(find.byKey(const ValueKey('auth-code')), '123456');
-    await tester.ensureVisible(find.text('دخول'));
-    await tester.runAsync(() async {
-      await tester.tap(find.text('دخول'));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
+    // Sign-up: name, number, email and password; everyone starts as a customer.
+    await tester.ensureVisible(find.text('ليس لديك حساب؟ أنشئ حسابًا'));
+    await tester.tap(find.text('ليس لديك حساب؟ أنشئ حسابًا'));
     await tester.pumpAndSettle();
-    expect(find.text('الاسم الكامل *'), findsOneWidget, reason: 'no account yet: finish one');
     await tester.enterText(find.byType(TextFormField).first, 'سالم');
+    await tester.enterText(find.byKey(const ValueKey('auth-phone')), '91234567');
     await tester.enterText(find.byKey(const ValueKey('auth-email')), 'salim@example.test');
     await tester.enterText(find.byKey(const ValueKey('auth-password')), 'Secret#Pass-2026');
+    await tester.ensureVisible(find.text('إرسال رمز التحقق'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('إرسال رمز التحقق'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(calls['/api/auth/otp/request'], {'channel': 'phone', 'identifier': '+96891234567', 'purpose': 'register', 'role': '', 'email': 'salim@example.test'});
+    await tester.enterText(find.byKey(const ValueKey('auth-code')), '123456');
     await tester.ensureVisible(find.text('إنشاء الحساب'));
     await tester.runAsync(() async {
       await tester.tap(find.text('إنشاء الحساب'));
@@ -1164,6 +1163,38 @@ void main() {
       'role': 'customer',
       'password': 'Secret#Pass-2026',
     });
+    state.dispose();
+  });
+
+  testWidgets('a phone number signs in with its password, with no WhatsApp code', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final data = bootstrap('customer');
+    final calls = <String, Map<String, dynamic>>{};
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/public-config') return json({'passwordMinLength': 8, 'phoneSignup': true, 'whatsappCodes': true});
+        if (request.method == 'POST') calls[path] = jsonDecode(request.body.isEmpty ? '{}' : request.body) as Map<String, dynamic>;
+        if (path == '/api/auth/login') return json({'user': data['user'], 'csrf': 'token'});
+        return path == '/api/bootstrap' ? json(data) : json({});
+      }),
+    ));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
+    await tester.runAsync(state.start);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('auth-email')), '9123 4567');
+    await tester.enterText(find.byKey(const ValueKey('auth-password')), 'Secret#Pass-2026');
+    await tester.ensureVisible(find.text('دخول'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('دخول'));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(calls['/api/auth/login'], {'email': '+96891234567', 'password': 'Secret#Pass-2026'});
+    expect(calls.containsKey('/api/auth/otp/request'), isFalse);
     expect(state.user, isNotNull);
     state.dispose();
   });

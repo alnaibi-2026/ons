@@ -31,7 +31,6 @@ class _AuthScreenState extends State<AuthScreen> {
   // A phone sign-in code found no account: the same code finishes a new one.
   bool _finishing = false;
   bool _provingPhone = false;
-  bool _byPhoneChoice = true;
   bool _busy = false;
   bool _hidden = true;
   String _error = '';
@@ -44,7 +43,18 @@ class _AuthScreenState extends State<AuthScreen> {
   bool get _phoneSignup => _config['phoneSignup'] == true;
   bool get _phoneRequired => _config['phoneVerificationRequired'] == true;
   bool get _whatsappCodes => _config['whatsappCodes'] == true;
-  bool get _byPhone => _phoneSignup && _byPhoneChoice;
+  /// Sign-up goes by phone whenever WhatsApp codes work. A reset goes by phone unless an email was typed to sign in.
+  bool get _byPhone => _phoneSignup && switch (_mode) {
+        _Mode.login => false,
+        _Mode.register => true,
+        _Mode.reset => !_email.text.contains('@'),
+      };
+
+  /// What was typed in the sign-in box, with a phone number sent in full.
+  String get _signInIdentifier {
+    final typed = _email.text.trim().replaceAll(RegExp(r'[\s-]'), '');
+    return RegExp(r'^(\+?968)?[79]\d{7}$').hasMatch(typed) ? '+968${typed.substring(typed.length - 8)}' : _email.text.trim();
+  }
   String get _phoneNumber => '+968${_phone.text.trim()}';
 
   @override
@@ -56,6 +66,11 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   void _switch(_Mode mode) => setState(() {
+        // A number typed to sign in carries over to a password reset by phone.
+        if (mode == _Mode.reset && !_email.text.contains('@')) {
+          final digits = _email.text.replaceAll(RegExp(r'\D'), '');
+          if (digits.length >= 8) _phone.text = digits.substring(digits.length - 8);
+        }
         _mode = mode;
         _phoneExists = false;
         _codeSent = false;
@@ -67,9 +82,10 @@ class _AuthScreenState extends State<AuthScreen> {
         _phoneCode.clear();
       });
 
-  void _choose(bool byPhone) {
-    _switch(_mode);
-    setState(() => _byPhoneChoice = byPhone);
+  /// The registered number goes into the sign-in box, so signing in or recovering the password uses it.
+  void _useNumber(_Mode mode) {
+    _email.text = _phone.text.trim();
+    _switch(mode);
   }
 
   /// Browse venues and services without an account; booking asks to sign in.
@@ -104,7 +120,7 @@ class _AuthScreenState extends State<AuthScreen> {
       }
       switch (_mode) {
         case _Mode.login:
-          final result = await api.post('/api/auth/login', {'email': email, 'password': _password.text});
+          final result = await api.post('/api/auth/login', {'email': _signInIdentifier, 'password': _password.text});
           await widget.state.signedIn(result);
         case _Mode.register || _Mode.reset:
           if (!_codeSent) {
@@ -224,8 +240,15 @@ class _AuthScreenState extends State<AuthScreen> {
         keyboardType: TextInputType.emailAddress,
         textDirection: TextDirection.ltr,
         autofillHints: const [AutofillHints.email],
-        decoration: InputDecoration(labelText: required ? 'البريد الإلكتروني *' : 'البريد الإلكتروني'),
-        validator: (value) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((value ?? '').trim()) ? null : 'أدخل بريدًا صحيحًا',
+        decoration: InputDecoration(
+          labelText: _mode == _Mode.login && _phoneSignup ? 'رقم الهاتف أو البريد الإلكتروني' : required ? 'البريد الإلكتروني *' : 'البريد الإلكتروني',
+        ),
+        validator: (value) {
+          final input = (value ?? '').trim();
+          if (RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(input)) return null;
+          if (_mode == _Mode.login && _phoneSignup && RegExp(r'^(\+?968)?[79]\d{7}$').hasMatch(input.replaceAll(RegExp(r'[\s-]'), ''))) return null;
+          return _mode == _Mode.login && _phoneSignup ? 'أدخل رقم هاتفك أو بريدك' : 'أدخل بريدًا صحيحًا';
+        },
       );
 
   String? _phoneError(String? value, {required bool required}) {
@@ -300,18 +323,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 28),
                     Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 16),
-                    if (_phoneSignup && _mode != _Mode.reset && !_finishing) ...[
-                      SegmentedButton<bool>(
-                        key: const ValueKey('auth-method'),
-                        segments: [
-                          ButtonSegment(value: true, label: Text(tr('رقم الهاتف (واتساب)')), icon: const Icon(Icons.phone_iphone_rounded)),
-                          ButtonSegment(value: false, label: Text(tr('البريد الإلكتروني')), icon: const Icon(Icons.alternate_email_rounded)),
-                        ],
-                        selected: {_byPhone},
-                        onSelectionChanged: _busy ? null : (selection) => _choose(selection.first),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
                     if (_mode == _Mode.register) ...[
                       TextFormField(
                         controller: _name,
@@ -384,8 +395,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       Text(_error, style: const TextStyle(color: bad)),
                       if (_phoneExists)
                         Wrap(spacing: 8, children: [
-                          OutlinedButton(onPressed: () => _switch(_Mode.login), child: const Text('تسجيل الدخول')),
-                          FilledButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور')),
+                          OutlinedButton(onPressed: () => _useNumber(_Mode.login), child: const Text('تسجيل الدخول')),
+                          FilledButton(onPressed: () => _useNumber(_Mode.reset), child: const Text('نسيت كلمة المرور')),
                         ]),
                     ],
                     const SizedBox(height: 20),
