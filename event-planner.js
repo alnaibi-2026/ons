@@ -160,7 +160,7 @@ export function createEventPlanner({ db, getNow, transaction, notify, audit, Htt
       } catch (error) {
         if (!(error instanceof HttpError)) throw error;
         set('failed', { reason: error.message });
-        notify(db, item.customer_id, 'تعذر إرسال خدمة من باقة مناسبتك', `${item.service_name} · ${item.venue} · ${error.message} اختر بديلًا من صفحة مناسبتي.`, '', { email: true });
+        notify(db, item.customer_id, 'تعذر إرسال خدمة من باقة مناسبتك', `${item.service_name} · ${item.venue} · ${error.message} اختر بديلًا من صفحة مناسبتي.`, '', { email: true, whatsapp: true });
       }
     }
   }

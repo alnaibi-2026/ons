@@ -856,3 +856,33 @@ test('the owner gets a WhatsApp message for a new request and another once the c
   assert.equal(sentWith('ons_partner_booking_confirmed').length, 1);
   assert.equal(sentWith('ons_partner_booking_confirmed')[0].body.template.components[0].parameters.at(-1).text, 'حساب اختبار');
 });
+
+test('important messages, such as an approved request, reach the customer on WhatsApp too once that template is on', async (t) => {
+  const graph = fakeGraph();
+  const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl });
+  assert.equal((await f.admin('/api/admin/whatsapp', { phone_number_id: '1234567890', waba_id: '9876543210', access_token: 'EAAG-test-token-1234567890' }, 'PUT')).status, 200);
+  f.app.db.prepare("UPDATE users SET phone='+96893456789' WHERE id=?").run(f.customer.id);
+  const sentWith = (name) => graph.requests.filter((item) => item.body?.type === 'template' && item.body.template.name === name);
+
+  // Switched off, nothing is queued.
+  const first = (await f.customer.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-03', guests: 10, package: 'أساسية' })).body.booking.id;
+  await f.owner.request(`/api/bookings/${first}/approve`, {});
+  assert.equal(f.app.db.prepare("SELECT COUNT(*) AS count FROM whatsapp_sends WHERE purpose='important'").get().count, 0);
+
+  assert.equal((await f.admin('/api/admin/whatsapp/templates/important/enabled', { enabled: true }, 'PUT')).status, 200);
+  await f.admin('/api/admin/whatsapp/templates/important/submit', {});
+  graph.templates.set('ons_important_update', 'APPROVED');
+  await f.admin('/api/admin/whatsapp/templates/sync', {});
+
+  const second = (await f.customer.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-04', guests: 10, package: 'أساسية' })).body.booking.id;
+  await f.owner.request(`/api/bookings/${second}/approve`, {});
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  const sent = sentWith('ons_important_update');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.to, '96893456789');
+  const values = sent[0].body.template.components[0].parameters.map((item) => item.text);
+  assert.equal(values[1], 'وافق صاحب القاعة على طلبك');
+  assert.match(values[2], new RegExp(second));
+  assert.doesNotMatch(values[2], /\n/);
+});

@@ -58,7 +58,7 @@ export function createWaitlist({ db, getNow, transaction, notify, audit, HttpErr
         const available = isAvailable(entry.venue_id, entry.date);
         if (current.status === 'waiting' && available) {
           set('notified', ',notified_at=?');
-          notify(db, entry.customer_id, 'توفر التاريخ الذي تنتظره', `${entry.venue} · ${entry.date} · احجزه الآن قبل غيرك`, '', { email: true });
+          notify(db, entry.customer_id, 'توفر التاريخ الذي تنتظره', `${entry.venue} · ${entry.date} · احجزه الآن قبل غيرك`, '', { email: true, whatsapp: true });
         } else if (current.status === 'notified' && !available) {
           // Someone else took it first: keep waiting for the next time it frees up.
           set('waiting');

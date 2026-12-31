@@ -117,7 +117,8 @@ export function createVenueVideos({ db, getNow, audit, notify, notifyAdmins, Htt
       audit(db, user.id, `${review[2] === 'approve' ? 'اعتماد' : 'رفض'} فيديو قاعة «${video.venue}»`);
       if (video.owner_id) {
         notify(db, video.owner_id, review[2] === 'approve' ? 'اعتُمد فيديو قاعتك' : 'رُفض فيديو قاعتك',
-          review[2] === 'approve' ? `${video.venue} · ${video.name} · يظهر الآن للعملاء` : `${video.venue} · ${reason}`);
+          review[2] === 'approve' ? `${video.venue} · ${video.name} · يظهر الآن للعملاء` : `${video.venue} · ${reason}`,
+          '', review[2] === 'approve' ? {} : { email: true, whatsapp: true });
       }
       return { status: 200, body: { pendingVideos: pending() } };
     }

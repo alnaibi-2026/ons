@@ -90,11 +90,11 @@ export function createBookingLifecycle({
             : 'انتهت مهلة الدفع';
           if (!update.run(reason, timestamp, row.id, row.status).changes) continue;
           const detail = isVenue ? `${row.name} · ${row.date} · ${row.id}` : `${row.name} · ${row.date}`;
-          notify(db, row.customer_id, `أُلغي طلبك: ${reason}`, detail, 'notify_customer_status', { email: true });
+          notify(db, row.customer_id, `أُلغي طلبك: ${reason}`, detail, 'notify_customer_status', { email: true, whatsapp: true });
           const seller = isVenue ? row.owner_id : row.provider_id;
           if (seller) {
             notify(db, seller, `أُلغي طلب حجز: ${reason}`, detail,
-              isVenue ? 'notify_owner_booking' : '', { email: true });
+              isVenue ? 'notify_owner_booking' : '', { email: true, whatsapp: true });
           } else {
             notifyAdmins(db, `أُلغي طلب حجز: ${reason}`, detail, 'notify_admin_new_booking', { email: true });
           }
@@ -115,7 +115,7 @@ export function createBookingLifecycle({
         if (!db.prepare(`UPDATE bookings SET reschedule_status='expired',reschedule_date='',updated_at=? WHERE id=? AND reschedule_status='pending'`)
           .run(iso, row.id).changes) continue;
         notify(db, row.customer_id, 'انتهت مهلة الرد على طلب تغيير الموعد', `${row.name} · ${row.id} · يبقى موعدك ${row.date}`,
-          'notify_customer_status', { email: true });
+          'notify_customer_status', { email: true, whatsapp: true });
         audit(db, null, `انتهاء طلب تغيير موعد ${row.id} دون رد`);
       }
     });
@@ -143,7 +143,7 @@ export function createBookingLifecycle({
         notify(db, row.customer_id, 'تذكير: مناسبتك غدًا', detail, 'notify_customer_status', { email: true });
         if (row.seller_id) {
           notify(db, row.seller_id, 'تذكير: لديك حجز غدًا', detail,
-            row.source === 'bookings' ? 'notify_owner_booking' : '', { email: true });
+            row.source === 'bookings' ? 'notify_owner_booking' : '', { email: true, whatsapp: true });
         }
       }
     });

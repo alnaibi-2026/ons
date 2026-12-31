@@ -74,6 +74,14 @@ export const TEMPLATE_PURPOSES = {
     name: 'ons_renewal_reminder',
     body: 'مرحبًا {{1}}، تنتهي «{{2}}» في أنس يوم {{3}}.\nجدّدها من هذا الرابط حتى لا يتوقف ظهورك:\n{{4}}\nشكرًا لشراكتك معنا.',
   },
+  important: {
+    label: 'إشعار مهم يحتاج متابعة', category: 'UTILITY', automatic: true,
+    when: 'مع الرسائل المهمة للعميل وصاحب القاعة ومقدم الخدمة: قبول الطلب أو رفضه، والإيصالات، والإلغاء والاسترداد، وتغيير الموعد، والاعتراضات، ورد الدعم، والمستحقات، وقرارات الإدارة. تصل بين 10 صباحًا و9 مساءً، ومعها بريد إلكتروني.',
+    variables: ['اسم المستلم', 'عنوان الإشعار', 'التفاصيل'],
+    sample: ['سارة', 'وافق صاحب القاعة على طلبك', 'قاعة اللؤلؤة · B-1001 · أتمم الدفع خلال 24 ساعة'],
+    name: 'ons_important_update',
+    body: 'مرحبًا {{1}}، لديك إشعار مهم في أنس: {{2}}\nالتفاصيل: {{3}}\nافتح حسابك في موقع أنس أو تطبيقه لمتابعته.',
+  },
   promotion: {
     label: 'إعلان وعروض', category: 'MARKETING', automatic: false,
     when: 'يدويًا من هذه الصفحة، فقط لمن وافق على استلام العروض.',
@@ -200,6 +208,10 @@ export function ensureWhatsAppSchema(db) {
   );`);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('whatsapp_settings') WHERE name='webhook_event_at'").get()) {
     db.exec("ALTER TABLE whatsapp_settings ADD COLUMN webhook_event_at TEXT NOT NULL DEFAULT ''");
+  }
+  // The title and details an important message is sent with.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('whatsapp_sends') WHERE name='payload'").get()) {
+    db.exec("ALTER TABLE whatsapp_sends ADD COLUMN payload TEXT NOT NULL DEFAULT ''");
   }
   // Meta sends a business account's reports only to apps that account is subscribed to.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('whatsapp_settings') WHERE name='webhook_subscribed_at'").get()) {
@@ -897,6 +909,48 @@ export function createWhatsAppReviews({
     }
   }
 
+  /** Puts an important message in line for the person's WhatsApp, when its template is switched on and they have a number. */
+  function queueImportant(userId, title, detail) {
+    const template = templateRow('important');
+    if (!template?.enabled) return false;
+    const user = db.prepare('SELECT phone FROM users WHERE id=? AND active=1').get(userId);
+    const to = whatsappNumber(user?.phone);
+    if (!to) return false;
+    // Meta refuses line breaks and long runs of spaces inside a value.
+    const clean = (text, max) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max) || '-';
+    const now = stamp();
+    db.prepare(`INSERT INTO whatsapp_sends(purpose,ref_id,user_id,template_id,phone,status,detail,payload,created_at,updated_at)
+      VALUES('important',?,?,?,?,'queued','',?,?,?)`).run(`N-${randomBytes(9).toString('hex')}`, userId, template.id, to,
+      JSON.stringify([clean(title, 120), clean(detail, 400)]), now, now);
+    return true;
+  }
+
+  async function sendImportant(settings) {
+    const template = automaticTemplate('important');
+    if (!template) return;
+    const rows = db.prepare(`SELECT s.*,u.name,u.active FROM whatsapp_sends s JOIN users u ON u.id=s.user_id
+      WHERE s.purpose='important' AND s.status='queued' ORDER BY s.created_at LIMIT ?`).all(BATCH);
+    const oldest = new Date(getNow().getTime() - 2 * 86_400_000).toISOString();
+    for (const item of rows) {
+      const mark = (state, detail = '') => db.prepare("UPDATE whatsapp_sends SET status=?,detail=?,updated_at=? WHERE purpose='important' AND ref_id=? AND status='queued'")
+        .run(state, detail, stamp(), item.ref_id);
+      if (!item.active) { mark('skipped', 'inactive'); continue; }
+      // News older than two days has been read in the account or by email already.
+      if (item.created_at < oldest) { mark('skipped', 'expired'); continue; }
+      // Claimed before sending, so a restart never sends the same message twice.
+      if (!mark('sent').changes) continue;
+      let values = [];
+      try { values = JSON.parse(item.payload || '[]'); } catch { values = []; }
+      try {
+        await sendTemplate(settings, template, item.phone, [item.name || 'عميلنا', values[0] || '-', values[1] || '-'], { purpose: 'important', refId: item.ref_id });
+      } catch (error) {
+        db.prepare("UPDATE whatsapp_sends SET status='failed',detail=?,updated_at=? WHERE purpose='important' AND ref_id=?")
+          .run(String(error.code || error.message).slice(0, 200), stamp(), item.ref_id);
+        log(`WhatsApp important message ${item.ref_id} failed: ${error.code || error.message}`);
+      }
+    }
+  }
+
   let running = false;
   async function run() {
     if (running) return;
@@ -917,6 +971,7 @@ export function createWhatsAppReviews({
       await sendPartnerConfirmations(whatsapp);
       await sendBookingReminders(whatsapp, today);
       await sendRenewalReminders(whatsapp, today);
+      await sendImportant(whatsapp);
       await sendQueuedOffers(whatsapp);
     } finally {
       running = false;
@@ -960,5 +1015,5 @@ export function createWhatsAppReviews({
     return null;
   }
 
-  return { handle, run, status, optedIn, codesReady, sendCode, webhook, webhookChallenge };
+  return { handle, run, status, optedIn, codesReady, sendCode, webhook, webhookChallenge, queueImportant };
 }

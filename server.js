@@ -2148,10 +2148,14 @@ export async function createRiwaqApp({
     return outcome;
   }
 
-  function createNotification(dbConnection, userId, title, detail, setting = '', { email = false } = {}) {
+  function createNotification(dbConnection, userId, title, detail, setting = '', { email = false, whatsapp: important = false } = {}) {
     if (setting && !loadPlatformSettings(dbConnection)[setting]) return;
     persistNotification(dbConnection, userId, title, detail);
     if (email) lifecycle.queueEmail(userId, title, detail);
+    // Messages that need the person to act, or that concern their money or booking, reach WhatsApp as well.
+    if (important) {
+      try { whatsapp.queueImportant(userId, title, detail); } catch (error) { log(`WhatsApp queue failed for user ${userId}: ${error.message}`); }
+    }
     if (!pushConfigured) return;
     if (dbConnection.prepare('SELECT push_enabled FROM users WHERE id=?').get(userId)?.push_enabled === 0) return;
     queueMicrotask(() => {
@@ -2315,7 +2319,7 @@ export async function createRiwaqApp({
       ? `${service.name} · ${date}`
       : `${service.name} · ${date} · يرجى الرد خلال ${settings.owner_response_hours} ساعة`, '', { email: true });
     if (settings.auto_approve_bookings && settings.notify_customer_status) {
-      createNotification(db, customerId, 'قُبل طلب الخدمة تلقائيًا', `${service.name} · يمكنك الآن إتمام الدفع خلال ${settings.payment_hours} ساعة`, '', { email: true });
+      createNotification(db, customerId, 'قُبل طلب الخدمة تلقائيًا', `${service.name} · يمكنك الآن إتمام الدفع خلال ${settings.payment_hours} ساعة`, '', { email: true, whatsapp: true });
     }
     return id;
   }
@@ -2460,7 +2464,7 @@ export async function createRiwaqApp({
         dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,
         cancellation_reason=CASE WHEN status='cancelled' THEN cancellation_reason ELSE ? END,updated_at=? WHERE id=?`)
         .run(amount, reference, reason, timestamp, bookingId);
-      if (booking.status !== 'cancelled') createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true });
+      if (booking.status !== 'cancelled') createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true, whatsapp: true });
     } else if (!unapplied && booking.refund_status === 'due') {
       db.prepare("UPDATE bookings SET refund_status='recorded',refund_reference=?,updated_at=? WHERE id=?").run(reference, timestamp, bookingId);
     } else if (!unapplied) {
@@ -2470,7 +2474,7 @@ export async function createRiwaqApp({
         .run(reason, reference, timestamp, bookingId);
       db.prepare("UPDATE payment_attempts SET status='refunded',updated_at=? WHERE booking_id=?").run(timestamp, bookingId);
       const venue = db.prepare('SELECT name,owner_id FROM venues WHERE id=?').get(booking.venue_id);
-      if (venue?.owner_id) createNotification(db, venue.owner_id, 'ألغت الإدارة حجزًا', `${bookingId} · ${venue.name} · ${booking.date} · ${reason}`, 'notify_owner_booking', { email: true });
+      if (venue?.owner_id) createNotification(db, venue.owner_id, 'ألغت الإدارة حجزًا', `${bookingId} · ${venue.name} · ${booking.date} · ${reason}`, 'notify_owner_booking', { email: true, whatsapp: true });
     }
     if (booking) {
       createNotification(db, booking.customer_id, toCard > 0 && !(byTransfer > 0) ? 'أعدنا المبلغ المسترد إلى بطاقتك' : toCard > 0 ? 'أعدنا المبلغ المسترد' : 'حوّلنا المبلغ المسترد إلى حسابك البنكي',
@@ -2493,7 +2497,7 @@ export async function createRiwaqApp({
     db.prepare(`UPDATE ${table} SET dispute_status='open',dispute_reason=?,disputed_at=?,updated_at=? WHERE id=?`)
       .run(text, currentTime.toISOString(), currentTime.toISOString(), booking.id);
     notifyAdmins(db, 'اعتراض عميل ينتظر قرارك', label, '', { email: true });
-    if (seller) createNotification(db, seller, 'اعترض العميل على الحجز', `${label} · المستحقات موقوفة حتى قرار الإدارة`, '', { email: true });
+    if (seller) createNotification(db, seller, 'اعترض العميل على الحجز', `${label} · المستحقات موقوفة حتى قرار الإدارة`, '', { email: true, whatsapp: true });
     createNotification(db, booking.customer_id, 'استلمنا اعتراضك', `${label} · ستراجعه الإدارة`);
     saveAudit(db, user.id, `اعتراض عميل على ${booking.id}`);
   }
@@ -2510,8 +2514,8 @@ export async function createRiwaqApp({
     db.prepare(`UPDATE ${table} SET dispute_status='resolved',dispute_resolution=?,updated_at=? WHERE id=?`)
       .run(resolution, getNow().toISOString(), booking.id);
     const outcome = amount > 0 ? `يُعاد للعميل ${amount} ${currency}` : 'لا مبلغ مستحق للعميل';
-    createNotification(db, booking.customer_id, 'صدر قرار الإدارة في اعتراضك', `${label} · ${outcome} · ${resolution}`, 'notify_customer_status', { email: true });
-    if (seller) createNotification(db, seller, 'صدر قرار الإدارة في اعتراض العميل', `${label} · ${outcome} · ${resolution}`, '', { email: true });
+    createNotification(db, booking.customer_id, 'صدر قرار الإدارة في اعتراضك', `${label} · ${outcome} · ${resolution}`, 'notify_customer_status', { email: true, whatsapp: true });
+    if (seller) createNotification(db, seller, 'صدر قرار الإدارة في اعتراض العميل', `${label} · ${outcome} · ${resolution}`, '', { email: true, whatsapp: true });
     saveAudit(db, user.id, `قرار اعتراض ${booking.id}: ${outcome}؛ ${resolution}`);
     return amount;
   }
@@ -2948,8 +2952,8 @@ export async function createRiwaqApp({
         loginAttempts.set(accountKey, accountAttempts);
         // The owner hears of it once, when the account is held.
         if (target && accountAttempts.length === LOGIN_ACCOUNT_ATTEMPT_LIMIT) {
-          persistNotification(db, target.id, 'محاولات دخول خاطئة إلى حسابك',
-            'جرّب أحدهم كلمات مرور خاطئة كثيرة على حسابك، فأوقفنا الدخول إليه ربع ساعة. إن لم تكن أنت فغيّر كلمة المرور.');
+          createNotification(db, target.id, 'محاولات دخول خاطئة إلى حسابك',
+            'جرّب أحدهم كلمات مرور خاطئة كثيرة على حسابك، فأوقفنا الدخول إليه ربع ساعة. إن لم تكن أنت فغيّر كلمة المرور.', '', { email: true });
           saveAudit(db, target.id, 'إيقاف الدخول مؤقتًا بعد محاولات خاطئة كثيرة');
         }
       };
@@ -3585,9 +3589,9 @@ export async function createRiwaqApp({
         if (action === 'approve') {
           db.prepare(`UPDATE provider_applications SET bank_name=?,account_holder_english=?,bank_account_number=?,bank_iban=?
             WHERE user_id=?`).run(request.bank_name, request.account_name, request.account_number, request.iban, request.user_id);
-          createNotification(db, request.user_id, 'تم اعتماد حسابك البنكي الجديد', `${request.bank_name} · ${maskAccount(request.account_number)}`, '', { email: true });
+          createNotification(db, request.user_id, 'تم اعتماد حسابك البنكي الجديد', `${request.bank_name} · ${maskAccount(request.account_number)}`, '', { email: true, whatsapp: true });
         } else {
-          createNotification(db, request.user_id, 'رُفض طلب تغيير الحساب البنكي', reason, '', { email: true });
+          createNotification(db, request.user_id, 'رُفض طلب تغيير الحساب البنكي', reason, '', { email: true, whatsapp: true });
         }
         db.prepare('UPDATE payout_account_requests SET status=?,reason=?,reviewed_at=?,reviewed_by=? WHERE id=?')
           .run(action === 'approve' ? 'approved' : 'rejected', reason, getNow().toISOString(), user.id, request.id);
@@ -3607,7 +3611,7 @@ export async function createRiwaqApp({
           WHERE user_id=?`).run(account.bank_name, account.account_name, account.account_number, account.iban, providerId);
         db.prepare("UPDATE payout_account_requests SET status='cancelled',reviewed_at=?,reviewed_by=? WHERE user_id=? AND status='pending'")
           .run(getNow().toISOString(), user.id, providerId);
-        createNotification(db, providerId, 'حدّثت الإدارة حسابك البنكي لاستلام المستحقات', `${account.bank_name} · ${maskAccount(account.account_number)}`, '', { email: true });
+        createNotification(db, providerId, 'حدّثت الإدارة حسابك البنكي لاستلام المستحقات', `${account.bank_name} · ${maskAccount(account.account_number)}`, '', { email: true, whatsapp: true });
         saveAudit(db, user.id, 'تعديل الحساب البنكي لمقدم خدمة');
       });
       return jsonResponse(res, 200, { payout_account: providerPayoutAccountOf(providerId) });
@@ -3841,7 +3845,7 @@ export async function createRiwaqApp({
         db.prepare(`UPDATE provider_applications SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), applicationId);
         if (application.role === 'provider') db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
-        createNotification(db, application.user_id, 'تم رفض طلب انضمام مقدم الخدمة', reason);
+        createNotification(db, application.user_id, 'تم رفض طلب انضمام مقدم الخدمة', reason, '', { email: true, whatsapp: true });
         saveAudit(db, user.id, `رفض طلب مقدم الخدمة ${application.provider_full_name}`);
         return jsonResponse(res, 200, { ok: true, status: 'rejected' });
       }
@@ -3854,7 +3858,7 @@ export async function createRiwaqApp({
         db.prepare('INSERT OR IGNORE INTO provider_categories(user_id,category) VALUES(?,?)')
           .run(application.user_id, application.service_type);
         approveProviderCommission(db, application.user_id);
-        createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن إضافة خدماتك وإدارة طلباتها.');
+        createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن إضافة خدماتك وإدارة طلباتها.', '', { email: true, whatsapp: true });
         saveAudit(db, user.id, `وافق على طلب مقدم الخدمة ${application.provider_full_name}`);
       });
       return jsonResponse(res, 200, { ok: true, status: 'approved' });
@@ -3873,7 +3877,7 @@ export async function createRiwaqApp({
         db.prepare(`UPDATE owner_applications SET status='rejected',rejection_reason=?,reviewed_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), applicationId);
         if (application.role === 'owner') db.prepare('UPDATE users SET active=0 WHERE id=?').run(application.user_id);
-        createNotification(db, application.user_id, 'تم رفض طلب انضمام صاحب القاعة', reason);
+        createNotification(db, application.user_id, 'تم رفض طلب انضمام صاحب القاعة', reason, '', { email: true, whatsapp: true });
         saveAudit(db, user.id, `رفض طلب صاحب القاعة ${application.venue_name_ar}`);
         return jsonResponse(res, 200, { ok: true, status: 'rejected' });
       }
@@ -3884,7 +3888,7 @@ export async function createRiwaqApp({
         db.prepare('INSERT OR IGNORE INTO user_roles(user_id,role,granted_at) VALUES(? ,?,?)')
           .run(application.user_id, 'owner', getNow().toISOString());
         createOwnerVenueDraft(db, application, getNow().toISOString());
-        createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن استكمال بيانات القاعة وإرسالها للنشر.');
+        createNotification(db, application.user_id, 'تمت الموافقة على طلب انضمامك', 'يمكنك الآن استكمال بيانات القاعة وإرسالها للنشر.', '', { email: true, whatsapp: true });
         saveAudit(db, user.id, `وافق على طلب صاحب القاعة ${application.owner_full_name}`);
       });
       return jsonResponse(res, 200, { ok: true, status: 'approved' });
@@ -4152,7 +4156,8 @@ export async function createRiwaqApp({
         db.prepare("UPDATE provider_portfolio_media SET status='approved',rejection_reason='',reviewed_at=? WHERE id=?")
           .run(getNow().toISOString(), id);
       }
-      createNotification(db, item.provider_id, action === 'approve' ? 'اعتمدت الإدارة صورة من أعمالك' : 'رفضت الإدارة صورة من أعمالك', action === 'approve' ? item.name : body.reason);
+      createNotification(db, item.provider_id, action === 'approve' ? 'اعتمدت الإدارة صورة من أعمالك' : 'رفضت الإدارة صورة من أعمالك', action === 'approve' ? item.name : body.reason,
+          '', action === 'approve' ? {} : { email: true, whatsapp: true });
       saveAudit(db, user.id, `${action === 'approve' ? 'اعتماد' : 'رفض'} صورة أعمال مقدم خدمة`);
       return jsonResponse(res, 200, { ok: true });
     }
@@ -4281,8 +4286,8 @@ export async function createRiwaqApp({
         db.prepare(`UPDATE service_bookings SET status='cancelled',payment_status='refunded',refund_amount=price,
           dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,cancellation_reason=?,updated_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), id);
-        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.service_name} · ${reason}`, 'notify_customer_status', { email: true });
-        createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true });
+        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.service_name} · ${reason}`, 'notify_customer_status', { email: true, whatsapp: true });
+        createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true, whatsapp: true });
         saveAudit(db, user.id, `استرداد حجز الخدمة ${id}: ${reason}`);
         return jsonResponse(res, 200, { status: 'recorded' });
       }
@@ -4311,7 +4316,7 @@ export async function createRiwaqApp({
           db.prepare('UPDATE service_bookings SET status=?,deadline=?,updated_at=? WHERE id=?')
             .run(action === 'approve' ? 'awaiting_payment' : 'rejected', action === 'approve' ? lifecycle.paymentDeadline() : '', getNow().toISOString(), id);
           createNotification(db, booking.customer_id, action === 'approve' ? 'قُبل طلب الخدمة' : 'رُفض طلب الخدمة',
-            action === 'approve' ? `${booking.service_name} · أتمم الدفع خلال ${settings.payment_hours} ساعة` : booking.service_name, 'notify_customer_status', { email: true });
+            action === 'approve' ? `${booking.service_name} · أتمم الدفع خلال ${settings.payment_hours} ساعة` : booking.service_name, 'notify_customer_status', { email: true, whatsapp: true });
         } else if (action === 'pay') {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
@@ -4341,7 +4346,7 @@ export async function createRiwaqApp({
             notifyAdmins(db, 'حجز خدمة ملغي بانتظار إرجاع المبلغ', `${booking.service_name} · ${booking.date} · ${refund} OMR`, '', { email: true });
             createNotification(db, booking.customer_id, 'سُجل طلب استرداد مبلغك', `${booking.service_name} · ${refund} OMR · بانتظار الإدارة`, 'notify_customer_status');
           }
-          createNotification(db, booking.provider_id, 'أُلغي حجز خدمة', `${booking.service_name} · ${booking.date}`, '', { email: true });
+          createNotification(db, booking.provider_id, 'أُلغي حجز خدمة', `${booking.service_name} · ${booking.date}`, '', { email: true, whatsapp: true });
         } else if (action === 'dispute') {
           openDispute(user, 'service_bookings', booking, 'Asia/Muscat', booking.provider_id, `${booking.service_name} · ${booking.date}`, body.reason);
         } else if (action === 'resolve-dispute') {
@@ -4793,7 +4798,7 @@ export async function createRiwaqApp({
             httpErrorIf(item.amount > balance.remaining + 1e-8, 409, `مبلغ «${balance.venue}» يتجاوز الرصيد المتبقي.`, 'payout_amount_exceeds_balance');
             db.prepare(`INSERT INTO owner_payouts(id,venue_id,owner_id,amount,currency,transfer_date,reference,created_by,created_at)
               VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAYOUT'), item.id, balance.owner_id, item.amount, balance.currency, transferDate, reference, user.id, createdAt);
-            createNotification(db, balance.owner_id, 'سُجل تحويل مستحقاتك', `${balance.venue} · ${item.amount} ${balance.currency} · المرجع ${reference}`, 'notify_owner_booking', { email: true });
+            createNotification(db, balance.owner_id, 'سُجل تحويل مستحقاتك', `${balance.venue} · ${item.amount} ${balance.currency} · المرجع ${reference}`, 'notify_owner_booking', { email: true, whatsapp: true });
           } else {
             const balance = serviceBalances.get(item.id);
             httpErrorIf(!balance, 404, 'مقدم الخدمة غير موجود.', 'payout_provider_not_found');
@@ -4803,7 +4808,7 @@ export async function createRiwaqApp({
               409, `مبلغ «${balance.provider_name}» يتجاوز الرصيد المتبقي.`, 'payout_amount_exceeds_balance');
             db.prepare(`INSERT INTO service_payouts(id,provider_id,amount_cents,reference,transfer_date,created_by,created_at)
               VALUES(?,?,?,?,?,?,?)`).run(slugId('SERVICE-PAYOUT'), item.id, Math.round(item.amount * 100), reference, transferDate, user.id, createdAt);
-            createNotification(db, item.id, 'سُجل تحويل مستحقاتك', `${item.amount} OMR · المرجع ${reference}`, '', { email: true });
+            createNotification(db, item.id, 'سُجل تحويل مستحقاتك', `${item.amount} OMR · المرجع ${reference}`, '', { email: true, whatsapp: true });
           }
           total += item.amount;
         }
@@ -5440,7 +5445,7 @@ export async function createRiwaqApp({
             createNotification(db, edit.owner_id, venueBankChanged(edit) ? 'تم اعتماد تعديلات القاعة وحسابها البنكي' : 'تم اعتماد تعديلات القاعة', venue.name);
           } else {
             if (db.prepare('SELECT 1 FROM users WHERE id=?').get(edit.owner_id)) {
-              createNotification(db, edit.owner_id, 'رُفضت تعديلات القاعة', `${venue.name} · ${reason}`);
+              createNotification(db, edit.owner_id, 'رُفضت تعديلات القاعة', `${venue.name} · ${reason}`, '', { email: true, whatsapp: true });
             }
           }
           db.prepare('DELETE FROM venue_edit_uploads WHERE venue_id=?').run(venue.id);
@@ -5865,7 +5870,7 @@ export async function createRiwaqApp({
           : `${id} · ${venue.name} · ${date} · يرجى الرد خلال ${settings.owner_response_hours} ساعة`, '', { email: true });
         if (settings.notify_admin_new_booking) notifyAdmins(db, 'طلب حجز جديد', `${id} · ${venue.name}`, '', { email: !owner?.owner_id });
         if (instant && settings.notify_customer_status) {
-          createNotification(db, user.id, 'قُبل طلب الحجز تلقائيًا', `${id} · ${venue.name} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, '', { email: true });
+          createNotification(db, user.id, 'قُبل طلب الحجز تلقائيًا', `${id} · ${venue.name} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, '', { email: true, whatsapp: true });
         }
         saveAudit(db, user.id, `طلب حجز ${id} · ${venue.name}`);
         planner.holdPlan(id, user.id, plannedServices);
@@ -5919,7 +5924,8 @@ export async function createRiwaqApp({
           const reference = validateText(body.reference, 'مرجع التسجيل', { min: 2, max: 100 });
           db.prepare("UPDATE bookings SET refund_status='recorded',refund_reference=?,updated_at=? WHERE id=?").run(reference, getNow().toISOString(), current.id);
           createNotification(db, current.customer_id, returnedBefore ? 'أُعيد لك مبلغ إضافي' : 'سُجل إرجاع تجريبي',
-            `${current.id} · ${current.refund_due} ${current.currency} · ${returnedBefore ? `المرجع ${reference}` : 'لا تحويل حقيقي'}`, 'notify_customer_status');
+            `${current.id} · ${current.refund_due} ${current.currency} · ${returnedBefore ? `المرجع ${reference}` : 'لا تحويل حقيقي'}`, 'notify_customer_status',
+          returnedBefore ? { email: true, whatsapp: true } : {});
           saveAudit(db, user.id, `${returnedBefore ? 'تسجيل إرجاع يدوي' : 'تسجيل إرجاع تجريبي'} ${current.id}: ${current.refund_due} ${current.currency} · ${reference}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
         });
@@ -5937,14 +5943,14 @@ export async function createRiwaqApp({
             const approved = db.prepare(`UPDATE bookings SET status='awaiting_payment',deadline=?,updated_at=? WHERE id=? AND status='pending'`)
               .run(lifecycle.paymentDeadline(), getNow().toISOString(), booking.id);
             httpErrorIf(!approved.changes, 409, 'الطلب لم يعد بانتظار الموافقة.', 'invalid_booking_state');
-            createNotification(db, booking.customer_id, 'وافق صاحب القاعه على طلبك', `${booking.venue} · ${booking.id} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true });
+            createNotification(db, booking.customer_id, 'وافق صاحب القاعة على طلبك', `${booking.venue} · ${booking.id} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true, whatsapp: true });
             saveAudit(db, user.id, `الموافقة على ${booking.id}؛ بانتظار الدفع`);
           });
         } else {
           const reason = validateText(body.reason, 'سبب الرفض', { min: 5, max: 500 });
           const rejected = db.prepare(`UPDATE bookings SET status='rejected',rejection_reason=?,updated_at=? WHERE id=? AND status='pending'`).run(reason, getNow().toISOString(), booking.id);
           httpErrorIf(!rejected.changes, 409, 'الطلب لم يعد بانتظار الموافقة.', 'invalid_booking_state');
-          createNotification(db, booking.customer_id, 'تعذر قبول طلب الحجز', `${booking.venue} · ${reason}`, 'notify_customer_status', { email: true });
+          createNotification(db, booking.customer_id, 'تعذر قبول طلب الحجز', `${booking.venue} · ${reason}`, 'notify_customer_status', { email: true, whatsapp: true });
           saveAudit(db, user.id, `رفض ${booking.id}: ${reason}`);
         }
         return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id)) });
@@ -5976,7 +5982,7 @@ export async function createRiwaqApp({
         const rejected = dbTransaction(db, () => {
           db.prepare(`UPDATE bookings SET payment_status='unpaid',payment_review_status='rejected',payment_review_reason=?,deadline=?,updated_at=? WHERE id=?`)
             .run(reason, lifecycle.paymentDeadline(), getNow().toISOString(), booking.id);
-          createNotification(db, booking.customer_id, 'يرجى إعادة رفع إيصال التحويل', `${booking.venue} · ${reason} · المهلة ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true });
+          createNotification(db, booking.customer_id, 'يرجى إعادة رفع إيصال التحويل', `${booking.venue} · ${reason} · المهلة ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true, whatsapp: true });
           saveAudit(db, user.id, `رفض إيصال تحويل للحجز ${booking.id}: ${reason}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
         });
@@ -6004,7 +6010,7 @@ export async function createRiwaqApp({
           dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,cancellation_reason=?,updated_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), booking.id);
         db.prepare(`UPDATE payment_attempts SET status='refunded',updated_at=? WHERE booking_id=?`).run(getNow().toISOString(), booking.id);
-        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.id} · ${reason}`, 'notify_customer_status', { email: true });
+        createNotification(db, booking.customer_id, 'تم تسجيل استرداد الحجز', `${booking.id} · ${reason}`, 'notify_customer_status', { email: true, whatsapp: true });
         saveAudit(db, user.id, `استرداد الحجز ${booking.id}: ${reason}`);
         return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id)) });
       }
@@ -6072,7 +6078,7 @@ export async function createRiwaqApp({
             db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
               VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), current.id, 'bank_transfer', 'pending', Number(current.total), current.currency, '', getNow().toISOString(), getNow().toISOString());
             const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(current.venue_id);
-            if (owner?.owner_id) createNotification(db, owner.owner_id, 'وصل إيصال تحويل وينتظر المراجعة', `${booking.venue} · ${current.id}`, 'notify_owner_booking', { email: true });
+            if (owner?.owner_id) createNotification(db, owner.owner_id, 'وصل إيصال تحويل وينتظر المراجعة', `${booking.venue} · ${current.id}`, 'notify_owner_booking', { email: true, whatsapp: true });
             notifyAdmins(db, 'إيصال تحويل ينتظر المراجعة', `${booking.venue} · ${current.id}`, '', { email: !owner?.owner_id });
             saveAudit(db, user.id, `رفع إيصال تحويل للحجز ${current.id}`);
             return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
@@ -6109,7 +6115,7 @@ export async function createRiwaqApp({
             } else {
               notifyAdmins(db, 'ألغى العميل حجزًا مدفوعًا دون استرداد', `${booking.id} · ${booking.venue}`);
             }
-            if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغى العميل الحجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true });
+            if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغى العميل الحجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true, whatsapp: true });
             createNotification(db, booking.customer_id, refundDue > 0 ? livePayments ? 'سُجل طلب استرداد مبلغك' : 'سُجل طلب إرجاع تجريبي' : 'أُلغي حجزك',
               refundDue > 0 ? `${booking.id} · ${refundDue} ${booking.currency} · بانتظار الإدارة` : `${booking.id} · لا يُسترد الإيجار وفق سياسة الإلغاء`, 'notify_customer_status');
             saveAudit(db, user.id, `إلغاء ${booking.id}؛ ${livePayments ? 'المبلغ' : 'الإرجاع التجريبي'} المستحق ${refundDue}`);
@@ -6118,7 +6124,7 @@ export async function createRiwaqApp({
         }
         httpErrorIf(!['pending', 'awaiting_payment'].includes(booking.status) || booking.payment_status === 'paid', 409, 'يتطلب إلغاء هذا الحجز مراجعة الإدارة وسياسة الاسترداد.', 'cancellation_review_required');
         db.prepare(`UPDATE bookings SET status='cancelled',cancellation_reason='إلغاء بطلب العميل',updated_at=? WHERE id=?`).run(getNow().toISOString(), booking.id);
-        if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true });
+        if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true, whatsapp: true });
         notifyAdmins(db, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue}`);
         saveAudit(db, user.id, `إلغاء الحجز ${booking.id}`);
         return jsonResponse(res, 200, { ok: true });
@@ -6154,7 +6160,7 @@ export async function createRiwaqApp({
             .run(date, lifecycle.responseDeadline(), getNow().toISOString(), booking.id);
           httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
           const detail = `${booking.id} · ${booking.venue} · ${booking.date} ← ${date} · يرجى الرد خلال ${settings.owner_response_hours} ساعة`;
-          if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب تغيير موعد حجز', detail, 'notify_owner_booking', { email: true });
+          if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب تغيير موعد حجز', detail, 'notify_owner_booking', { email: true, whatsapp: true });
           notifyAdmins(db, 'طلب تغيير موعد حجز', detail, '', { email: !booking.owner_id });
           saveAudit(db, user.id, `طلب تغيير موعد ${booking.id} إلى ${date}${services.length ? ` مع ${services.length} خدمة مرتبطة` : ''}`);
         });
@@ -6182,7 +6188,7 @@ export async function createRiwaqApp({
             const unlinked = db.prepare(`UPDATE service_bookings SET venue_booking_id=NULL,updated_at=? WHERE venue_booking_id=?`).run(now, booking.id).changes;
             createNotification(db, booking.customer_id, 'وافق صاحب القاعة على تغيير الموعد',
               `${booking.venue} · ${booking.id} · ${booking.date} ← ${booking.reschedule_date}${unlinked ? ' · خدماتك المرتبطة باقية على موعدها السابق' : ''}`,
-              'notify_customer_status', { email: true });
+              'notify_customer_status', { email: true, whatsapp: true });
             saveAudit(db, user.id, `الموافقة على تغيير موعد ${booking.id} من ${booking.date} إلى ${booking.reschedule_date}`);
           });
         } else {
@@ -6190,7 +6196,7 @@ export async function createRiwaqApp({
           const changed = db.prepare(`UPDATE bookings SET reschedule_status='rejected',reschedule_reason=?,reschedule_date='',updated_at=?
             WHERE id=? AND reschedule_status='pending'`).run(reason, now, booking.id);
           httpErrorIf(!changed.changes, 409, 'لا يوجد طلب تغيير موعد ينتظر الرد.', 'reschedule_not_pending');
-          createNotification(db, booking.customer_id, 'تعذر تغيير موعد الحجز', `${booking.venue} · ${booking.id} · ${reason} · يبقى موعدك ${booking.date}`, 'notify_customer_status', { email: true });
+          createNotification(db, booking.customer_id, 'تعذر تغيير موعد الحجز', `${booking.venue} · ${booking.id} · ${reason} · يبقى موعدك ${booking.date}`, 'notify_customer_status', { email: true, whatsapp: true });
           saveAudit(db, user.id, `رفض تغيير موعد ${booking.id}: ${reason}`);
         }
         return jsonResponse(res, 200, { booking: formatBooking(db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id)) });
@@ -6224,7 +6230,7 @@ export async function createRiwaqApp({
           .run(...(resolve ? [reply, now, now, match[1]] : [reply, now, match[1]]));
         ticket = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(match[1]);
         const about = ticket.booking_id ? `بخصوص الحجز ${ticket.booking_id}` : 'على رسالتك';
-        createNotification(db, ticket.customer_id, `ردّ فريق الدعم ${about}`, reply, '', { email: true });
+        createNotification(db, ticket.customer_id, `ردّ فريق الدعم ${about}`, reply, '', { email: true, whatsapp: true });
         saveAudit(db, user.id, `الرد على رسالة الدعم ${match[1]}`);
       });
       return jsonResponse(res, 200, { id: ticket.id, reply: ticket.reply, replied_at: ticket.replied_at, status: ticket.status });

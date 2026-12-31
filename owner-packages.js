@@ -510,7 +510,7 @@ export function createOwnerPackages({
       } else {
         db.prepare(`UPDATE package_orders SET payment_status='unpaid',review_reason=?,updated_at=? WHERE id=?`)
           .run(reason, getNow().toISOString(), id);
-        notify(db, order.owner_id, 'رُفض إيصال تحويل الباقة', `${order.package_name} · ${reason}`);
+        notify(db, order.owner_id, 'رُفض إيصال تحويل الباقة', `${order.package_name} · ${reason}`, '', { email: true, whatsapp: true });
         audit(db, actorId, `رفض إيصال الطلب ${id}: ${reason}`);
       }
       return orderRow(id);
@@ -528,7 +528,8 @@ export function createOwnerPackages({
       if (order.ad_id) db.prepare('DELETE FROM ads WHERE id=?').run(order.ad_id);
       db.prepare("UPDATE package_orders SET status='cancelled',review_reason=?,updated_at=? WHERE id=?").run(reason, getNow().toISOString(), id);
       notify(db, order.owner_id, order.kind === 'registration' ? 'ألغت الإدارة إعفاءك من رسوم التسجيل' : 'أوقفت الإدارة باقتك',
-        order.kind === 'registration' ? `${reason} · ادفع الرسوم من صفحة الباقات قبل نشر قاعة أو خدمة جديدة.` : `${order.package_name} · ${reason}`);
+        order.kind === 'registration' ? `${reason} · ادفع الرسوم من صفحة الباقات قبل نشر قاعة أو خدمة جديدة.` : `${order.package_name} · ${reason}`,
+        '', { email: true, whatsapp: true });
       audit(db, actorId, `إيقاف الطلب ${id}: ${reason}`);
       return orderRow(id);
     });

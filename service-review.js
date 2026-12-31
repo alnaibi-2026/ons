@@ -140,7 +140,7 @@ export function createServiceReview({ db, getNow, transaction, notify, notifyAdm
       if (isNew) db.prepare("UPDATE provider_services SET review_status='rejected',review_note=?,updated_at=? WHERE id=?").run(reason, now, serviceId);
       notify(db, service.provider_id, isNew ? 'لم تُعتمد خدمتك' : 'لم يُعتمد تعديل خدمتك',
         isNew ? `لم تعتمد الإدارة «${service.name}». السبب: ${reason}. عدّلها وأعد إرسالها.`
-          : `بقيت «${service.name}» كما كانت. السبب: ${reason}.`);
+          : `بقيت «${service.name}» كما كانت. السبب: ${reason}.`, '', { email: true, whatsapp: true });
       audit(db, actorId, `${isNew ? 'رفض الخدمة' : 'رفض تعديل الخدمة'} ${serviceId}: ${reason}`);
     });
   }
