@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'legal_screen.dart';
+import 'phone_rules.dart';
 import 'widgets.dart';
 
 class AuthScreen extends StatefulWidget {
@@ -26,6 +27,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _code = TextEditingController();
   final _phoneCode = TextEditingController();
   final _phone = TextEditingController();
+  late final _dial = ValueNotifier<String>(_countries.first.dial);
   _Mode _mode = _Mode.login;
   bool _codeSent = false;
   // A phone sign-in code found no account: the same code finishes a new one.
@@ -43,6 +45,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool get _phoneSignup => _config['phoneSignup'] == true;
   bool get _phoneRequired => _config['phoneVerificationRequired'] == true;
   bool get _whatsappCodes => _config['whatsappCodes'] == true;
+  List<PhoneCountry> get _countries => phoneCountries(_config);
   /// Sign-up goes by phone whenever WhatsApp codes work. A reset goes by phone unless an email was typed to sign in.
   bool get _byPhone => _phoneSignup && switch (_mode) {
         _Mode.login => false,
@@ -51,25 +54,25 @@ class _AuthScreenState extends State<AuthScreen> {
       };
 
   /// What was typed in the sign-in box, with a phone number sent in full.
-  String get _signInIdentifier {
-    final typed = _email.text.trim().replaceAll(RegExp(r'[\s-]'), '');
-    return RegExp(r'^(\+?968)?[79]\d{7}$').hasMatch(typed) ? '+968${typed.substring(typed.length - 8)}' : _email.text.trim();
-  }
-  String get _phoneNumber => '+968${_phone.text.trim()}';
+  String get _signInIdentifier => typedPhone(_email.text, _countries) ?? _email.text.trim();
+  String get _phoneNumber => '+${_dial.value}${_phone.text.trim()}';
 
   @override
   void dispose() {
     for (final controller in [_name, _email, _password, _code, _phoneCode, _phone]) {
       controller.dispose();
     }
+    _dial.dispose();
     super.dispose();
   }
 
   void _switch(_Mode mode) => setState(() {
         // A number typed to sign in carries over to a password reset by phone.
-        if (mode == _Mode.reset && !_email.text.contains('@')) {
-          final digits = _email.text.replaceAll(RegExp(r'\D'), '');
-          if (digits.length >= 8) _phone.text = digits.substring(digits.length - 8);
+        final typed = mode == _Mode.reset ? typedPhone(_email.text, _countries) : null;
+        if (typed != null) {
+          final (country, local) = splitPhone(typed, _countries);
+          _dial.value = country.dial;
+          _phone.text = local;
         }
         _mode = mode;
         _phoneExists = false;
@@ -84,7 +87,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   /// The registered number goes into the sign-in box, so signing in or recovering the password uses it.
   void _useNumber(_Mode mode) {
-    _email.text = _phone.text.trim();
+    _email.text = _phoneNumber;
     _switch(mode);
   }
 
@@ -246,32 +249,19 @@ class _AuthScreenState extends State<AuthScreen> {
         validator: (value) {
           final input = (value ?? '').trim();
           if (RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(input)) return null;
-          if (_mode == _Mode.login && _phoneSignup && RegExp(r'^(\+?968)?[79]\d{7}$').hasMatch(input.replaceAll(RegExp(r'[\s-]'), ''))) return null;
+          if (_mode == _Mode.login && _phoneSignup && typedPhone(input, _countries) != null) return null;
           return _mode == _Mode.login && _phoneSignup ? 'أدخل رقم هاتفك أو بريدك' : 'أدخل بريدًا صحيحًا';
         },
       );
 
-  String? _phoneError(String? value, {required bool required}) {
-    final input = (value ?? '').trim();
-    if (input.isEmpty) return required ? 'أدخل رقم هاتفك' : null;
-    return RegExp(r'^[79]\d{7}$').hasMatch(input) ? null : 'أدخل 8 أرقام تبدأ بـ 7 أو 9';
-  }
-
-  Widget _phoneField({required bool required}) => TextFormField(
+  Widget _phoneField({required bool required}) => PhoneField(
         key: const ValueKey('auth-phone'),
         controller: _phone,
+        dial: _dial,
+        countries: _countries,
+        label: required ? 'رقم الهاتف *' : 'رقم الهاتف (اختياري)',
+        required: required,
         enabled: !_codeSent,
-        keyboardType: TextInputType.phone,
-        maxLength: 8,
-        textDirection: TextDirection.ltr,
-        autofillHints: const [AutofillHints.telephoneNumberNational],
-        decoration: InputDecoration(
-          labelText: tr(required ? 'رقم الهاتف العُماني *' : 'رقم الهاتف العُماني (اختياري)'),
-          hintText: '9XXXXXXX',
-          counterText: '',
-          prefixText: '+968 ',
-        ),
-        validator: (value) => _phoneError(value, required: required),
       );
 
   Widget _codeField(TextEditingController controller, String label, Key key) => TextFormField(

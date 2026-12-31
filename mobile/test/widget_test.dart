@@ -191,7 +191,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('الاسم الكامل *'), findsOneWidget);
     expect(find.text('البريد الإلكتروني *'), findsOneWidget);
-    expect(find.text('رقم الهاتف العُماني (اختياري)'), findsOneWidget);
+    expect(find.text('رقم الهاتف (اختياري)'), findsOneWidget);
     expect(find.text('كلمة المرور *'), findsOneWidget);
     expect(find.text('إرسال رمز التحقق'), findsOneWidget);
   });
@@ -1280,7 +1280,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     });
     await tester.pumpAndSettle();
-    expect(find.text('أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.'), findsOneWidget);
+    expect(find.text('أدخل رقم هاتف صحيحًا من 8 أرقام يبدأ بـ 7 أو 9.'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('phone-verify-number')), '91234567');
     await tester.runAsync(() async {
       await tester.tap(find.byKey(const Key('phone-verify-send')));

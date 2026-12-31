@@ -11,6 +11,7 @@ import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionK
 import { HttpError, failIf as httpErrorIf } from './http-error.js';
 import { ADMIN_PASSWORD_MINIMUM, passwordProblems } from './password-policy.js';
 import { sendEmail, sendEmailOtp } from './messaging.js';
+import { DEFAULT_PHONE_COUNTRIES, normalizePhoneFor, phoneCountriesFrom, phoneHint, phoneValid } from './phone-rules.js';
 import { backupDatabase, databaseSnapshot } from './database-backup.js';
 import {
   applyPendingRestore, compareWithLive, discardUpload, inspectCopy, queueRestore, readUpload, receiveUpload, RESTORE_PHRASE, restorePaths, saveUploadMeta,
@@ -207,12 +208,16 @@ function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
-function normalizePhone(phone) {
-  const digits = String(phone || '').replace(/[^\d+]/g, '');
-  if (digits.startsWith('+')) return digits;
-  if (/^968\d{8}$/.test(digits)) return `+${digits}`;
-  if (/^\d{8}$/.test(digits)) return `+968${digits}`;
-  return digits;
+/** A local number with the dialing code chosen beside it, in full form; the number alone when no code came with it. */
+function withDial(phone, dial) {
+  const code = String(dial || '').replace(/\D/g, '');
+  const digits = String(phone || '').replace(/\D/g, '');
+  return code && digits && !String(phone).trim().startsWith('+') ? `+${code}${digits}` : phone;
+}
+
+/** A number in full international form, read with the active countries' rules (Oman's when none is given). */
+function normalizePhone(phone, countries = DEFAULT_PHONE_COUNTRIES) {
+  return normalizePhoneFor(phone, countries);
 }
 
 function validatePassword(password, minimum = 8) {
@@ -453,7 +458,7 @@ function validateVenueCoordinates(latitudeValue, longitudeValue) {
   return { latitude, longitude };
 }
 
-function validateOwnerApplication(application = {}) {
+function validateOwnerApplication(application = {}, countries = DEFAULT_PHONE_COUNTRIES) {
   const requiredFields = [
     'owner_type', 'owner_full_name', 'owner_phone', 'bank_name', 'bank_account_number', 'bank_alias',
     'account_holder_english', 'venue_name_ar', 'venue_name_en', 'property_email', 'license_number',
@@ -467,8 +472,8 @@ function validateOwnerApplication(application = {}) {
   httpErrorIf(!['company', 'individual'].includes(application.owner_type), 400, 'نوع المالك غير صالح.', 'invalid_owner_type');
   const ownerFullName = String(application.owner_full_name).trim();
   httpErrorIf(ownerFullName.split(/\s+/).length < 3, 400, 'اكتب الاسم الثلاثي للمالك.', 'invalid_owner_name');
-  const ownerPhone = normalizePhone(application.owner_phone);
-  httpErrorIf(!/^\+968\d{8}$/.test(ownerPhone), 400, 'رقم هاتف المالك العُماني غير صالح.', 'invalid_owner_phone');
+  const ownerPhone = normalizePhone(withDial(application.owner_phone, application.owner_phone_dial), countries);
+  httpErrorIf(!phoneValid(ownerPhone, countries), 400, 'رقم هاتف المالك غير صالح.', 'invalid_owner_phone');
   const coordinates = validateVenueCoordinates(application.latitude, application.longitude);
   httpErrorIf(coordinates.latitude === null, 400, 'حدد موقع القاعة على الخريطة.', 'owner_location_required');
   const propertyEmail = normalizeEmail(application.property_email);
@@ -587,7 +592,7 @@ function approveProviderCommission(db, userId) {
   db.prepare('INSERT OR IGNORE INTO provider_commissions(provider_id,rate) VALUES(?,10)').run(userId);
 }
 
-function validateProviderApplication(application) {
+function validateProviderApplication(application, countries = DEFAULT_PHONE_COUNTRIES) {
   httpErrorIf(!application || typeof application !== 'object' || Array.isArray(application), 400, 'أكمل جميع حقول طلب مقدم الخدمة الإجبارية.', 'provider_application_incomplete');
   const requiredFields = ['provider_full_name','provider_phone','provider_service_type','provider_bank_name','provider_bank_account_number','provider_bank_alias','provider_account_holder_english','has_commercial_record'];
   for (const field of requiredFields) {
@@ -595,8 +600,8 @@ function validateProviderApplication(application) {
   }
   const fullName = validateText(application.provider_full_name, 'اسم مقدم الخدمة الثلاثي', { min: 5, max: 120 });
   httpErrorIf(fullName.split(/\s+/).length < 3, 400, 'اكتب الاسم الثلاثي لمقدم الخدمة.', 'invalid_provider_name');
-  const providerPhone = normalizePhone(application.provider_phone);
-  httpErrorIf(!/^\+968\d{8}$/.test(providerPhone), 400, 'رقم هاتف مقدم الخدمة العُماني غير صالح.', 'invalid_provider_phone');
+  const providerPhone = normalizePhone(withDial(application.provider_phone, application.provider_phone_dial), countries);
+  httpErrorIf(!phoneValid(providerPhone, countries), 400, 'رقم هاتف مقدم الخدمة غير صالح.', 'invalid_provider_phone');
   httpErrorIf(!PROVIDER_CATEGORIES.has(application.provider_service_type), 400, 'اختر نوع خدمة صالحًا.', 'invalid_provider_service_type');
   const hasCommercialRecord = application.has_commercial_record === 'yes';
   httpErrorIf(application.has_commercial_record !== 'yes' && application.has_commercial_record !== 'no',
@@ -2348,7 +2353,9 @@ export async function createRiwaqApp({
   const phoneCodesReady = () => whatsapp.codesReady();
   const phoneSignupOpen = (current) => Boolean(current.phone_signup) && phoneCodesReady();
   const phoneRequired = (current) => Boolean(current.require_phone_verification) && phoneCodesReady();
-  const OMAN_PHONE = /^\+968[79]\d{7}$/;
+  // Numbers are checked against the countries switched on in the markets settings.
+  const phoneCountriesNow = () => phoneCountriesFrom(db);
+  const validPhoneNow = (phone) => phoneValid(phone, phoneCountriesNow());
 
   /** Checks a code sent to this email or number; counts a wrong try. Returns the stored code row. */
   function matchCode(channel, identifier, code) {
@@ -2590,6 +2597,7 @@ export async function createRiwaqApp({
         phoneSignup: phoneSignupOpen(settings),
         phoneVerificationRequired: phoneRequired(settings),
         whatsappCodes: phoneCodesReady(),
+        phoneCountries: phoneCountriesNow(),
         maintenanceMode: settings.maintenance_mode,
         passwordMinLength: settings.password_min_length,
         platformName: settings.platform_name,
@@ -2632,8 +2640,8 @@ export async function createRiwaqApp({
       if (channel === 'phone') {
         httpErrorIf(!phoneCodesReady(), 409, 'إرسال رموز التحقق عبر واتساب غير متاح حاليًا. استخدم البريد الإلكتروني.', 'whatsapp_codes_unavailable');
         httpErrorIf(purpose !== 'phone' && !settings.phone_signup, 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
-        const phone = normalizePhone(body.identifier);
-        httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
+        const phone = normalizePhone(body.identifier, phoneCountriesNow());
+        httpErrorIf(!validPhoneNow(phone), 400, phoneHint(phoneCountriesNow()), 'invalid_phone');
         if (purpose === 'register' || purpose === 'phone') {
           httpErrorIf(verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر. سجّل الدخول به بدلًا من ذلك.', 'phone_exists');
         }
@@ -2650,7 +2658,7 @@ export async function createRiwaqApp({
         }
         limitPhoneCodes(`address:${clientAddress(req)}`);
       }
-      const identifier = channel === 'phone' ? normalizePhone(body.identifier) : normalizeEmail(body.identifier);
+      const identifier = channel === 'phone' ? normalizePhone(body.identifier, phoneCountriesNow()) : normalizeEmail(body.identifier);
       if (purpose === 'register' && channel === 'email') {
         httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=? AND active=1').get(identifier),
           409, 'يوجد حساب مسجل بهذا البريد بالفعل. سجّل الدخول بدلاً من إنشاء حساب جديد.', 'email_exists');
@@ -2689,7 +2697,7 @@ export async function createRiwaqApp({
       // A forgotten password comes back by an email code, or by a WhatsApp code to a proven phone number.
       const byPhone = body.channel === 'phone';
       httpErrorIf(byPhone && !phoneSignupOpen(settings), 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
-      const identifier = byPhone ? normalizePhone(body.identifier) : normalizeEmail(body.identifier);
+      const identifier = byPhone ? normalizePhone(body.identifier, phoneCountriesNow()) : normalizeEmail(body.identifier);
       validateNewPassword(body.new_password, settings.password_min_length, byPhone ? { phone: identifier } : { email: identifier });
       await resetPassword({
         db, email: identifier, channel: byPhone ? 'phone' : 'email', code: String(body.code || '').trim(), newPassword: body.new_password, getNow,
@@ -2701,7 +2709,7 @@ export async function createRiwaqApp({
     if (method === 'POST' && pathname === '/api/auth/otp/verify') {
       const body = await readJson(req);
       const channel = body.channel;
-      const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier);
+      const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier, phoneCountriesNow());
       const identifierHash = hash(`${channel}:${identifier}`);
       const code = String(body.code || '').trim();
       httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_channel');
@@ -2747,7 +2755,7 @@ export async function createRiwaqApp({
       httpErrorIf(!settings.allow_registration, 403, 'إنشاء الحسابات متوقف حاليًا.', 'registration_disabled');
       const body = await readJson(req, MAX_OWNER_APPLICATION_JSON_BYTES);
       const channel = body.channel;
-      const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier);
+      const identifier = channel === 'email' ? normalizeEmail(body.identifier) : normalizePhone(body.identifier, phoneCountriesNow());
       const code = String(body.code || '').trim();
       httpErrorIf(!['email', 'phone'].includes(channel), 400, 'اختر البريد الإلكتروني أو رقم الهاتف.', 'invalid_channel');
       httpErrorIf(channel === 'phone' && !phoneSignupOpen(settings), 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
@@ -2767,19 +2775,19 @@ export async function createRiwaqApp({
       let ownerApplicationImages = [];
       let providerApplication = null;
       if (body.role === 'owner' && body.application) {
-        ownerApplication = validateOwnerApplication(body.application);
+        ownerApplication = validateOwnerApplication(body.application, phoneCountriesNow());
         ownerApplication.policy_answers = validatePolicyAnswers(db, body.application.policy_answers, { required: true });
         ownerApplicationImages = validateOwnerApplicationImages(body.application.images || []);
       }
       if (body.role === 'provider' && body.application) {
-        providerApplication = validateProviderApplication(body.application);
+        providerApplication = validateProviderApplication(body.application, phoneCountriesNow());
       }
       let phone = '';
       let phoneProven = channel === 'phone';
       if (channel === 'email') {
         if (body.phone !== undefined && String(body.phone).trim()) {
-          phone = normalizePhone(body.phone);
-          httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
+          phone = normalizePhone(body.phone, phoneCountriesNow());
+          httpErrorIf(!validPhoneNow(phone), 400, phoneHint(phoneCountriesNow()), 'invalid_phone');
           httpErrorIf(verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر.', 'phone_exists');
           // A WhatsApp code proves the number; without one it is kept but not verified.
           if (body.phone_code) {
@@ -2856,9 +2864,9 @@ export async function createRiwaqApp({
       const name = validateText(body.name, 'الاسم', { min: 2, max: 80 });
       const email = normalizeEmail(body.email);
       httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254, 400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
-      const phone = body.phone === undefined || body.phone === '' ? '' : normalizePhone(body.phone);
-      if (body.phone !== undefined && body.phone !== '' && !/^\+968\d{8}$/.test(phone)) {
-        httpErrorIf(true, 400, 'أدخل 8 أرقام عمانية فقط؛ يضاف رمز الدولة +968 تلقائياً.', 'invalid_phone');
+      const phone = body.phone === undefined || body.phone === '' ? '' : normalizePhone(body.phone, phoneCountriesNow());
+      if (body.phone !== undefined && body.phone !== '' && !validPhoneNow(phone)) {
+        httpErrorIf(true, 400, phoneHint(phoneCountriesNow()), 'invalid_phone');
       }
       validateNewPassword(body.password, loadPlatformSettings(db).password_min_length, { email, phone, name });
       httpErrorIf(!['customer', 'owner', 'provider'].includes(body.role), 400, 'اختر نوع حساب صالحًا.', 'invalid_role');
@@ -2900,7 +2908,7 @@ export async function createRiwaqApp({
         loginAttempts.set(addressKey, addressAttempts);
       };
       // Customers may type their verified phone number instead of the email.
-      const phone = !adminPanel && !EMAIL_PATTERN.test(email) && OMAN_PHONE.test(normalizePhone(body.email)) ? normalizePhone(body.email) : '';
+      const phone = !adminPanel && !EMAIL_PATTERN.test(email) && validPhoneNow(normalizePhone(body.email, phoneCountriesNow())) ? normalizePhone(body.email, phoneCountriesNow()) : '';
       const inactiveUser = EMAIL_PATTERN.test(email)
         ? db.prepare('SELECT id,role,active,email FROM users WHERE email=? AND active=0').get(email)
         : phone && !verifiedPhoneOwner(phone) ? db.prepare('SELECT id FROM users WHERE phone=? AND phone_verified=1 AND active=0').get(phone) : null;
@@ -3284,7 +3292,7 @@ export async function createRiwaqApp({
         httpErrorIf(existing?.status === 'pending', 409, 'طلبك قيد المراجعة بالفعل.', 'owner_application_pending');
         httpErrorIf(existing?.status === 'approved' || hasUserRole(db, user.id, db.prepare('SELECT role FROM users WHERE id=?').get(user.id).role, 'owner'),
           409, 'تمت الموافقة على حسابك كصاحب قاعة بالفعل.', 'owner_already_approved');
-        const application = validateOwnerApplication(body.application || body);
+        const application = validateOwnerApplication(body.application || body, phoneCountriesNow());
         application.policy_answers = validatePolicyAnswers(db, (body.application || body).policy_answers, { required: true });
         const images = validateOwnerApplicationImages(body.application?.images || []);
         const createdAt = getNow().toISOString();
@@ -3310,7 +3318,7 @@ export async function createRiwaqApp({
       httpErrorIf(isDemoAccount(user.id), 403, 'سجّل الدخول أو أنشئ حسابًا لتقديم الطلب.', 'registration_required');
       httpErrorIf(providerRoleAvailable, 409, 'حسابك معتمد كمقدم خدمة بالفعل.', 'provider_already_approved');
       httpErrorIf(current()?.status === 'pending', 409, 'طلبك قيد المراجعة بالفعل.', 'provider_application_pending');
-      const application = validateProviderApplication(body.application);
+      const application = validateProviderApplication(body.application, phoneCountriesNow());
       dbTransaction(db, () => {
         saveProviderApplication(db, user.id, application, getNow().toISOString());
         saveAudit(db, user.id, 'إرسال طلب مقدم خدمة من حساب قائم');
@@ -3383,8 +3391,8 @@ export async function createRiwaqApp({
     if (method === 'PUT' && pathname === '/api/account/phone') {
       httpErrorIf(user.is_guest, 403, 'سجّل الدخول أولًا.', 'guest_account');
       const body = await readJson(req);
-      const phone = normalizePhone(body.phone);
-      httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
+      const phone = normalizePhone(body.phone, phoneCountriesNow());
+      httpErrorIf(!validPhoneNow(phone), 400, phoneHint(phoneCountriesNow()), 'invalid_phone');
       httpErrorIf(verifiedPhoneOwner(phone, user.id), 409, 'هذا الرقم موثّق في حساب آخر.', 'phone_exists');
       matchCode('phone', phone, String(body.code || '').trim());
       dbTransaction(db, () => {

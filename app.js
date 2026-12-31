@@ -204,6 +204,53 @@ function h(value = '') {
   })[char]);
 }
 
+// ---------- phone numbers ----------
+// The countries switched on in the markets settings, each with its dialing code, length and first digits.
+const DEFAULT_PHONE_COUNTRIES = [{ country: 'OM', name: 'سلطنة عُمان', dial: '968', length: 8, starts: '79' }];
+const phoneCountries = () => (Array.isArray(state.phoneCountries) && state.phoneCountries.length ? state.phoneCountries : DEFAULT_PHONE_COUNTRIES);
+const phoneLocalPattern = (country) => new RegExp(`^[${country.starts}]\\d{${country.length - 1}}$`);
+
+/** What to type, in words, for one country. */
+function phoneHint(country = phoneCountries()[0]) {
+  return `أدخل رقم هاتف صحيحًا من ${country.length} أرقام يبدأ بـ ${[...country.starts].join(' أو ')}.`;
+}
+
+/** A phone box: the dialing code (a list when several countries are on) and the local digits. */
+function phoneInputMarkup(name, { required = false, value = '' } = {}) {
+  const countries = phoneCountries();
+  const current = countries.find((country) => String(value).startsWith(`+${country.dial}`)) || countries[0];
+  const local = value ? String(value).replace(`+${current.dial}`, '') : '';
+  const code = countries.length > 1
+    ? `<select name="${name}_dial" dir="ltr" aria-label="رمز الدولة">${countries.map((country) => `<option value="${h(country.dial)}" ${country === current ? 'selected' : ''}>+${h(country.dial)}</option>`).join('')}</select>`
+    : `<span dir="ltr">+${h(current.dial)}</span><input type="hidden" name="${name}_dial" value="${h(current.dial)}" />`;
+  const longest = Math.max(...countries.map((country) => country.length));
+  const placeholder = countries.length > 1 ? 'رقم الهاتف' : `${current.starts[0]}${'X'.repeat(current.length - 1)}`;
+  return `<div class="oman-phone-input">${code}<input name="${name}" type="tel" autocomplete="tel" maxlength="${longest}" inputmode="numeric" placeholder="${placeholder}" ${required ? 'required' : ''} value="${h(local)}" /></div>`;
+}
+
+/** The number from a phone box in full form, "+" code and digits; empty when left blank. Throws when it does not fit the country. */
+function readPhone(source, name) {
+  const get = (key) => (typeof source?.get === 'function' ? source.get(key) : source?.[key]);
+  const digits = String(get(name) || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const countries = phoneCountries();
+  const country = countries.find((item) => item.dial === String(get(`${name}_dial`) || '')) || countries[0];
+  if (!phoneLocalPattern(country).test(digits)) throw new Error(phoneHint(country));
+  return `+${country.dial}${digits}`;
+}
+
+/** A number typed in the sign-in box, in full form; null when it is not a phone number of an active country. */
+function typedPhone(value) {
+  const typed = String(value || '').trim().replace(/[\s-]/g, '');
+  const digits = typed.replace(/^\+|^00/, '');
+  if (!/^\d+$/.test(digits)) return null;
+  for (const country of phoneCountries()) {
+    if (digits.startsWith(country.dial) && phoneLocalPattern(country).test(digits.slice(country.dial.length))) return `+${digits}`;
+  }
+  const local = phoneCountries().find((country) => phoneLocalPattern(country).test(digits));
+  return local ? `+${local.dial}${digits}` : null;
+}
+
 const iconPaths = {
   dashboard: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/>',
   bookings: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
@@ -811,7 +858,7 @@ function providerRegistrationFields(prefix = '') {
       <h3 class="form-field full">بيانات مقدم الخدمة</h3>
       <label class="form-field"><span>نوع الخدمة <b>*</b></span><select name="provider_service_type" required><option value="">اختر نوع الخدمة</option>${categories}</select></label>
       ${renderFormField('اسم مقدم الخدمة الثلاثي', 'provider_full_name', '', { required: true })}
-      <label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="provider_phone" type="tel" maxlength="8" inputmode="numeric" autocomplete="tel" pattern="[0-9]{8}" placeholder="00000000" required /></div></label>
+      <label class="form-field"><span>رقم الهاتف <b>*</b></span>${phoneInputMarkup('provider_phone', { required: true })}</label>
       <h3 class="form-field full">معلومات البنك</h3>
       <label class="form-field"><span>اختر البنك <b>*</b></span><select name="provider_bank_name" required><option value="">اختر البنك</option>${OMAN_BANKS.map((bank) => `<option value="${h(bank)}">${h(bank)}</option>`).join('')}</select></label>
       ${renderFormField('رقم الحساب البنكي', 'provider_bank_account_number', '', { required: true })}
@@ -914,7 +961,7 @@ function ownerRegistrationFields(prefix = '') {
       <h3 class="form-field full">بيانات المالك والعقار</h3>
       <label class="form-field"><span>نوع المالك <b>*</b></span><select name="owner_type" required><option value="">اختر النوع</option><option value="company">شركة</option><option value="individual">فرد</option></select></label>
       ${renderFormField('اسم المالك الثلاثي', 'owner_full_name', '', { required: true })}
-      <label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="owner_phone" type="tel" maxlength="8" inputmode="numeric" autocomplete="tel" pattern="[0-9]{8}" placeholder="00000000" required /></div><small class="help-text">أدخل 8 أرقام فقط؛ يضاف رمز عُمان +968 تلقائياً.</small></label>
+      <label class="form-field"><span>رقم الهاتف <b>*</b></span>${phoneInputMarkup('owner_phone', { required: true })}</label>
       <h3 class="form-field full">معلومات البنك</h3>
       <label class="form-field"><span>اختر البنك <b>*</b></span><select name="bank_name" required><option value="">اختر البنك</option>${OMAN_BANKS.map((bank) => `<option value="${h(bank)}">${h(bank)}</option>`).join('')}</select></label>
       ${renderFormField('رقم الحساب البنكي', 'bank_account_number', '', { required: true })}
@@ -964,8 +1011,8 @@ function renderAuth() {
         ${state.authMode === 'login'
     ? `<label class="form-field"><span>${state.phoneLoginEnabled ? 'رقم الهاتف أو البريد الإلكتروني' : 'البريد الإلكتروني'} <b>*</b></span><input name="email" type="${state.phoneLoginEnabled ? 'text' : 'email'}" dir="ltr" autocomplete="username" maxlength="254" required placeholder="${state.phoneLoginEnabled ? '9XXXXXXX أو name@example.com' : 'البريد المسجل'}" value="${h(rememberedEmail)}" /></label>`
     : byPhone
-      ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز التحقق على واتساب هذا الرقم.</p><label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" dir="ltr" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>`
-      : `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" dir="ltr" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>${state.phoneRequired ? '<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label>' : '<label class="form-field"><span>رقم الهاتف العُماني (اختياري)</span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX"  /></div></label>'}`}
+      ? `<label class="form-field"><span>رقم الهاتف <b>*</b></span>${phoneInputMarkup('phone', { required: true })}</label><p class="help-text">يصلك رمز التحقق على واتساب هذا الرقم.</p><label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" dir="ltr" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>`
+      : `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" dir="ltr" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label><label class="form-field"><span>${state.phoneRequired ? 'رقم الهاتف <b>*</b>' : 'رقم الهاتف (اختياري)'}</span>${phoneInputMarkup('phone', { required: state.phoneRequired })}</label>`}
         <label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="${state.authMode === 'login' ? 'current-password' : 'new-password'}" ${state.authMode === 'register' ? `minlength="${state.passwordMinLength}"` : ''} maxlength="200" required placeholder="كلمة المرور" /></label>${state.authMode === 'register' ? passwordRulesNote() : ''}
         ${state.authMode === 'register' ? '<p class="help-text">تبدأ بحساب مستخدم عادي، ويمكنك من الإعدادات التقدم لتكون صاحب قاعة أو مقدم خدمة.</p>' : ''}
         <p id="auth-error" class="auth-error" role="alert" hidden></p>
@@ -4958,16 +5005,14 @@ function accountNumbers() {
 
 /** Proves the account's phone number with a WhatsApp code: first the number, then the code. */
 function openPhoneVerification() {
-  const current = String(state.user.phone || '').replace(/^\+968/, '');
   openDialog({
     title: 'توثيق رقم الهاتف',
     eyebrow: 'رمز على واتساب',
-    body: `<p class="help-text">يصلك رمز من 6 أرقام على واتساب. الرقم الموثّق تستطيع الدخول به بدل البريد.</p><label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" value="${h(current)}" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label>`,
+    body: `<p class="help-text">يصلك رمز من 6 أرقام على واتساب. الرقم الموثّق تستطيع الدخول به بدل البريد.</p><label class="form-field"><span>رقم الهاتف <b>*</b></span>${phoneInputMarkup('phone', { required: true, value: state.user.phone || '' })}</label>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الرمز', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
-      const digits = String(form.get('phone') || '').replace(/\D/g, '');
-      if (!/^[79]\d{7}$/.test(digits)) throw new Error('أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.');
-      const phone = `+968${digits}`;
+      const phone = readPhone(form, 'phone');
+      if (!phone) throw new Error(phoneHint());
       await api('/api/auth/otp/request', { method: 'POST', body: { channel: 'phone', identifier: phone, purpose: 'phone' } });
       openDialog({
         title: 'رمز التحقق',
@@ -5040,8 +5085,7 @@ async function submitAuth(event) {
   requestInFlight = true;
   const byPhone = state.phoneLoginEnabled && state.authMode === 'register';
   try {
-    const phone = String(data.phone || '').replace(/\D/g, '');
-    if (phone && !/^[79]\d{7}$/.test(phone)) throw new Error('أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.');
+    const phone = readPhone(data, 'phone');
     if (state.authMode === 'register') {
       if (String(data.password || '').length < state.passwordMinLength) {
         throw new Error(`يجب أن تتكون كلمة المرور من ${state.passwordMinLength} حروف على الأقل.`);
@@ -5049,16 +5093,16 @@ async function submitAuth(event) {
       // Everyone starts as a customer; owners and providers apply from the settings.
       data.role = 'customer';
       if (byPhone) {
-        await requestOtp('phone', `+968${phone}`, 'register', data);
+        await requestOtp('phone', phone, 'register', data);
         return;
       }
       if (state.phoneRequired && !phone) throw new Error('أضف رقم هاتفك ووثّقه بالرمز الذي يصلك على واتساب.');
-      await requestOtp('email', String(data.email || '').trim(), 'register', { ...data, phone: phone ? `+968${phone}` : '' });
+      await requestOtp('email', String(data.email || '').trim(), 'register', { ...data, phone });
       return;
     }
     // One box signs in with a phone number or an email; a number is sent in full.
-    const typed = String(data.email || '').trim().replace(/[\s-]/g, '');
-    if (state.authMode === 'login' && /^(\+?968)?[79]\d{7}$/.test(typed)) data.email = `+968${typed.slice(-8)}`;
+    const asPhone = state.authMode === 'login' ? typedPhone(data.email) : null;
+    if (asPhone) data.email = asPhone;
     const route = state.authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
     const result = await api(route, { method: 'POST', body: data });
     state.user = result.user;
@@ -5069,7 +5113,8 @@ async function submitAuth(event) {
     const box = document.getElementById('auth-error');
     if (error.code === 'phone_exists' && byPhone && state.authMode === 'register') {
       // The number already has an account: say so, and offer to sign in or recover the password.
-      const phone = String(data.phone || '').replace(/\D/g, '');
+      let phone = '';
+      try { phone = readPhone(data, 'phone'); } catch { phone = ''; }
       box.innerHTML = `هذا الرقم مسجل لدينا بالفعل. سجّل الدخول به، أو استعد كلمة المرور إذا نسيتها.<span class="auth-error-actions"><button class="button button-soft button-small" type="button" id="auth-exists-login">تسجيل الدخول</button><button class="button button-primary button-small" type="button" id="auth-exists-forgot">نسيت كلمة المرور</button></span>`;
       box.hidden = false;
       document.getElementById('auth-exists-login').addEventListener('click', () => { state.authMode = 'login'; render(); });
@@ -5157,7 +5202,8 @@ async function loadPublicConfig() {
     if (maintenanceChanged || (nameChanged && !state.user)) render();
     state.webPushConfigured = Boolean(config.webPush);
     state.demoAccountsEnabled = Boolean(config.demoAccountsEnabled);
-    const phoneSettings = [Boolean(config.phoneSignup), Boolean(config.phoneVerificationRequired), Boolean(config.whatsappCodes)];
+    state.phoneCountries = Array.isArray(config.phoneCountries) ? config.phoneCountries : [];
+  const phoneSettings = [Boolean(config.phoneSignup), Boolean(config.phoneVerificationRequired), Boolean(config.whatsappCodes)];
     const phoneChanged = phoneSettings.join() !== [state.phoneLoginEnabled, state.phoneRequired, state.whatsappCodes].join();
     [state.phoneLoginEnabled, state.phoneRequired, state.whatsappCodes] = phoneSettings;
     if (!state.phoneLoginEnabled && state.authMethod === 'phone') {

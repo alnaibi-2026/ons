@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'api.dart';
 import 'app_state.dart';
 import 'format.dart';
+import 'phone_rules.dart';
 import 'widgets.dart';
 
 /// The account's email, or its phone number for accounts made with a phone (their address is a placeholder).
@@ -56,17 +57,24 @@ class PhoneVerifyPage extends StatefulWidget {
 }
 
 class _PhoneVerifyPageState extends State<PhoneVerifyPage> {
-  late final _phone = TextEditingController(text: text(widget.state.user?['phone']).replaceFirst('+968', ''));
+  late final List<PhoneCountry> _countries = phoneCountries(widget.state.config);
+  late final (PhoneCountry, String) _current = text(widget.state.user?['phone']).isEmpty
+      ? (_countries.first, '')
+      : splitPhone(text(widget.state.user?['phone']), _countries);
+  late final _phone = TextEditingController(text: _current.$2);
+  late final _dial = ValueNotifier<String>(_current.$1.dial);
   final _code = TextEditingController();
   bool _sent = false;
   bool _busy = false;
   String _error = '';
 
-  String get _number => '+968${_phone.text.trim()}';
+  String get _number => '+${_dial.value}${_phone.text.trim()}';
+  PhoneCountry get _country => _countries.firstWhere((item) => item.dial == _dial.value, orElse: () => _countries.first);
 
   @override
   void dispose() {
     _phone.dispose();
+    _dial.dispose();
     _code.dispose();
     super.dispose();
   }
@@ -86,8 +94,8 @@ class _PhoneVerifyPageState extends State<PhoneVerifyPage> {
   }
 
   Future<void> _send() => _run(() async {
-        if (!RegExp(r'^[79]\d{7}$').hasMatch(_phone.text.trim())) {
-          setState(() => _error = 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.');
+        if (!_country.fits(_phone.text.trim())) {
+          setState(() => _error = _country.hint);
           return;
         }
         await widget.state.api.post('/api/auth/otp/request', {'channel': 'phone', 'identifier': _number, 'purpose': 'phone'});
@@ -114,14 +122,13 @@ class _PhoneVerifyPageState extends State<PhoneVerifyPage> {
         children: [
           const Text('يصلك رمز من 6 أرقام على واتساب. الرقم الموثّق تستطيع الدخول به بدل البريد.', style: TextStyle(color: muted)),
           const SizedBox(height: 16),
-          TextField(
+          PhoneField(
             key: const Key('phone-verify-number'),
             controller: _phone,
+            dial: _dial,
+            countries: _countries,
+            label: 'رقم الهاتف *',
             enabled: !_sent && !_busy,
-            keyboardType: TextInputType.phone,
-            maxLength: 8,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(labelText: tr('رقم الهاتف العُماني *'), prefixText: '+968 ', hintText: '9XXXXXXX', counterText: ''),
           ),
           if (_sent) ...[
             const SizedBox(height: 8),

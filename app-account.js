@@ -4,7 +4,7 @@ function openPasswordRecovery(phone = '') {
   // What was typed in the sign-in box decides: an email gets an email code, anything else a WhatsApp code.
   const typed = String(document.querySelector('#auth-form [name="email"]')?.value || '').trim();
   if (state.phoneLoginEnabled && (phone || !typed.includes('@'))) {
-    openPhonePasswordRecovery(phone || typed.replace(/\D/g, '').slice(-8));
+    openPhonePasswordRecovery(phone || typedPhone(typed) || '');
     return;
   }
   openDialog({
@@ -25,10 +25,11 @@ function openPhonePasswordRecovery(phone = '') {
   openDialog({
     title: 'استعادة كلمة المرور',
     eyebrow: 'نرسل رمزًا على واتساب',
-    body: `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required value="${h(phone)}" /></div></label><p class="help-text">إذا كان حسابك بالبريد الإلكتروني فقط، اكتب بريدك في خانة الدخول ثم اضغط «نسيت كلمة المرور؟».</p>`,
+    body: `<label class="form-field"><span>رقم الهاتف <b>*</b></span>${phoneInputMarkup('phone', { required: true, value: phone })}</label><p class="help-text">إذا كان حسابك بالبريد الإلكتروني فقط، اكتب بريدك في خانة الدخول ثم اضغط «نسيت كلمة المرور؟».</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الرمز', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
-      const number = `+968${String(form.get('phone') || '').replace(/\D/g, '')}`;
+      const number = readPhone(form, 'phone');
+      if (!number) throw new Error(phoneHint());
       const result = await api('/api/auth/otp/request', { method: 'POST', body: { channel: 'phone', identifier: number, purpose: 'reset' } });
       openNewPassword(number, result.dev_code, 'phone');
     },

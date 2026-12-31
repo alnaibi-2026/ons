@@ -4109,7 +4109,7 @@ const handlers = {
       ${field({ name: 'name', label: 'اسم مقدم الخدمة', required: true })}
       ${field({ name: 'email', label: 'البريد الإلكتروني', type: 'email', required: true })}
       ${field({ name: 'password', label: 'كلمة المرور', type: 'password', required: true })}${PASSWORD_RULES}
-      ${field({ name: 'phone', label: 'رقم الهاتف العُماني', placeholder: '00000000' })}
+      ${field({ name: 'phone', label: 'رقم الهاتف', placeholder: '00000000' })}
       </div><div class="field"><span>التخصصات</span><div class="settings-toggle-grid">
       ${Object.entries(PROVIDER_CATEGORY_LABELS).map(([key,label]) => `<label class="settings-toggle"><input type="checkbox" name="categories" value="${key}"/><span><strong>${h(label)}</strong></span></label>`).join('')}
       </div></div><label class="check"><input type="checkbox" name="active" checked/> الحساب نشط</label>`,

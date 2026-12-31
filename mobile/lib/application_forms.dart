@@ -7,6 +7,7 @@ import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'phone_rules.dart';
 import 'format.dart';
 import 'map_view.dart';
 import 'widgets.dart';
@@ -83,12 +84,22 @@ mixin _FormHelpers<T extends StatefulWidget> on State<T> {
 
   TextEditingController controller(String name) => fields.putIfAbsent(name, TextEditingController.new);
 
+  /// The dialing code chosen beside each phone box.
+  final Map<String, ValueNotifier<String>> dials = {};
+  ValueNotifier<String> dialFor(String name) => dials.putIfAbsent(name, () => ValueNotifier(phoneCountries(state.config).first.dial));
+
+  /// A phone box's number in full form.
+  String phone(String name) => '+${dialFor(name).value}${value(name)}';
+
   String value(String name) => controller(name).text.trim();
 
   @override
   void dispose() {
     for (final field in fields.values) {
       field.dispose();
+    }
+    for (final dial in dials.values) {
+      dial.dispose();
     }
     super.dispose();
   }
@@ -134,20 +145,12 @@ mixin _FormHelpers<T extends StatefulWidget> on State<T> {
 
   Widget omanPhone(String name, String label) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: TextFormField(
+        child: PhoneField(
           key: ValueKey('apply-$name'),
           controller: controller(name),
-          keyboardType: TextInputType.phone,
-          maxLength: 8,
-          textDirection: TextDirection.ltr,
-          decoration: InputDecoration(
-            labelText: '${tr(label)} *',
-            counterText: '',
-            prefixText: '+968 ',
-            prefixStyle: const TextStyle(color: muted),
-            helperText: tr('أدخل 8 أرقام فقط؛ يضاف رمز عُمان +968 تلقائيًا.'),
-          ),
-          validator: (raw) => RegExp(r'^\d{8}$').hasMatch((raw ?? '').trim()) ? null : tr('أدخل 8 أرقام.'),
+          dial: dialFor(name),
+          countries: phoneCountries(state.config),
+          label: '${tr(label)} *',
         ),
       );
 
@@ -271,7 +274,7 @@ class _OwnerApplicationPageState extends State<OwnerApplicationPage> with _FormH
     final application = {
       'owner_type': _ownerType,
       'owner_full_name': value('owner_full_name'),
-      'owner_phone': '+968${value('owner_phone')}',
+      'owner_phone': phone('owner_phone'),
       'bank_name': _bank,
       'bank_account_number': value('bank_account_number'),
       'bank_alias': value('bank_alias'),
@@ -332,7 +335,7 @@ class _OwnerApplicationPageState extends State<OwnerApplicationPage> with _FormH
           section('بيانات المالك', [
             choice('نوع المالك', _ownerType, {'company': tr('شركة'), 'individual': tr('فرد')}, (picked) => setState(() => _ownerType = picked)),
             input('owner_full_name', 'اسم المالك الثلاثي', max: 120, check: _threeNames),
-            omanPhone('owner_phone', 'رقم الهاتف العُماني'),
+            omanPhone('owner_phone', 'رقم الهاتف'),
           ]),
           section('معلومات البنك', [
             choice('اختر البنك', _bank, {for (final bank in omanBanks) bank: tr(bank)}, (picked) => setState(() => _bank = picked)),
@@ -465,7 +468,7 @@ class _ProviderApplicationPageState extends State<ProviderApplicationPage> with 
         'application': {
           'provider_service_type': _service,
           'provider_full_name': value('provider_full_name'),
-          'provider_phone': '+968${value('provider_phone')}',
+          'provider_phone': phone('provider_phone'),
           'provider_bank_name': _bank,
           'provider_bank_account_number': value('provider_bank_account_number'),
           'provider_bank_alias': value('provider_bank_alias'),
@@ -498,7 +501,7 @@ class _ProviderApplicationPageState extends State<ProviderApplicationPage> with 
               choice('نوع الخدمة', _service, {for (final entry in providerCategories.entries) entry.key: tr(entry.value)},
                   (picked) => setState(() => _service = picked)),
               input('provider_full_name', 'اسم مقدم الخدمة الثلاثي', max: 120, check: _threeNames),
-              omanPhone('provider_phone', 'رقم الهاتف العُماني'),
+              omanPhone('provider_phone', 'رقم الهاتف'),
             ]),
             section('معلومات البنك', [
               choice('اختر البنك', _bank, {for (final bank in omanBanks) bank: tr(bank)}, (picked) => setState(() => _bank = picked)),
