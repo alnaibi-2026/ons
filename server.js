@@ -11,7 +11,7 @@ import { createThawaniCredentialStore, ensureThawaniSchema, isThawaniEncryptionK
 import { HttpError, failIf as httpErrorIf } from './http-error.js';
 import { ADMIN_PASSWORD_MINIMUM, passwordProblems } from './password-policy.js';
 import { sendEmail, sendEmailOtp } from './messaging.js';
-import { DEFAULT_PHONE_COUNTRIES, normalizePhoneFor, phoneCountriesFrom, phoneHint, phoneValid } from './phone-rules.js';
+import { DEFAULT_PHONE_COUNTRIES, PHONE_RULES, normalizePhoneFor, phoneCountriesFrom, phoneHint, phoneValid } from './phone-rules.js';
 import { backupDatabase, databaseSnapshot } from './database-backup.js';
 import {
   applyPendingRestore, compareWithLive, discardUpload, inspectCopy, queueRestore, readUpload, receiveUpload, RESTORE_PHRASE, restorePaths, saveUploadMeta,
@@ -93,6 +93,9 @@ const INITIAL_MARKETS = [
   { code: 'OM', name: 'سلطنة عُمان', currency_code: 'OMR', symbol: 'ر.ع.', tax: 5, time_zone: 'Asia/Muscat', cities: OMAN_WILAYAS, active: 1 },
   { code: 'SA', name: 'المملكة العربية السعودية', currency_code: 'SAR', symbol: 'ر.س.', tax: 15, time_zone: 'Asia/Riyadh', cities: ['الرياض', 'جدة', 'الدمام', 'مكة المكرمة'], active: 0 },
   { code: 'AE', name: 'الإمارات العربية المتحدة', currency_code: 'AED', symbol: 'د.إ.', tax: 5, time_zone: 'Asia/Dubai', cities: ['دبي', 'أبوظبي', 'الشارقة'], active: 0 },
+  { code: 'KW', name: 'دولة الكويت', currency_code: 'KWD', symbol: 'د.ك.', tax: 0, time_zone: 'Asia/Kuwait', cities: ['مدينة الكويت', 'حولي', 'الفروانية', 'الأحمدي', 'الجهراء', 'مبارك الكبير'], active: 0 },
+  { code: 'QA', name: 'دولة قطر', currency_code: 'QAR', symbol: 'ر.ق.', tax: 0, time_zone: 'Asia/Qatar', cities: ['الدوحة', 'الريان', 'الوكرة', 'الخور'], active: 0 },
+  { code: 'BH', name: 'مملكة البحرين', currency_code: 'BHD', symbol: 'د.ب.', tax: 10, time_zone: 'Asia/Bahrain', cities: ['المنامة', 'المحرق', 'الرفاع', 'مدينة عيسى'], active: 0 },
 ];
 
 const INITIAL_VENUE_TYPES = ['قاعة مناسبات', 'قصر أفراح', 'حديقة مناسبات', 'استراحة'];
@@ -206,6 +209,19 @@ function parseCookies(header = '') {
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
+}
+
+/** A market's phone rule from the admin form: the dialing code, the number of local digits and the digits a mobile starts with. */
+function validateMarketPhone(body, market) {
+  const given = ['phone_dial', 'phone_length', 'phone_starts'].some((key) => body[key] !== undefined);
+  if (!given) return { dial: market.phone_dial || '', length: Number(market.phone_length) || 0, starts: market.phone_starts || '' };
+  const dial = String(body.phone_dial || '').replace(/\D/g, '');
+  const length = Number(body.phone_length);
+  const starts = [...new Set(String(body.phone_starts || '').replace(/\D/g, ''))].join('');
+  httpErrorIf(!/^\d{1,4}$/.test(dial), 400, 'رمز الاتصال الدولي من 1 إلى 4 أرقام، مثل 965.', 'invalid_phone_dial');
+  httpErrorIf(!Number.isInteger(length) || length < 6 || length > 12, 400, 'عدد أرقام الهاتف بين 6 و12.', 'invalid_phone_length');
+  httpErrorIf(!starts, 400, 'اكتب الأرقام التي يبدأ بها رقم الجوال، مثل 569.', 'invalid_phone_starts');
+  return { dial, length, starts };
 }
 
 /** A local number with the dialing code chosen beside it, in full form; the number alone when no code came with it. */
@@ -686,6 +702,9 @@ function seedInitialData(db) {
     insertMarket.run(market.code, market.name, market.currency_code, market.symbol, market.tax, market.time_zone, JSON.stringify(market.cities), market.active);
   }
   db.prepare('UPDATE markets SET cities=? WHERE code=?').run(JSON.stringify(OMAN_WILAYAS), 'OM');
+  // The ready phone rules fill markets that have none yet; the administrator can change them later.
+  const fillPhone = db.prepare("UPDATE markets SET phone_dial=?,phone_length=?,phone_starts=? WHERE code=? AND phone_dial=''");
+  for (const [code, rule] of Object.entries(PHONE_RULES)) fillPhone.run(rule.dial, rule.length, rule.starts, code);
   const legacyVenues = db.prepare("SELECT id,city FROM venues WHERE governorate=''").all();
   const setGovernorate = db.prepare('UPDATE venues SET governorate=? WHERE id=?');
   for (const venue of legacyVenues) {
@@ -6203,6 +6222,33 @@ export async function createRiwaqApp({
       return jsonResponse(res, 200, { ok: true });
     }
 
+    // The administrator adds a country: it starts switched off, ready to be checked and turned on.
+    if (method === 'POST' && pathname === '/api/markets') {
+      requireRole(user, ['admin']);
+      const body = await readJson(req);
+      const code = String(body.code || '').trim().toUpperCase();
+      httpErrorIf(!/^[A-Z]{2}$/.test(code), 400, 'رمز الدولة حرفان إنجليزيان، مثل KW.', 'invalid_market_code');
+      httpErrorIf(db.prepare('SELECT 1 FROM markets WHERE code=?').get(code), 409, 'هذه الدولة موجودة في القائمة.', 'market_exists');
+      const name = validateText(body.name, 'اسم الدولة', { min: 2, max: 60 });
+      const currency = String(body.currency_code || '').trim().toUpperCase();
+      httpErrorIf(!/^[A-Z]{3}$/.test(currency), 400, 'رمز العملة ثلاثة أحرف إنجليزية، مثل KWD.', 'invalid_currency');
+      const symbol = validateText(body.symbol, 'رمز العملة', { min: 1, max: 10 });
+      const tax = Number(body.tax || 0);
+      httpErrorIf(!Number.isFinite(tax) || tax < 0 || tax > 50, 400, 'قيمة الضريبة غير صالحة.', 'invalid_tax');
+      const timeZone = String(body.time_zone || '').trim();
+      let zoneValid = /^[A-Za-z_]+\/[A-Za-z_]+$/.test(timeZone);
+      try { if (zoneValid) new Intl.DateTimeFormat('en', { timeZone }); } catch { zoneValid = false; }
+      httpErrorIf(!zoneValid, 400, 'المنطقة الزمنية غير صالحة، مثل Asia/Kuwait.', 'invalid_time_zone');
+      const cities = String(body.cities || '').split(/[\n،,]/).map((city) => city.trim()).filter(Boolean).slice(0, 30);
+      httpErrorIf(!cities.length, 400, 'أضف مدينة واحدة على الأقل.', 'cities_required');
+      const phone = validateMarketPhone(body, {});
+      httpErrorIf(!phone.dial, 400, 'أدخل رمز الاتصال الدولي للدولة وعدد أرقام الهاتف وبدايتها.', 'phone_rule_required');
+      db.prepare(`INSERT INTO markets(code,name,currency_code,symbol,tax,time_zone,cities,active,phone_dial,phone_length,phone_starts)
+        VALUES(?,?,?,?,?,?,?,0,?,?,?)`).run(code, name, currency, symbol, tax, timeZone, JSON.stringify(cities), phone.dial, phone.length, phone.starts);
+      saveAudit(db, user.id, `إضافة دولة ${name}`);
+      return jsonResponse(res, 201, { ok: true, code });
+    }
+
     match = pathname.match(/^\/api\/markets\/([A-Z]{2})$/);
     if (method === 'PATCH' && match) {
       requireRole(user, ['admin']);
@@ -6214,7 +6260,9 @@ export async function createRiwaqApp({
       const active = body.active === undefined ? market.active : (body.active ? 1 : 0);
       const symbol = body.symbol === undefined ? market.symbol : validateText(body.symbol, 'رمز العملة', { max: 10 });
       const cities = body.cities === undefined ? safeJson(market.cities) : parseJsonArray(body.cities, 'المدن', 30);
-      db.prepare('UPDATE markets SET tax=?,active=?,symbol=?,cities=? WHERE code=?').run(tax, active, symbol, JSON.stringify(cities), market.code);
+      const phone = validateMarketPhone(body, market);
+      db.prepare('UPDATE markets SET tax=?,active=?,symbol=?,cities=?,phone_dial=?,phone_length=?,phone_starts=? WHERE code=?')
+        .run(tax, active, symbol, JSON.stringify(cities), phone.dial, phone.length, phone.starts, market.code);
       saveAudit(db, user.id, `تحديث إعدادات سوق ${market.name}`);
       return jsonResponse(res, 200, { ok: true });
     }

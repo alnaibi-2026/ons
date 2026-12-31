@@ -17,9 +17,17 @@ export const DEFAULT_PHONE_COUNTRIES = [{ country: 'OM', name: 'سلطنة عُ�
 
 /** The active markets that have phone rules, Oman first. Oman alone when none is active. */
 export function phoneCountriesFrom(db) {
-  const rows = db.prepare("SELECT code,name FROM markets WHERE active=1 ORDER BY CASE code WHEN 'OM' THEN 0 ELSE 1 END, code").all();
-  const countries = rows.filter((row) => PHONE_RULES[row.code]).map((row) => ({ country: row.code, name: row.name, ...PHONE_RULES[row.code] }));
+  const rows = db.prepare("SELECT * FROM markets WHERE active=1 ORDER BY CASE code WHEN 'OM' THEN 0 ELSE 1 END, code").all();
+  const countries = rows.map((row) => marketPhone(row)).filter(Boolean);
   return countries.length ? countries : DEFAULT_PHONE_COUNTRIES;
+}
+
+/** A market's phone rule: the one the administrator saved, else the ready one for its code; null when it has none. */
+export function marketPhone(row) {
+  const saved = row.phone_dial && Number(row.phone_length) && row.phone_starts
+    ? { dial: String(row.phone_dial), length: Number(row.phone_length), starts: String(row.phone_starts) }
+    : PHONE_RULES[row.code];
+  return saved ? { country: row.code, name: row.name, ...saved } : null;
 }
 
 const localPattern = (country) => new RegExp(`^[${country.starts}]\\d{${country.length - 1}}$`);

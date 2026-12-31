@@ -47,3 +47,64 @@ test('the public settings list the active countries, and switching one on accept
   app.db.prepare("UPDATE markets SET active=0").run();
   assert.deepEqual((await config()).phoneCountries.map((item) => item.country), ['OM'], 'Oman when none is on');
 });
+
+test('the administrator adds a country with its own phone rule, and edits an existing one', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ons-markets-'));
+  const password = 'TsBirxOlrE2c#7q';
+  const app = await createRiwaqApp({
+    dbPath: path.join(directory, 'db.sqlite3'), uploadsDirectory: path.join(directory, 'uploads'),
+    adminEmail: 'admin@example.test', adminPassword: password, log: () => {}, emailSender: async () => {},
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    app.server.close();
+    app.db.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const cookies = new Map();
+  let csrf = '';
+  const admin = async (route, body, method = body === undefined ? 'GET' : 'POST') => {
+    const response = await fetch(`${base}${route}`, {
+      method,
+      headers: {
+        origin: base, 'content-type': 'application/json', 'x-csrf-token': csrf, 'x-ons-panel': 'admin',
+        cookie: [...cookies].map(([key, value]) => `${key}=${value}`).join('; '),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    for (const cookie of response.headers.getSetCookie()) {
+      const [pair] = cookie.split(';');
+      cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
+    }
+    const data = await response.json();
+    if (data.csrf) csrf = data.csrf;
+    return { status: response.status, body: data };
+  };
+  assert.equal((await admin('/api/admin/login', { email: 'admin@example.test', password })).status, 200);
+
+  const seeded = app.db.prepare("SELECT code,active,phone_dial,phone_length FROM markets WHERE code IN ('KW','QA','BH') ORDER BY code").all();
+  assert.deepEqual(seeded.map((row) => [row.code, row.active, row.phone_dial, row.phone_length]),
+    [['BH', 0, '973', 8], ['KW', 0, '965', 8], ['QA', 0, '974', 8]], 'the Gulf countries are listed, switched off');
+
+  const jordan = { code: 'jo', name: 'الأردن', currency_code: 'jod', symbol: 'د.أ.', tax: 16, time_zone: 'Asia/Amman',
+    cities: 'عمّان\nإربد، الزرقاء', phone_dial: '962', phone_length: 9, phone_starts: '77' };
+  assert.equal((await admin('/api/markets', { ...jordan, time_zone: 'Mars/Base' })).body.code, 'invalid_time_zone');
+  assert.equal((await admin('/api/markets', { ...jordan, phone_dial: '' })).body.code, 'invalid_phone_dial');
+  assert.equal((await admin('/api/markets', { ...jordan, code: 'OM' })).status, 409);
+  const added = await admin('/api/markets', jordan);
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const row = app.db.prepare("SELECT * FROM markets WHERE code='JO'").get();
+  assert.equal(row.active, 0, 'a new country starts switched off');
+  assert.deepEqual(JSON.parse(row.cities), ['عمّان', 'إربد', 'الزرقاء']);
+  assert.deepEqual([row.currency_code, row.phone_dial, row.phone_length, row.phone_starts], ['JOD', '962', 9, '7']);
+
+  assert.equal((await admin('/api/markets/JO', { active: true }, 'PATCH')).status, 200);
+  const config = await (await fetch(`${base}/api/public-config`)).json();
+  assert.deepEqual(config.phoneCountries.map((item) => [item.country, item.dial, item.length]), [['OM', '968', 8], ['JO', '962', 9]]);
+  assert.equal(phoneValid('+962771234567', phoneCountriesFrom(app.db)), true);
+
+  assert.equal((await admin('/api/markets/JO', { phone_dial: '962', phone_length: 3, phone_starts: '7' }, 'PATCH')).body.code, 'invalid_phone_length');
+  assert.equal((await admin('/api/markets/JO', { phone_dial: '962', phone_length: 10, phone_starts: '79' }, 'PATCH')).status, 200);
+  assert.deepEqual(phoneCountriesFrom(app.db).find((item) => item.country === 'JO').length, 10);
+});

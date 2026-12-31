@@ -513,6 +513,11 @@ export function createSchema(db) {
     );
   `);
   migrateUserRoles(db);
+  // Each market's phone numbers: its dialing code, number of local digits and the digits a mobile starts with.
+  const marketColumns = new Set(db.prepare('PRAGMA table_info(markets)').all().map((column) => column.name));
+  if (!marketColumns.has('phone_dial')) db.exec("ALTER TABLE markets ADD COLUMN phone_dial TEXT NOT NULL DEFAULT ''");
+  if (!marketColumns.has('phone_length')) db.exec('ALTER TABLE markets ADD COLUMN phone_length INTEGER NOT NULL DEFAULT 0');
+  if (!marketColumns.has('phone_starts')) db.exec("ALTER TABLE markets ADD COLUMN phone_starts TEXT NOT NULL DEFAULT ''");
   const sessionColumns = new Set(db.prepare('PRAGMA table_info(sessions)').all().map((column) => column.name));
   if (!sessionColumns.has('session_role')) db.exec("ALTER TABLE sessions ADD COLUMN session_role TEXT NOT NULL DEFAULT ''");
   if (!sessionColumns.has('display_id')) db.exec("ALTER TABLE sessions ADD COLUMN display_id TEXT NOT NULL DEFAULT ''");

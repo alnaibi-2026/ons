@@ -2324,9 +2324,10 @@ function types() {
 
 function markets() {
   const d = state.data;
-  return `${head('الأسواق والضرائب')}${panel('', table(['السوق', 'العملة', 'الضريبة', 'الحالة', ''], d.markets.map((m) =>
-    `<tr><td>${h(m.name)}</td><td>${h(m.currency_code)}</td><td>${h(m.tax)}%</td><td>${m.active ? pill('مفعّل', 'ok') : pill('متوقف', 'warn')}</td>
-     <td class="actions">${btn('تعديل الضريبة', 'edit-tax', { code: m.code })}${btn(m.active ? 'إيقاف' : 'تفعيل', 'toggle-market', { code: m.code, active: m.active ? '0' : '1' })}</td></tr>`)))}`;
+  const phoneOf = (m) => (m.phone_dial ? `<bdi dir="ltr">+${h(m.phone_dial)}</bdi> · ${h(m.phone_length)} أرقام · يبدأ بـ ${h([...String(m.phone_starts)].join(' أو '))}` : '<span style="color:var(--muted)">غير محدد</span>');
+  return `${head('الأسواق والضرائب', btn('إضافة دولة', 'add-market'))}${panel('', `<p style="color:var(--muted)">الدولة المفعّلة تظهر لعملائها، ويسجّل أهلها بأرقام هواتفهم حسب رمزها وعدد أرقامها. إذا فعّلت أكثر من دولة تظهر قائمة لاختيار رمز الدولة بجانب رقم الهاتف.</p>${table(['السوق', 'العملة', 'الضريبة', 'رقم الهاتف', 'الحالة', ''], d.markets.map((m) =>
+    `<tr><td>${h(m.name)}</td><td>${h(m.currency_code)}</td><td>${h(m.tax)}%</td><td>${phoneOf(m)}</td><td>${m.active ? pill('مفعّل', 'ok') : pill('متوقف', 'warn')}</td>
+     <td class="actions">${btn('تعديل', 'edit-tax', { code: m.code })}${btn(m.active ? 'إيقاف' : 'تفعيل', 'toggle-market', { code: m.code, active: m.active ? '0' : '1' })}</td></tr>`))}`)}`;
 }
 
 function commissions() {
@@ -3699,6 +3700,13 @@ function legalDialog(key, lang = 'ar') {
   });
 }
 
+/** The phone rule fields of a market: dialing code, number of digits and the digits a mobile starts with. */
+const MARKET_PHONE_FIELDS = (m) => [
+  { name: 'phone_dial', label: 'رمز الاتصال الدولي', required: true, maxlength: 4, value: m.phone_dial || '', placeholder: '965' },
+  { name: 'phone_length', label: 'عدد أرقام الهاتف بدون الرمز', type: 'number', min: 6, max: 12, required: true, value: m.phone_length || '', placeholder: '8' },
+  { name: 'phone_starts', label: 'الأرقام التي يبدأ بها رقم الجوال', required: true, maxlength: 10, value: m.phone_starts || '', placeholder: '569' },
+];
+
 const simpleDialog = (title, fields, onSubmit, submit = 'حفظ') => openDialog({
   title, submit, body: fields.map(field).join(''),
   onSubmit: async (form) => { await onSubmit(Object.fromEntries([...form.entries()].map(([k, v]) => [k, String(v).trim()]))); toast('تم الحفظ.'); },
@@ -4500,8 +4508,21 @@ const handlers = {
   'delete-type': ({ name }) => confirmDialog(`حذف النوع «${name}»؟`, () => api('/api/venue-types', { method: 'DELETE', body: { name } }), 'حذف'),
   'edit-tax': ({ code }) => {
     const m = state.data.markets.find((x) => x.code === code);
-    simpleDialog(`ضريبة ${m.name}`, [{ name: 'tax', label: 'نسبة الضريبة %', type: 'number', step: '0.01', min: 0, max: 50, value: m.tax, required: true }], (v) => api(`/api/markets/${code}`, { method: 'PATCH', body: { tax: Number(v.tax) } }));
+    simpleDialog(`تعديل ${m.name}`, [
+      { name: 'tax', label: 'نسبة الضريبة %', type: 'number', step: '0.01', min: 0, max: 50, value: m.tax, required: true },
+      ...MARKET_PHONE_FIELDS(m),
+    ], (v) => api(`/api/markets/${code}`, { method: 'PATCH', body: { tax: Number(v.tax), phone_dial: v.phone_dial, phone_length: Number(v.phone_length), phone_starts: v.phone_starts } }));
   },
+  'add-market': () => simpleDialog('إضافة دولة', [
+    { name: 'name', label: 'اسم الدولة', required: true, placeholder: 'دولة الكويت' },
+    { name: 'code', label: 'رمز الدولة (حرفان إنجليزيان)', required: true, maxlength: 2, placeholder: 'KW' },
+    { name: 'currency_code', label: 'رمز العملة (3 أحرف)', required: true, maxlength: 3, placeholder: 'KWD' },
+    { name: 'symbol', label: 'رمز العملة كما يظهر', required: true, maxlength: 10, placeholder: 'د.ك.' },
+    { name: 'tax', label: 'نسبة الضريبة %', type: 'number', step: '0.01', min: 0, max: 50, value: 0, required: true },
+    { name: 'time_zone', label: 'المنطقة الزمنية', required: true, placeholder: 'Asia/Kuwait' },
+    { name: 'cities', label: 'المدن (مدينة في كل سطر)', type: 'textarea', rows: 4, required: true },
+    ...MARKET_PHONE_FIELDS({}),
+  ], (v) => post('/api/markets', { ...v, tax: Number(v.tax), phone_length: Number(v.phone_length) }), 'إضافة'),
   'toggle-market': ({ code, active }) => act(() => api(`/api/markets/${code}`, { method: 'PATCH', body: { active: active === '1' } }), 'تم التحديث.'),
   'edit-commission': ({ id }) => {
     const p = state.data.providerCommissions.find((x) => x.id === id);
