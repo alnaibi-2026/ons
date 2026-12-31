@@ -748,8 +748,10 @@ test('people sign up and sign in with their phone number and a WhatsApp code, wh
   assert.equal((await config()).phoneSignup, true);
   assert.equal((await f.admin('/api/bootstrap')).body.whatsapp.codes_ready, true);
 
-  // A new account with only a phone number.
+  // A new account by phone number, with an email address too.
   assert.equal((await ask('81234567', 'register')).body.code, 'invalid_phone');
+  const taken = await guest('/api/auth/otp/request', { channel: 'phone', identifier: '91234567', purpose: 'register', email: 'customer@example.test' });
+  assert.equal(taken.body.code, 'email_exists', 'a taken email is caught before the code goes out');
   const asked = await ask('91234567', 'register');
   assert.equal(asked.status, 200, JSON.stringify(asked.body));
   assert.equal(asked.body.dev_code, undefined);
@@ -760,11 +762,15 @@ test('people sign up and sign in with their phone number and a WhatsApp code, wh
   assert.match(code, /^\d{6}$/);
   assert.equal((await guest('/api/auth/otp/verify', { channel: 'phone', identifier: '91234567', code: '000000' })).body.code, 'invalid_verification_code');
   assert.equal((await guest('/api/auth/otp/verify', { channel: 'phone', identifier: '91234567', code })).body.new_account, true);
-  const made = await guest('/api/auth/otp/register', { channel: 'phone', identifier: '91234567', code, name: 'سالم', role: 'customer', password: PASSWORD });
+  const phoneSignup = { channel: 'phone', identifier: '91234567', code, name: 'سالم', role: 'customer', password: PASSWORD };
+  // A phone sign-up must give an email too, and one no other account uses.
+  assert.equal((await guest('/api/auth/otp/register', phoneSignup)).body.code, 'invalid_email');
+  assert.equal((await guest('/api/auth/otp/register', { ...phoneSignup, email: 'customer@example.test' })).body.code, 'email_exists');
+  const made = await guest('/api/auth/otp/register', { ...phoneSignup, email: 'Salim@Example.test' });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.equal(made.body.user.phone, '+96891234567');
   assert.equal(made.body.user.phone_verified, true);
-  assert.match(made.body.user.email, /@phone\.invalid$/);
+  assert.equal(made.body.user.email, 'salim@example.test');
 
   // Signing in: with the number and the password, or with a new WhatsApp code.
   assert.equal((await f.client()('/api/auth/login', { email: '9123 4567', password: PASSWORD })).status, 200);
@@ -774,6 +780,19 @@ test('people sign up and sign in with their phone number and a WhatsApp code, wh
   const signedIn = await phoneUser('/api/auth/otp/verify', { channel: 'phone', identifier: '+96891234567', code: lastCode() });
   assert.equal(signedIn.body.user.name, 'سالم');
   assert.equal((await ask('91234567', 'register')).body.code, 'phone_exists');
+
+  // A forgotten password comes back with a WhatsApp code to the number.
+  const resetCode = async () => { assert.equal((await ask('91234567', 'reset')).status, 200); return lastCode(); };
+  const wrong = await guest('/api/auth/password/reset', { channel: 'phone', identifier: '91234567', code: '000000', new_password: 'Nw7#pLq2Xz-Ons' });
+  assert.equal(wrong.body.code, 'invalid_verification_code');
+  const reset = await guest('/api/auth/password/reset', { channel: 'phone', identifier: '91234567', code: await resetCode(), new_password: 'Nw7#pLq2Xz-Ons' });
+  assert.equal(reset.status, 200, JSON.stringify(reset.body));
+  assert.equal((await f.client()('/api/auth/login', { email: '91234567', password: 'Nw7#pLq2Xz-Ons' })).status, 200);
+  assert.equal((await f.client()('/api/auth/login', { email: '91234567', password: PASSWORD })).status, 401);
+  // An unknown number gets the same answer, and no code is sent.
+  const before = graph.requests.length;
+  assert.equal((await ask('97654321', 'reset')).status, 200);
+  assert.equal(graph.requests.length, before);
 
   // The administrator requires every new email account to prove a phone number on WhatsApp.
   assert.equal((await f.admin('/api/admin/settings', { require_phone_verification: true }, 'PUT')).status, 200);

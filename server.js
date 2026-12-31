@@ -2631,12 +2631,18 @@ export async function createRiwaqApp({
       httpErrorIf(purpose === 'phone' && channel !== 'phone', 400, 'اختر رقم الهاتف.', 'invalid_channel');
       if (channel === 'phone') {
         httpErrorIf(!phoneCodesReady(), 409, 'إرسال رموز التحقق عبر واتساب غير متاح حاليًا. استخدم البريد الإلكتروني.', 'whatsapp_codes_unavailable');
-        httpErrorIf(purpose === 'reset', 400, 'استعادة كلمة المرور بالبريد الإلكتروني. ويمكنك الدخول برمز واتساب بدلها.', 'email_only');
         httpErrorIf(purpose !== 'phone' && !settings.phone_signup, 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
         const phone = normalizePhone(body.identifier);
         httpErrorIf(!OMAN_PHONE.test(phone), 400, 'أدخل رقم هاتف عماني من 8 أرقام يبدأ بـ 7 أو 9.', 'invalid_phone');
         if (purpose === 'register' || purpose === 'phone') {
           httpErrorIf(verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر. سجّل الدخول به بدلًا من ذلك.', 'phone_exists');
+        }
+        // The email a phone sign-up must give is checked before the code goes out, so a taken one is caught early.
+        if (purpose === 'register' && body.email !== undefined) {
+          const email = normalizeEmail(body.email);
+          httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254 || /\.(invalid|local)$/.test(email),
+            400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
+          httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل. سجّل الدخول به أو استخدم بريدًا آخر.', 'email_exists');
         }
         if (purpose === 'login' || purpose === 'verify') {
           httpErrorIf(db.prepare('SELECT 1 FROM users WHERE phone=? AND phone_verified=1 AND active=0').get(phone)
@@ -2657,7 +2663,7 @@ export async function createRiwaqApp({
         400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
       limitCodes(identifier);
       // The answer is the same whether or not the address has an account.
-      if (purpose === 'reset' && !findRecoverableUser(db, identifier)) return jsonResponse(res, 200, { sent: true, channel, expires_in: 600 });
+      if (purpose === 'reset' && !findRecoverableUser(db, identifier, channel)) return jsonResponse(res, 200, { sent: true, channel, expires_in: 600 });
       const identifierHash = hash(`${purpose === 'reset' ? 'reset' : channel}:${identifier}`);
       db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
       const code = String(randomInt(100000, 1000000));
@@ -2680,9 +2686,13 @@ export async function createRiwaqApp({
 
     if (method === 'POST' && pathname === '/api/auth/password/reset') {
       const body = await readJson(req);
-      validateNewPassword(body.new_password, settings.password_min_length, { email: normalizeEmail(body.identifier) });
+      // A forgotten password comes back by an email code, or by a WhatsApp code to a proven phone number.
+      const byPhone = body.channel === 'phone';
+      httpErrorIf(byPhone && !phoneSignupOpen(settings), 403, 'التسجيل والدخول برقم الهاتف متوقف حاليًا. استخدم البريد الإلكتروني.', 'phone_signup_disabled');
+      const identifier = byPhone ? normalizePhone(body.identifier) : normalizeEmail(body.identifier);
+      validateNewPassword(body.new_password, settings.password_min_length, byPhone ? { phone: identifier } : { email: identifier });
       await resetPassword({
-        db, email: normalizeEmail(body.identifier), code: String(body.code || '').trim(), newPassword: body.new_password, getNow,
+        db, email: identifier, channel: byPhone ? 'phone' : 'email', code: String(body.code || '').trim(), newPassword: body.new_password, getNow,
         hash, secureEqual, passwordHash, transaction: dbTransaction, audit: saveAudit, HttpError,
       });
       return jsonResponse(res, 200, { ok: true });
@@ -2788,8 +2798,14 @@ export async function createRiwaqApp({
       }
       const secret = await passwordHash(password);
       const created = getNow().toISOString();
-      const email = channel === 'email' ? identifier : `${randomId(12)}@phone.invalid`;
-      if (channel === 'phone') phone = identifier;
+      // A phone sign-up still gives an email address, so the account has one in its details and in exports.
+      const email = channel === 'email' ? identifier : normalizeEmail(body.email);
+      if (channel === 'phone') {
+        httpErrorIf(!EMAIL_PATTERN.test(email) || email.length > 254 || /\.(invalid|local)$/.test(email),
+          400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
+        httpErrorIf(db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل. سجّل الدخول به أو استخدم بريدًا آخر.', 'email_exists');
+        phone = identifier;
+      }
       httpErrorIf(channel === 'email' && db.prepare('SELECT 1 FROM users WHERE email=?').get(email), 409, 'يوجد حساب بهذا البريد بالفعل.', 'email_exists');
       httpErrorIf(channel === 'phone' && verifiedPhoneOwner(phone), 409, 'هذا الرقم موثّق في حساب آخر. سجّل الدخول به بدلًا من ذلك.', 'phone_exists');
       try {

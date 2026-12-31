@@ -1297,3 +1297,4 @@ input[type="date"].date-empty:focus { background-image: none !important; }
 .venue-videos figure { margin: 0; }
 .venue-videos video { width: 100%; max-height: 320px; border-radius: 8px; background: #000; }
 .venue-videos figcaption { color: var(--muted); font-size: 12px; }
+.auth-error-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

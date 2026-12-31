@@ -31,10 +31,11 @@ class _AuthScreenState extends State<AuthScreen> {
   // A phone sign-in code found no account: the same code finishes a new one.
   bool _finishing = false;
   bool _provingPhone = false;
-  bool _byPhoneChoice = false;
+  bool _byPhoneChoice = true;
   bool _busy = false;
   bool _hidden = true;
   String _error = '';
+  bool _phoneExists = false;
   String _devCode = '';
 
   OnsApi get api => widget.state.api;
@@ -43,7 +44,7 @@ class _AuthScreenState extends State<AuthScreen> {
   bool get _phoneSignup => _config['phoneSignup'] == true;
   bool get _phoneRequired => _config['phoneVerificationRequired'] == true;
   bool get _whatsappCodes => _config['whatsappCodes'] == true;
-  bool get _byPhone => _phoneSignup && _byPhoneChoice && _mode != _Mode.reset;
+  bool get _byPhone => _phoneSignup && _byPhoneChoice;
   String get _phoneNumber => '+968${_phone.text.trim()}';
 
   @override
@@ -56,6 +57,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   void _switch(_Mode mode) => setState(() {
         _mode = mode;
+        _phoneExists = false;
         _codeSent = false;
         _finishing = false;
         _provingPhone = false;
@@ -141,7 +143,11 @@ class _AuthScreenState extends State<AuthScreen> {
           }
       }
     } on ApiError catch (failure) {
-      setState(() => _error = failure.message);
+      setState(() {
+        // A number that already has an account: say so, and offer to sign in or recover the password.
+        _phoneExists = failure.code == 'phone_exists' && _byPhone && _mode == _Mode.register;
+        _error = _phoneExists ? 'هذا الرقم مسجل لدينا بالفعل. سجّل الدخول به، أو استعد كلمة المرور إذا نسيتها.' : failure.message;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -149,13 +155,36 @@ class _AuthScreenState extends State<AuthScreen> {
 
   /// Phone sign-in: the number and password, or a WhatsApp code. Phone sign-up: always a code.
   Future<void> _submitPhone() async {
+    if (_mode == _Mode.reset) {
+      if (!_codeSent) {
+        await _askCode('phone', _phoneNumber, 'reset');
+        setState(() => _codeSent = true);
+        return;
+      }
+      await api.post('/api/auth/password/reset', {
+        'channel': 'phone',
+        'identifier': _phoneNumber,
+        'code': _code.text.trim(),
+        'new_password': _password.text,
+      });
+      if (!mounted) return;
+      showMessage(context, 'تم تغيير كلمة المرور. سجّل الدخول الآن.');
+      _switch(_Mode.login);
+      return;
+    }
     if (_mode == _Mode.login && !_codeSent && _password.text.isNotEmpty) {
       final result = await api.post('/api/auth/login', {'email': _phoneNumber, 'password': _password.text});
       await widget.state.signedIn(result);
       return;
     }
     if (!_codeSent) {
-      await _askCode('phone', _phoneNumber, _mode == _Mode.register ? 'register' : 'login');
+      await api.post('/api/auth/otp/request', {
+        'channel': 'phone',
+        'identifier': _phoneNumber,
+        'purpose': _mode == _Mode.register ? 'register' : 'login',
+        'role': '',
+        if (_mode == _Mode.register) 'email': _email.text.trim(),
+      });
       setState(() {
         _codeSent = true;
         _devCode = '';
@@ -181,11 +210,23 @@ class _AuthScreenState extends State<AuthScreen> {
       'identifier': _phoneNumber,
       'code': _code.text.trim(),
       'name': _name.text.trim(),
+      'email': _email.text.trim(),
       'role': 'customer',
       'password': _password.text,
     });
     await widget.state.signedIn(result);
   }
+
+  Widget _emailField({required bool enabled, required bool required}) => TextFormField(
+        key: const ValueKey('auth-email'),
+        controller: _email,
+        enabled: enabled,
+        keyboardType: TextInputType.emailAddress,
+        textDirection: TextDirection.ltr,
+        autofillHints: const [AutofillHints.email],
+        decoration: InputDecoration(labelText: required ? 'البريد الإلكتروني *' : 'البريد الإلكتروني'),
+        validator: (value) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((value ?? '').trim()) ? null : 'أدخل بريدًا صحيحًا',
+      );
 
   String? _phoneError(String? value, {required bool required}) {
     final input = (value ?? '').trim();
@@ -263,8 +304,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       SegmentedButton<bool>(
                         key: const ValueKey('auth-method'),
                         segments: [
-                          ButtonSegment(value: false, label: Text(tr('البريد الإلكتروني')), icon: const Icon(Icons.alternate_email_rounded)),
                           ButtonSegment(value: true, label: Text(tr('رقم الهاتف (واتساب)')), icon: const Icon(Icons.phone_iphone_rounded)),
+                          ButtonSegment(value: false, label: Text(tr('البريد الإلكتروني')), icon: const Icon(Icons.alternate_email_rounded)),
                         ],
                         selected: {_byPhone},
                         onSelectionChanged: _busy ? null : (selection) => _choose(selection.first),
@@ -284,16 +325,12 @@ class _AuthScreenState extends State<AuthScreen> {
                     if (_byPhone) ...[
                       _phoneField(required: true),
                       Text(tr('يصلك رمز التحقق على واتساب هذا الرقم.'), style: const TextStyle(color: muted, fontSize: 12)),
+                      if (_mode == _Mode.register) ...[
+                        const SizedBox(height: 12),
+                        _emailField(enabled: !_codeSent || _finishing, required: true),
+                      ],
                     ] else
-                    TextFormField(
-                      controller: _email,
-                      enabled: !_codeSent,
-                      keyboardType: TextInputType.emailAddress,
-                      textDirection: TextDirection.ltr,
-                      autofillHints: const [AutofillHints.email],
-                      decoration: InputDecoration(labelText: _mode == _Mode.register ? 'البريد الإلكتروني *' : 'البريد الإلكتروني'),
-                      validator: (value) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((value ?? '').trim()) ? null : 'أدخل بريدًا صحيحًا',
-                    ),
+                    _emailField(enabled: !_codeSent, required: _mode == _Mode.register),
                     if (_mode == _Mode.register && !_byPhone) ...[
                       const SizedBox(height: 12),
                       _phoneField(required: _phoneRequired),
@@ -345,6 +382,11 @@ class _AuthScreenState extends State<AuthScreen> {
                     if (_error.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Text(_error, style: const TextStyle(color: bad)),
+                      if (_phoneExists)
+                        Wrap(spacing: 8, children: [
+                          OutlinedButton(onPressed: () => _switch(_Mode.login), child: const Text('تسجيل الدخول')),
+                          FilledButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور')),
+                        ]),
                     ],
                     const SizedBox(height: 20),
                     FilledButton(
@@ -356,7 +398,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 12),
                     if (_mode == _Mode.login) ...[
                       TextButton(onPressed: () => _switch(_Mode.register), child: const Text('ليس لديك حساب؟ أنشئ حسابًا')),
-                      if (!_byPhone) TextButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور؟')),
+                      TextButton(onPressed: () => _switch(_Mode.reset), child: const Text('نسيت كلمة المرور؟')),
                       const SizedBox(height: 4),
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _enterGuest,

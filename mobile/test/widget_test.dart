@@ -1127,7 +1127,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('رقم الهاتف (واتساب)'));
     await tester.pumpAndSettle();
-    expect(find.text('نسيت كلمة المرور؟'), findsNothing);
+    expect(find.text('نسيت كلمة المرور؟'), findsOneWidget, reason: 'a phone account can recover its password with a WhatsApp code');
     await tester.enterText(find.byKey(const ValueKey('auth-phone')), '91234567');
     await tester.ensureVisible(find.text('متابعة'));
     await tester.runAsync(() async {
@@ -1147,6 +1147,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('الاسم الكامل *'), findsOneWidget, reason: 'no account yet: finish one');
     await tester.enterText(find.byType(TextFormField).first, 'سالم');
+    await tester.enterText(find.byKey(const ValueKey('auth-email')), 'salim@example.test');
     await tester.enterText(find.byKey(const ValueKey('auth-password')), 'Secret#Pass-2026');
     await tester.ensureVisible(find.text('إنشاء الحساب'));
     await tester.runAsync(() async {
@@ -1159,6 +1160,7 @@ void main() {
       'identifier': '+96891234567',
       'code': '123456',
       'name': 'سالم',
+      'email': 'salim@example.test',
       'role': 'customer',
       'password': 'Secret#Pass-2026',
     });
@@ -1166,6 +1168,56 @@ void main() {
     state.dispose();
   });
 
+  testWidgets('signing up with a number that has an account says so and offers to recover the password', (tester) async {
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final calls = <Map<String, dynamic>>[];
+    final state = AppState(OnsApi(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/public-config') return json({'passwordMinLength': 8, 'phoneSignup': true, 'whatsappCodes': true});
+        if (path == '/api/auth/otp/request') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          calls.add(body);
+          if (body['purpose'] == 'register') return json({'error': 'هذا الرقم موثّق في حساب آخر.', 'code': 'phone_exists'}, status: 409);
+          return json({'sent': true, 'channel': 'phone', 'expires_in': 600});
+        }
+        return json({});
+      }),
+    ));
+    await tester.pumpWidget(OnsApp(state: state, introDuration: Duration.zero));
+    await tester.runAsync(state.start);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('ليس لديك حساب؟ أنشئ حسابًا'));
+    await tester.tap(find.text('ليس لديك حساب؟ أنشئ حسابًا'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'سالم');
+    await tester.enterText(find.byKey(const ValueKey('auth-phone')), '91234567');
+    await tester.enterText(find.byKey(const ValueKey('auth-email')), 'salim@example.test');
+    await tester.enterText(find.byKey(const ValueKey('auth-password')), 'Secret#Pass-2026');
+    await tester.ensureVisible(find.text('إرسال رمز التحقق'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('إرسال رمز التحقق'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(calls.single['email'], 'salim@example.test');
+    expect(find.textContaining('هذا الرقم مسجل لدينا بالفعل'), findsOneWidget);
+    await tester.ensureVisible(find.text('نسيت كلمة المرور'));
+    await tester.tap(find.text('نسيت كلمة المرور'));
+    await tester.pumpAndSettle();
+    expect(find.text('استعادة كلمة المرور'), findsOneWidget);
+    await tester.ensureVisible(find.text('إرسال رمز التحقق'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('إرسال رمز التحقق'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(calls.last, {'channel': 'phone', 'identifier': '+96891234567', 'purpose': 'reset', 'role': ''});
+    state.dispose();
+  });
   testWidgets('an account verifies its phone number with a WhatsApp code from the settings', (tester) async {
     final data = bootstrap('customer');
     final calls = <String>[];

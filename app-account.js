@@ -1,6 +1,10 @@
 // Password recovery, printable receipts and Thawani checkout. Loaded before app.js and uses its helpers.
 
-function openPasswordRecovery() {
+function openPasswordRecovery(phone = '') {
+  if (state.phoneLoginEnabled && (phone || state.authMethod === 'phone')) {
+    openPhonePasswordRecovery(phone || String(document.querySelector('#auth-form [name="phone"]')?.value || '').replace(/\D/g, ''));
+    return;
+  }
   openDialog({
     title: 'استعادة كلمة المرور',
     eyebrow: 'نرسل رمزًا إلى بريدك',
@@ -14,12 +18,27 @@ function openPasswordRecovery() {
   });
 }
 
-function openNewPassword(email, devCode = '') {
+/** A forgotten password by phone: a WhatsApp code to the number, then a new password. */
+function openPhonePasswordRecovery(phone = '') {
+  openDialog({
+    title: 'استعادة كلمة المرور',
+    eyebrow: 'نرسل رمزًا على واتساب',
+    body: `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required value="${h(phone)}" /></div></label>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إرسال الرمز', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      const number = `+968${String(form.get('phone') || '').replace(/\D/g, '')}`;
+      const result = await api('/api/auth/otp/request', { method: 'POST', body: { channel: 'phone', identifier: number, purpose: 'reset' } });
+      openNewPassword(number, result.dev_code, 'phone');
+    },
+  });
+}
+
+function openNewPassword(email, devCode = '', channel = 'email') {
   const minimum = state.passwordMinLength;
   openDialog({
     title: 'كلمة مرور جديدة',
     eyebrow: 'استعادة كلمة المرور',
-    body: `<div class="form-grid"><p class="help-text form-field full">إذا كان البريد مسجلًا لدينا فسيصلك رمز من 6 أرقام صالح لمدة 10 دقائق.${devCode ? ` <strong>رمز التجربة: ${h(devCode)}</strong>` : ''}</p>
+    body: `<div class="form-grid"><p class="help-text form-field full">${channel === 'phone' ? 'إذا كان الرقم مسجلًا لدينا فسيصلك على واتساب رمز من 6 أرقام صالح لمدة 10 دقائق.' : 'إذا كان البريد مسجلًا لدينا فسيصلك رمز من 6 أرقام صالح لمدة 10 دقائق.'}${devCode ? ` <strong>رمز التجربة: ${h(devCode)}</strong>` : ''}</p>
       <label class="form-field full"><span>رمز التحقق <b>*</b></span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" /></label>
       <label class="form-field"><span>كلمة المرور الجديدة <b>*</b></span><input name="new_password" type="password" autocomplete="new-password" minlength="${minimum}" maxlength="200" required /></label>
       <label class="form-field"><span>تأكيد كلمة المرور الجديدة <b>*</b></span><input name="confirm_password" type="password" autocomplete="new-password" minlength="${minimum}" maxlength="200" required /></label>
@@ -28,8 +47,10 @@ function openNewPassword(email, devCode = '') {
     onSubmit: async (form) => {
       const password = String(form.get('new_password') || '');
       if (password !== form.get('confirm_password')) throw new Error('تأكيد كلمة المرور الجديدة غير مطابق.');
-      await api('/api/auth/password/reset', { method: 'POST', body: { identifier: email, code: String(form.get('code') || '').trim(), new_password: password } });
-      state.authEmail = email;
+      await api('/api/auth/password/reset', { method: 'POST', body: { channel, identifier: email, code: String(form.get('code') || '').trim(), new_password: password } });
+      if (channel === 'email') state.authEmail = email;
+      else state.authMethod = 'phone';
+      state.authMode = 'login';
       closeDialog();
       render();
       toast('تم تغيير كلمة المرور. سجّل الدخول بها الآن.');

@@ -14,7 +14,7 @@ const state = {
   ownerBookingPage: 1,
   ownerBookings: null,
   authMode: 'login',
-  authMethod: 'email',
+  authMethod: 'phone',
   authEmail: '',
   registrationRole: 'customer',
   ownerApplication: null,
@@ -960,12 +960,12 @@ function renderAuth() {
       <div class="auth-brand"><img class="brand-mark" src="/ons-logo.jpg" alt="" /><div><strong>مرحبًا بك في ${h(state.platformName)}</strong><small>لكل مناسبة، مكان يليق بها</small></div></div>
       <p class="auth-description">${state.authMode === 'login' ? 'سجّل الدخول لمتابعة حجوزاتك وإدارة قاعاتك.' : 'أنشئ حسابًا جديدًا وابدأ رحلتك مع أنس.'}</p>
       ${state.phoneLoginEnabled ? `<div class="auth-method-tabs" role="tablist" aria-label="طريقة التسجيل">
-        <button type="button" class="${byPhone ? '' : 'active'}" data-auth-method="email" aria-selected="${!byPhone}">البريد الإلكتروني</button>
-        <button type="button" class="${byPhone ? 'active' : ''}" data-auth-method="phone" aria-selected="${byPhone}">رقم الهاتف (واتساب)</button></div>` : ''}
+        <button type="button" class="${byPhone ? 'active' : ''}" data-auth-method="phone" aria-selected="${byPhone}">رقم الهاتف (واتساب)</button>
+        <button type="button" class="${byPhone ? '' : 'active'}" data-auth-method="email" aria-selected="${!byPhone}">البريد الإلكتروني</button></div>` : ''}
       <form id="auth-form" class="auth-form">
         ${state.authMode === 'register' ? `<label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label>` : ''}
         ${byPhone
-    ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز التحقق على واتساب هذا الرقم.</p>`
+    ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز التحقق على واتساب هذا الرقم.</p>${state.authMode === 'register' ? '<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label>' : ''}`
     : `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="username" maxlength="254" required placeholder="${state.authMode === 'login' ? 'البريد المسجل' : 'name@example.com'}" value="${h(rememberedEmail)}" /></label>`}
         ${state.authMode === 'register' && !byPhone ? (state.phoneRequired
     ? `<label class="form-field"><span>رقم الهاتف العُماني <b>*</b></span><div class="oman-phone-input"><span dir="ltr">+968</span><input name="phone" type="tel" autocomplete="tel" maxlength="8" inputmode="numeric" pattern="[79][0-9]{7}" placeholder="9XXXXXXX" required /></div></label><p class="help-text">يصلك رمز على واتساب لتوثيق رقمك مع رمز البريد.</p>`
@@ -983,7 +983,7 @@ function renderAuth() {
         <p id="auth-error" class="auth-error" role="alert" hidden></p>
         <button class="button button-primary button-block" type="submit" ${requestInFlight ? 'disabled' : ''}>${byPhone && state.authMode === 'login' ? 'متابعة' : state.authMode === 'login' ? 'تسجيل الدخول' : 'إنشاء الحساب'}</button>
       </form>
-      ${state.authMode === 'login' && !byPhone ? '<button class="auth-toggle" type="button" data-action="forgot-password">نسيت كلمة المرور؟</button>' : ''}
+      ${state.authMode === 'login' ? '<button class="auth-toggle" type="button" data-action="forgot-password">نسيت كلمة المرور؟</button>' : ''}
       <button class="auth-toggle" data-action="toggle-auth">${state.authMode === 'login' ? 'ليس لديك حساب؟ أنشئ حسابًا جديدًا' : 'لديك حساب؟ سجّل الدخول'}</button>
       ${state.authMode === 'login' ? '<button class="auth-toggle guest-login-button" type="button" data-action="demo-login" data-role="customer">الدخول كضيف</button>' : ''}
       <p class="auth-note">${byPhone ? 'ادخل برقمك وكلمة المرور، أو برمز يصلك على واتساب.' : 'ادخل ببريدك وكلمة المرور، ويمكنك التبديل بين أدوار حسابك من الإعدادات.'}</p>
@@ -4888,7 +4888,7 @@ async function requestOtp(channel, identifier, purpose, pendingData = null) {
   }
   const request = await api('/api/auth/otp/request', {
     method: 'POST',
-    body: { channel, identifier, purpose, role: pendingData?.role || '' },
+    body: { channel, identifier, purpose, role: pendingData?.role || '', email: channel === 'phone' && purpose === 'register' ? pendingData?.email || '' : undefined },
   });
   const sentText = channel === 'phone'
     ? `أُرسل رمز مكوّن من 6 أرقام على واتساب إلى <bdi dir="ltr">${h(identifier)}</bdi>.`
@@ -4929,7 +4929,7 @@ function openOtpRegistration(channel, identifier, code) {
   openDialog({
     title: 'إكمال إنشاء الحساب',
     eyebrow: phone ? 'تم التحقق من رقم الهاتف' : 'تم التحقق من البريد الإلكتروني',
-    body: `<p class="help-text">${phone ? 'لا يوجد حساب مرتبط بهذا الرقم. أكمل بياناتك لإنشاء حساب جديد.' : 'لا يوجد حساب مرتبط بهذا البريد. أكمل بياناتك لإنشاء حساب جديد.'}</p><label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label>${phone ? `<label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required placeholder="لتدخل بها مع رقمك" /></label>` : ''}<label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" id="otp-registration-role" required><option value="customer">عميل — اكتشاف القاعات والحجز</option><option value="owner">صاحب قاعه — إدارة القاعات والطلبات</option><option value="provider">مقدم خدمات المناسبات — تصوير أو ضيافة أو سيارات أفراح</option></select></label>${ownerRegistrationFields('otp')}${providerRegistrationFields('otp')}`,
+    body: `<p class="help-text">${phone ? 'لا يوجد حساب مرتبط بهذا الرقم. أكمل بياناتك لإنشاء حساب جديد.' : 'لا يوجد حساب مرتبط بهذا البريد. أكمل بياناتك لإنشاء حساب جديد.'}</p><label class="form-field"><span>الاسم الكامل <b>*</b></span><input name="name" autocomplete="name" minlength="2" maxlength="80" required placeholder="الاسم الكامل" /></label>${phone ? `<label class="form-field"><span>البريد الإلكتروني <b>*</b></span><input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="name@example.com" /></label><label class="form-field"><span>كلمة المرور <b>*</b></span><input name="password" type="password" autocomplete="new-password" minlength="${state.passwordMinLength}" maxlength="200" required placeholder="لتدخل بها مع رقمك" /></label>` : ''}<label class="form-field"><span>نوع الحساب <b>*</b></span><select name="role" id="otp-registration-role" required><option value="customer">عميل — اكتشاف القاعات والحجز</option><option value="owner">صاحب قاعه — إدارة القاعات والطلبات</option><option value="provider">مقدم خدمات المناسبات — تصوير أو ضيافة أو سيارات أفراح</option></select></label>${ownerRegistrationFields('otp')}${providerRegistrationFields('otp')}`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'إنشاء الحساب', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const registration = Object.fromEntries(form.entries());
@@ -5023,6 +5023,7 @@ async function registerWithOtp(channel, identifier, code, pendingData = {}) {
       identifier,
       code,
       phone: pendingData.phone || undefined,
+      email: channel === 'phone' ? pendingData.email || undefined : undefined,
       phone_code: pendingData.phone_code || undefined,
       name: pendingData.name || '',
       role: pendingData.role || 'customer',
@@ -5079,8 +5080,18 @@ async function submitAuth(event) {
     await loadData({ keepPage: false });
     toast(state.authMode === 'login' ? 'تم تسجيل الدخول.' : 'أُنشئ حسابك بنجاح.');
   } catch (error) {
-    document.getElementById('auth-error').textContent = error.message;
-    document.getElementById('auth-error').hidden = false;
+    const box = document.getElementById('auth-error');
+    if (error.code === 'phone_exists' && byPhone && state.authMode === 'register') {
+      // The number already has an account: say so, and offer to sign in or recover the password.
+      const phone = String(data.phone || '').replace(/\D/g, '');
+      box.innerHTML = `هذا الرقم مسجل لدينا بالفعل. سجّل الدخول به، أو استعد كلمة المرور إذا نسيتها.<span class="auth-error-actions"><button class="button button-soft button-small" type="button" id="auth-exists-login">تسجيل الدخول</button><button class="button button-primary button-small" type="button" id="auth-exists-forgot">نسيت كلمة المرور</button></span>`;
+      box.hidden = false;
+      document.getElementById('auth-exists-login').addEventListener('click', () => { state.authMode = 'login'; render(); });
+      document.getElementById('auth-exists-forgot').addEventListener('click', () => openPasswordRecovery(phone));
+      return;
+    }
+    box.textContent = error.message;
+    box.hidden = false;
   } finally {
     requestInFlight = false;
     const submitButton = document.querySelector('#auth-form button[type="submit"]');

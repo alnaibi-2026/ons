@@ -15,29 +15,31 @@ export function createCodeLimiter(getNow, HttpError, maxCodes = MAX_CODES) {
   };
 }
 
-/** Accounts that may reset a password by email. Administrators cannot: that would bypass two-factor sign-in. */
-export const findRecoverableUser = (db, email) => db.prepare("SELECT id FROM users WHERE email=? AND active=1 AND role<>'admin'").get(email);
+/** Accounts that may reset a password, by email or by a proven phone number. Administrators cannot: that would bypass two-factor sign-in. */
+export const findRecoverableUser = (db, identifier, channel = 'email') => (channel === 'phone'
+  ? db.prepare("SELECT id FROM users WHERE phone=? AND phone_verified=1 AND active=1 AND role<>'admin'").get(identifier)
+  : db.prepare("SELECT id FROM users WHERE email=? AND active=1 AND role<>'admin'").get(identifier));
 
-export async function resetPassword({ db, email, code, newPassword, getNow, hash, secureEqual, passwordHash, transaction, audit, HttpError }) {
+export async function resetPassword({ db, email, channel = 'email', code, newPassword, getNow, hash, secureEqual, passwordHash, transaction, audit, HttpError }) {
   const identifierHash = hash(`reset:${email}`);
   const invalid = () => new HttpError(400, 'رمز التحقق غير صحيح أو منتهي. اطلب رمزًا جديدًا.', 'invalid_verification_code');
   if (!/^\d{6}$/.test(code)) throw invalid();
-  const record = db.prepare(`SELECT * FROM verification_codes WHERE channel='email' AND identifier_hash=?
-    AND expires_at>? ORDER BY created_at DESC LIMIT 1`).get(identifierHash, Math.floor(getNow().getTime() / 1000));
+  const record = db.prepare(`SELECT * FROM verification_codes WHERE channel=? AND identifier_hash=?
+    AND expires_at>? ORDER BY created_at DESC LIMIT 1`).get(channel, identifierHash, Math.floor(getNow().getTime() / 1000));
   if (!record) throw invalid();
   if (record.attempts >= 5) throw new HttpError(429, 'تجاوزت محاولات رمز التحقق. اطلب رمزًا جديدًا.', 'otp_attempts');
   if (!secureEqual(hash(code), record.code_hash)) {
     db.prepare('UPDATE verification_codes SET attempts=attempts+1 WHERE id=?').run(record.id);
     throw invalid();
   }
-  const user = findRecoverableUser(db, email);
+  const user = findRecoverableUser(db, email, channel);
   if (!user) throw invalid();
   const passwordHashValue = await passwordHash(newPassword);
   transaction(db, () => {
     // Deleting the code first makes it single-use even when two requests race.
     if (!db.prepare('DELETE FROM verification_codes WHERE id=?').run(record.id).changes) throw invalid();
-    db.prepare('UPDATE users SET password_hash=?,email_verified=1 WHERE id=?').run(passwordHashValue, user.id);
+    db.prepare(`UPDATE users SET password_hash=?${channel === 'email' ? ',email_verified=1' : ''} WHERE id=?`).run(passwordHashValue, user.id);
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
-    audit(db, user.id, 'استعادة كلمة المرور عبر البريد');
+    audit(db, user.id, channel === 'phone' ? 'استعادة كلمة المرور برمز واتساب' : 'استعادة كلمة المرور عبر البريد');
   });
 }
