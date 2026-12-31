@@ -804,3 +804,36 @@ test('people sign up and sign in with their phone number and a WhatsApp code, wh
   assert.equal((await config()).phoneSignup, false);
   assert.equal((await ask('92223333', 'phone', f.customer.request)).status, 200);
 });
+
+test('the owner gets a WhatsApp message for a new request and another once the customer pays', async (t) => {
+  const graph = fakeGraph();
+  const f = await packagesSetup(t, { whatsappFetch: graph.fetchImpl });
+  assert.equal((await f.admin('/api/admin/whatsapp', { phone_number_id: '1234567890', waba_id: '9876543210', access_token: 'EAAG-test-token-1234567890' }, 'PUT')).status, 200);
+  f.app.db.prepare("UPDATE users SET phone='92345678' WHERE id=?").run(f.owner.id);
+  for (const purpose of ['partner_request', 'partner_confirmed']) {
+    assert.equal((await f.admin(`/api/admin/whatsapp/templates/${purpose}/enabled`, { enabled: true }, 'PUT')).status, 200);
+    await f.admin(`/api/admin/whatsapp/templates/${purpose}/submit`, {});
+  }
+  graph.templates.set('ons_new_booking_request', 'APPROVED');
+  graph.templates.set('ons_partner_booking_confirmed', 'APPROVED');
+  await f.admin('/api/admin/whatsapp/templates/sync', {});
+  const sentWith = (name) => graph.requests.filter((item) => item.body?.type === 'template' && item.body.template.name === name);
+
+  const created = await f.customer.request('/api/bookings', { venue_id: f.venue.id, date: '2030-01-03', guests: 10, package: 'أساسية' });
+  const bookingId = created.body.booking.id;
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  assert.equal(sentWith('ons_new_booking_request').length, 1);
+  assert.equal(sentWith('ons_new_booking_request')[0].body.to, '96892345678');
+  assert.deepEqual(sentWith('ons_new_booking_request')[0].body.template.components[0].parameters.map((item) => item.text).slice(1), [f.venue.name, '2030-01-03']);
+  assert.equal(sentWith('ons_partner_booking_confirmed').length, 0);
+
+  await f.owner.request(`/api/bookings/${bookingId}/approve`, {});
+  const started = await f.customer.request(`/api/bookings/${bookingId}/thawani-checkout`, {});
+  f.thawani.pay(new URL(started.body.url).pathname.split('/').at(-1));
+  await f.app.runDueWork();
+  await f.app.runDueWork();
+  assert.equal(sentWith('ons_new_booking_request').length, 1);
+  assert.equal(sentWith('ons_partner_booking_confirmed').length, 1);
+  assert.equal(sentWith('ons_partner_booking_confirmed')[0].body.template.components[0].parameters.at(-1).text, 'حساب اختبار');
+});

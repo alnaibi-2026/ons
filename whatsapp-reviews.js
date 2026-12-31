@@ -50,6 +50,22 @@ export const TEMPLATE_PURPOSES = {
     name: 'ons_booking_reminder',
     body: 'مرحبًا {{1}}، نذكّرك بموعد حجزك في {{2}} يوم {{3}} الساعة {{4}}.\nللاستفسار تواصل معنا من حسابك في أنس.',
   },
+  partner_request: {
+    label: 'طلب حجز جديد لصاحب القاعة أو مقدم الخدمة', category: 'UTILITY', automatic: true,
+    when: 'عند وصول طلب حجز جديد على قاعة صاحب القاعة أو خدمة مقدم الخدمة. الطلب الذي يصل ليلًا يُرسل الساعة 10 صباحًا.',
+    variables: ['اسم الشريك', 'القاعة أو الخدمة', 'تاريخ المناسبة'],
+    sample: ['أحمد', 'قاعة اللؤلؤة', '2027-01-15'],
+    name: 'ons_new_booking_request',
+    body: 'مرحبًا {{1}}، وصلك طلب حجز جديد في أنس على {{2}} ليوم {{3}}.\nراجع الطلب ورد عليه من حسابك في موقع أنس أو تطبيقه قبل انتهاء المهلة.',
+  },
+  partner_confirmed: {
+    label: 'تأكيد الحجز لصاحب القاعة أو مقدم الخدمة', category: 'UTILITY', automatic: true,
+    when: 'بعد أن يدفع العميل ويتأكد الحجز.',
+    variables: ['اسم الشريك', 'القاعة أو الخدمة', 'تاريخ المناسبة', 'اسم العميل'],
+    sample: ['أحمد', 'قاعة اللؤلؤة', '2027-01-15', 'سارة'],
+    name: 'ons_partner_booking_confirmed',
+    body: 'مرحبًا {{1}}، تأكد حجز {{2}} ليوم {{3}} باسم العميل {{4}} بعد إتمام الدفع.\nتجد تفاصيل الحجز كاملة في حسابك في أنس.',
+  },
   renewal_reminder: {
     label: 'تذكير الشريك بتجديد الباقة', category: 'UTILITY', automatic: true,
     when: 'قبل انتهاء الإعلان أو الاشتراك أو رسوم التسجيل بالمدة المحددة في «الباقات والاشتراكات».',
@@ -809,6 +825,40 @@ export function createWhatsAppReviews({
     }
   }
 
+  /** Venue and service bookings with the partner who receives them: the venue owner or the service provider. */
+  const partnerQuery = (where) => `SELECT b.id,b.date,'venue' AS kind,p.id AS user_id,p.name AS partner_name,p.phone,c.name AS customer_name,
+      v.name AS item_name FROM bookings b JOIN venues v ON v.id=b.venue_id JOIN users p ON p.id=v.owner_id JOIN users c ON c.id=b.customer_id
+      WHERE p.active=1 AND b.id NOT LIKE 'pending-%' AND ${where}
+    UNION ALL SELECT b.id,b.date,'service' AS kind,p.id AS user_id,p.name AS partner_name,p.phone,c.name AS customer_name,
+      b.service_name AS item_name FROM service_bookings b JOIN users p ON p.id=b.provider_id JOIN users c ON c.id=b.customer_id
+      WHERE p.active=1 AND ${where}`;
+
+  async function sendPartnerRequests(settings) {
+    const template = automaticTemplate('partner_request');
+    if (!template) return;
+    // New requests from the last two days, made after the template was switched on, so turning it on never sends old ones.
+    const twoDaysAgo = new Date(getNow().getTime() - 2 * 86_400_000).toISOString();
+    const since = template.enabled_at > twoDaysAgo ? template.enabled_at : twoDaysAgo;
+    const where = "b.status IN ('pending','awaiting_payment','confirmed') AND b.created_at>=?";
+    const rows = db.prepare(`${partnerQuery(where)} LIMIT 200`).all(since, since);
+    for (const item of rows.filter((row) => unsent('partner_request', `${row.kind}:${row.id}`)).slice(0, BATCH)) {
+      await deliver(settings, template, 'partner_request', `${item.kind}:${item.id}`, item.user_id, item.phone,
+        [item.partner_name || 'شريكنا', item.item_name, item.date]);
+    }
+  }
+
+  async function sendPartnerConfirmations(settings) {
+    const template = automaticTemplate('partner_confirmed');
+    if (!template) return;
+    const today = muscat().slice(0, 10);
+    const where = "b.status='confirmed' AND b.payment_status='paid' AND b.date>=? AND b.updated_at>=?";
+    const rows = db.prepare(`${partnerQuery(where)} LIMIT 200`).all(today, template.enabled_at, today, template.enabled_at);
+    for (const item of rows.filter((row) => unsent('partner_confirmed', `${row.kind}:${row.id}`)).slice(0, BATCH)) {
+      await deliver(settings, template, 'partner_confirmed', `${item.kind}:${item.id}`, item.user_id, item.phone,
+        [item.partner_name || 'شريكنا', item.item_name, item.date, item.customer_name || 'العميل']);
+    }
+  }
+
   async function sendRenewalReminders(settings, today) {
     const template = automaticTemplate('renewal_reminder');
     if (!template) return;
@@ -863,6 +913,8 @@ export function createWhatsAppReviews({
       await sendReviews(whatsapp, today);
       if (!whatsapp) return;
       await sendThanks(whatsapp);
+      await sendPartnerRequests(whatsapp);
+      await sendPartnerConfirmations(whatsapp);
       await sendBookingReminders(whatsapp, today);
       await sendRenewalReminders(whatsapp, today);
       await sendQueuedOffers(whatsapp);
