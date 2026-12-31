@@ -2,15 +2,17 @@ const WINDOW_MS = 15 * 60_000;
 const MAX_CODES = 5;
 
 /** Limits how many codes one address can receive, which also bounds how many guesses an attacker gets. */
-export function createCodeLimiter(getNow, HttpError, maxCodes = MAX_CODES) {
+export function createCodeLimiter(getNow, HttpError, maxCodes = MAX_CODES, windowMs = WINDOW_MS, refusal = null) {
   const requests = new Map();
   return (key) => {
     const time = getNow().getTime();
     if (requests.size > 10_000) {
-      for (const [entry, times] of requests) if (time - times.at(-1) >= WINDOW_MS) requests.delete(entry);
+      for (const [entry, times] of requests) if (time - times.at(-1) >= windowMs) requests.delete(entry);
     }
-    const recent = (requests.get(key) || []).filter((entry) => time - entry < WINDOW_MS);
-    if (recent.length >= maxCodes) throw new HttpError(429, 'طلبت رموزًا كثيرة. انتظر ربع ساعة ثم أعد المحاولة.', 'otp_rate_limited');
+    const recent = (requests.get(key) || []).filter((entry) => time - entry < windowMs);
+    if (recent.length >= maxCodes) {
+      throw new HttpError(429, refusal?.message || 'طلبت رموزًا كثيرة. انتظر ربع ساعة ثم أعد المحاولة.', refusal?.code || 'otp_rate_limited');
+    }
     requests.set(key, [...recent, time]);
   };
 }

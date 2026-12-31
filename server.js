@@ -1023,6 +1023,9 @@ function verifyCsrf(req, session, scope = 'public') {
 }
 
 const LOGIN_ADDRESS_ATTEMPT_LIMIT = 40;
+// Wrong passwords for one account from every device together, so guessing from many addresses is stopped too.
+const LOGIN_ACCOUNT_ATTEMPT_LIMIT = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * The visitor's address. Behind the host's proxy the socket is the proxy, which appends
@@ -2369,6 +2372,12 @@ export async function createRiwaqApp({
   const limitCodes = createCodeLimiter(getNow, HttpError);
   // Every WhatsApp code costs money, so one address may ask for only so many, whatever the numbers.
   const limitPhoneCodes = createCodeLimiter(getNow, HttpError, 15);
+  // A day's ceiling as well: one account gets at most five codes a day, so slow guessing over weeks gets nowhere.
+  const limitCodesDaily = createCodeLimiter(getNow, HttpError, 5, DAY_MS,
+    { message: 'طلبت رموزًا كثيرة اليوم لهذا الحساب. أعد المحاولة غدًا.', code: 'otp_daily_limit' });
+  // And all WhatsApp codes together, so many devices asking for many numbers cannot run up the bill.
+  const limitPhoneCodesAll = createCodeLimiter(getNow, HttpError, Number(process.env.RIWAQ_WHATSAPP_DAILY_CODES) || 1000, DAY_MS,
+    { message: 'إرسال رموز واتساب متوقف مؤقتًا. استخدم البريد الإلكتروني أو أعد المحاولة لاحقًا.', code: 'whatsapp_codes_paused' });
   const phoneCodesReady = () => whatsapp.codesReady();
   const phoneSignupOpen = (current) => Boolean(current.phone_signup) && phoneCodesReady();
   const phoneRequired = (current) => Boolean(current.require_phone_verification) && phoneCodesReady();
@@ -2676,6 +2685,7 @@ export async function createRiwaqApp({
             && !verifiedPhoneOwner(phone), 403, 'تم تعطيل حسابك. الرجاء مراسلة الإدارة للمساعدة.', 'account_disabled');
         }
         limitPhoneCodes(`address:${clientAddress(req)}`);
+        limitPhoneCodesAll('all');
       }
       const identifier = channel === 'phone' ? normalizePhone(body.identifier, phoneCountriesNow()) : normalizeEmail(body.identifier);
       if (purpose === 'register' && channel === 'email') {
@@ -2689,6 +2699,7 @@ export async function createRiwaqApp({
       httpErrorIf(channel === 'email' && (!EMAIL_PATTERN.test(identifier) || identifier.length > 254),
         400, 'أدخل بريدًا إلكترونيًا صالحًا.', 'invalid_email');
       limitCodes(identifier);
+      limitCodesDaily(identifier);
       // The answer is the same whether or not the address has an account.
       if (purpose === 'reset' && !findRecoverableUser(db, identifier, channel)) return jsonResponse(res, 200, { sent: true, channel, expires_in: 600 });
       const identifierHash = hash(`${purpose === 'reset' ? 'reset' : channel}:${identifier}`);
@@ -2918,16 +2929,30 @@ export async function createRiwaqApp({
       const recent = (entry) => time - entry < 15 * 60 * 1000;
       const attempts = (loginAttempts.get(key) || []).filter(recent);
       const addressAttempts = (loginAttempts.get(addressKey) || []).filter(recent);
+      // Customers may type their verified phone number instead of the email.
+      const phone = !adminPanel && !EMAIL_PATTERN.test(email) && validPhoneNow(normalizePhone(body.email, phoneCountriesNow())) ? normalizePhone(body.email, phoneCountriesNow()) : '';
+      const identity = phone || (EMAIL_PATTERN.test(email) ? email : '');
+      const accountKey = identity ? `account:${adminPanel ? 'admin:' : ''}${identity}` : '';
+      const accountAttempts = accountKey ? (loginAttempts.get(accountKey) || []).filter(recent) : [];
       httpErrorIf(attempts.length >= settings.login_attempt_limit || addressAttempts.length >= LOGIN_ADDRESS_ATTEMPT_LIMIT,
         429, 'محاولات دخول كثيرة. انتظر قليلًا ثم أعد المحاولة.', 'rate_limited');
-      const failed = () => {
+      httpErrorIf(accountAttempts.length >= LOGIN_ACCOUNT_ATTEMPT_LIMIT, 429,
+        'أُوقف الدخول إلى هذا الحساب ربع ساعة بعد محاولات كثيرة خاطئة. يمكنك استعادة كلمة المرور من «نسيت كلمة المرور».', 'account_rate_limited');
+      const failed = (target) => {
         attempts.push(time);
         loginAttempts.set(key, attempts);
         addressAttempts.push(time);
         loginAttempts.set(addressKey, addressAttempts);
+        if (!accountKey) return;
+        accountAttempts.push(time);
+        loginAttempts.set(accountKey, accountAttempts);
+        // The owner hears of it once, when the account is held.
+        if (target && accountAttempts.length === LOGIN_ACCOUNT_ATTEMPT_LIMIT) {
+          persistNotification(db, target.id, 'محاولات دخول خاطئة إلى حسابك',
+            'جرّب أحدهم كلمات مرور خاطئة كثيرة على حسابك، فأوقفنا الدخول إليه ربع ساعة. إن لم تكن أنت فغيّر كلمة المرور.');
+          saveAudit(db, target.id, 'إيقاف الدخول مؤقتًا بعد محاولات خاطئة كثيرة');
+        }
       };
-      // Customers may type their verified phone number instead of the email.
-      const phone = !adminPanel && !EMAIL_PATTERN.test(email) && validPhoneNow(normalizePhone(body.email, phoneCountriesNow())) ? normalizePhone(body.email, phoneCountriesNow()) : '';
       const inactiveUser = EMAIL_PATTERN.test(email)
         ? db.prepare('SELECT id,role,active,email FROM users WHERE email=? AND active=0').get(email)
         : phone && !verifiedPhoneOwner(phone) ? db.prepare('SELECT id FROM users WHERE phone=? AND phone_verified=1 AND active=0').get(phone) : null;
@@ -2943,18 +2968,19 @@ export async function createRiwaqApp({
       }
       // Wrong-panel accounts get the same error as bad credentials on the admin panel.
       if (!valid || (adminPanel && user.role !== 'admin')) {
-        failed();
+        failed(user);
         throw new HttpError(401, 'البريد أو كلمة المرور غير صحيحة.', 'invalid_credentials');
       }
       httpErrorIf(!adminPanel && user.role === 'admin', 403, 'حساب المدير يسجّل الدخول من لوحة الإدارة فقط.', 'admin_panel_only');
       if (adminPanel && adminTwoFactor.status(user.id).enabled) {
         if (!body.two_factor_code) return jsonResponse(res, 202, { two_factor_required: true });
         if (!adminTwoFactor.consume(user.id, body.two_factor_code)) {
-          failed();
+          failed(user);
           throw new HttpError(401, 'رمز التحقق أو رمز الاسترداد غير صحيح.', 'invalid_two_factor_code');
         }
       }
       loginAttempts.delete(key);
+      if (accountKey) loginAttempts.delete(accountKey);
       const activeRole = !adminPanel && body.role ? body.role : user.role;
       const session = startSession(db, user.id, adminPanel ? 'admin' : 'public', activeRole, req.headers['user-agent'] || '');
       saveAudit(db, user.id, adminPanel ? 'تسجيل الدخول إلى لوحة الإدارة' : 'تسجيل الدخول');

@@ -179,6 +179,8 @@ test('one address can only request five codes in fifteen minutes', async (t) => 
   assert.equal((await ask('many@example.test')).status, 429);
   assert.equal((await ask('other@example.test')).status, 200);
   f.time.now = new Date(f.time.now.getTime() + HOUR);
+  assert.equal((await ask('many@example.test')).body.code, 'otp_daily_limit', 'five codes are also the ceiling for the day');
+  f.time.now = new Date(f.time.now.getTime() + 24 * HOUR);
   assert.equal((await ask('many@example.test')).status, 200);
 });
 
