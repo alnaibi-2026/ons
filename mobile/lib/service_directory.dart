@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart' hide Text;
 import 'i18n.dart';
 
 import 'app_state.dart';
+import 'engage.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'review_aspects.dart';
@@ -484,14 +485,20 @@ class ServiceProviderPage extends StatelessWidget {
                           const SizedBox(height: 4),
                           Text('${tr('الإلغاء:')} ${tr(serviceCancellation(service))}', style: const TextStyle(color: muted, fontSize: 12)),
                           const SizedBox(height: 8),
-                          Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: FilledButton(
+                          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                            if (text(service['provider_id']) != text(state.user?['id']))
+                              TextButton.icon(
+                                onPressed: () => startProviderChat(context, state, text(service['provider_id']), text(service['name'])),
+                                icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                                label: const Text('راسل'),
+                              ),
+                            const SizedBox(width: 8),
+                            FilledButton(
                               key: ValueKey('book-service-${service['id']}'),
                               onPressed: () => _book(context, service),
                               child: const Text('التحقق والحجز'),
                             ),
-                          ),
+                          ]),
                         ]),
                       ),
                     ),

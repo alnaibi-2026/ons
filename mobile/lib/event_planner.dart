@@ -7,6 +7,7 @@ import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'engage.dart';
 import 'customer_screens.dart';
 import 'format.dart';
 import 'widgets.dart';
@@ -223,6 +224,7 @@ class EventExtras extends StatelessWidget {
             ),
           ),
       ],
+      if (extras['budget'] is Map) EventBudget(state: state, booking: booking, budget: Map<String, dynamic>.from(extras['budget'] as Map), onUpdate: onUpdate),
       _tasks(context, tasks),
       _invitation(context),
     ]);
@@ -239,7 +241,7 @@ class EventExtras extends StatelessWidget {
         child: Column(children: [
           if (days >= 0) const Text('باقي على مناسبتك', style: TextStyle(color: muted)),
           Text(label, style: const TextStyle(color: brand, fontSize: 28, fontWeight: FontWeight.w800)),
-          Text(dateLabel(booking['date']), style: const TextStyle(color: muted)),
+          Text(dualDateLabel(booking['date']), style: const TextStyle(color: muted)),
         ]),
       ),
     );

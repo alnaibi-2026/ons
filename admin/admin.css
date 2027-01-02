@@ -347,3 +347,4 @@ td.actions .btn { margin: 0 0 4px; margin-inline-end: 5px; }
 /* Venues grouped by governorate: a quiet heading row where the governorate changes. */
 tr.group-row th { background: #f7f1f3; color: var(--forest); font-weight: 700; text-align: start; padding-top: 10px; padding-bottom: 8px; }
 tr.group-row th small { color: var(--muted); font-weight: 400; }
+.chat-review p { margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid #eee; overflow-wrap: anywhere; }

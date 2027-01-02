@@ -697,9 +697,9 @@ function renderNavigation() {
     ? state.data.counts.owner_open_bookings
     : state.data.bookings.filter((booking) => ['pending', 'awaiting_payment'].includes(booking.status)).length;
   document.getElementById('navigation').innerHTML = links.map(([id, title, iconName]) => {
-    const showCount = ['bookings', 'owner-bookings'].includes(id) && openBookings;
+    const count = id === 'messages' ? state.data.chat?.unread || 0 : ['bookings', 'owner-bookings'].includes(id) ? openBookings : 0;
     return `<button class="nav-link${state.page === id ? ' active' : ''}" data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}>
-      <span class="nav-icon">${icon(iconName)}</span><span>${title}</span>${showCount ? `<span class="nav-count">${openBookings}</span>` : ''}
+      <span class="nav-icon">${icon(iconName)}</span><span>${title}</span>${count ? `<span class="nav-count">${count}</span>` : ''}
     </button>`;
   }).join('');
   window.requestAnimationFrame(() => {
@@ -1264,7 +1264,7 @@ function renderServiceOfferCard(service, { gallery: withGallery = true } = {}) {
     ${serviceOptionDetails(service) ? `<p class="service-booking-note">${h(serviceOptionDetails(service))}</p>` : ''}
     ${service.description ? `<p class="service-booking-note">${h(service.description)}</p>` : ''}
     <p class="service-booking-note"><strong>الإلغاء:</strong> ${h(serviceCancellationText(service))}</p>${gallery}</div>
-    ${service.provider_id === state.user.id ? '<p class="help-text own-listing">هذه خدمتك، ولا يمكنك حجزها.</p>' : service.booking_enabled === false ? '<p class="help-text">حجز الخدمات متوقف حاليًا.</p>' : `<button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button>`}</article>`;
+    ${service.provider_id === state.user.id ? '<p class="help-text own-listing">هذه خدمتك، ولا يمكنك حجزها.</p>' : service.booking_enabled === false ? '<p class="help-text">حجز الخدمات متوقف حاليًا.</p>' : `<button class="button button-primary button-small" data-action="book-service" data-id="${h(service.id)}">التحقق والحجز</button>`}${typeof serviceChatButton === 'function' ? serviceChatButton(service) : ''}</article>`;
 }
 
 const VENUE_SORTS = [['', 'الترتيب الافتراضي'], ['asc', 'الأقل سعرًا أولًا'], ['desc', 'الأعلى سعرًا أولًا'], ['rating', 'الأعلى تقييمًا'], ['popular', 'الأكثر حجزًا']];
@@ -1829,7 +1829,7 @@ function venueCard(venue, index = 0, customer = false) {
     : '';
   const footerActions = customer
     ? `<button class="button button-soft button-small" data-action="venue-details" data-id="${h(venue.id)}">التفاصيل</button>${isOwnVenue(venue) ? '<span class="own-listing">قاعتك</span>' : `<button class="button button-primary button-small" data-action="book-venue" data-id="${h(venue.id)}">احجز</button>`}`
-    : `<a class="action-button" href="${mapUrl}" target="_blank" rel="noopener noreferrer" aria-label="عرض الموقع على خريطة مفتوحة">${icon('pin')}</a>${state.user.role === 'owner' ? `<button class="action-button" data-action="manage-availability" data-id="${h(venue.id)}" aria-label="إدارة تواريخ إشغال القاعة">${icon('calendar')}</button>` : ''}<button class="action-button" data-ev="venue-videos" data-id="${h(venue.id)}" aria-label="فيديوهات القاعة" title="فيديوهات القاعة">${icon('video')}</button><button class="action-button" data-action="edit-venue" data-id="${h(venue.id)}" aria-label="تعديل القاعة">${icon('edit')}</button>${state.user.role === 'admin' && venue.status === 'review' ? `<button class="action-button" data-action="publish-venue" data-id="${h(venue.id)}" aria-label="اعتماد القاعة">${icon('check')}</button>` : ''}`;
+    : `<a class="action-button" href="${mapUrl}" target="_blank" rel="noopener noreferrer" aria-label="عرض الموقع على خريطة مفتوحة">${icon('pin')}</a>${state.user.role === 'owner' ? `<button class="action-button" data-action="manage-availability" data-id="${h(venue.id)}" aria-label="إدارة تواريخ إشغال القاعة">${icon('calendar')}</button>` : ''}<button class="action-button" data-ev="venue-videos" data-id="${h(venue.id)}" aria-label="فيديوهات القاعة" title="فيديوهات القاعة">${icon('video')}</button>${typeof ownerVenueToolButtons === 'function' ? ownerVenueToolButtons(venue) : ''}<button class="action-button" data-action="edit-venue" data-id="${h(venue.id)}" aria-label="تعديل القاعة">${icon('edit')}</button>${state.user.role === 'admin' && venue.status === 'review' ? `<button class="action-button" data-action="publish-venue" data-id="${h(venue.id)}" aria-label="اعتماد القاعة">${icon('check')}</button>` : ''}`;
   const setupIncomplete = venue.setup_complete === false;
   const promoTag = venue.edit_status === 'editing'
     ? '<span class="featured-tag">مسودة غير مرسلة</span>'
@@ -1853,7 +1853,7 @@ function venueCard(venue, index = 0, customer = false) {
     : '';
   const uploadNotice = state.user?.role === 'owner' && venue.upload_in_progress
     ? `<p class="help-text">يوجد رفع جارٍ أو متعثر. <button type="button" class="button button-danger button-small" data-action="cancel-venue-upload" data-id="${h(venue.id)}">إلغاء الرفع</button></p>` : '';
-  return `<article class="venue-card"><div class="venue-cover alt-${index % 4}">${coverImage}${customerActions}${promoTag}<span class="venue-cover-icon">${image ? '' : icon('building')}</span><span class="venue-cover-label">${h(venue.type)}</span></div><div class="venue-content"><div class="venue-title-row"><div><h3 translate="no">${venueTitle}</h3><span class="venue-location">${icon('pin')} ${customer && !hasConfirmedBooking ? 'الموقع التقريبي: ' : ''}${h(location)}</span></div>${pill(venue.status)}</div><div class="venue-meta"><span>${icon('star')} ${number(venue.rating)} <span class="cell-muted">(${number(venue.reviews)})</span></span><span>${icon('users')} ${capacityLabel}</span>${venue.instant_booking ? '<span class="instant-badge" title="يُقبل طلبك مباشرة وتنتقل للدفع">⚡ تأكيد فوري</span>' : ''}</div>${adminIdentifiers}${instantToggle}${offer}${editNotice}${uploadNotice}<div class="feature-pills">${venue.features.slice(0, 3).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')}</div><div class="venue-footer"><span class="venue-price">${priceLabel}</span><span class="venue-card-actions">${footerActions}</span></div></div></article>`;
+  return `<article class="venue-card"><div class="venue-cover alt-${index % 4}">${coverImage}${customerActions}${promoTag}<span class="venue-cover-icon">${image ? '' : icon('building')}</span><span class="venue-cover-label">${h(venue.type)}</span></div><div class="venue-content"><div class="venue-title-row"><div><h3 translate="no">${venueTitle}</h3><span class="venue-location">${icon('pin')} ${customer && !hasConfirmedBooking ? 'الموقع التقريبي: ' : ''}${h(location)}</span></div>${pill(venue.status)}</div><div class="venue-meta"><span>${icon('star')} ${number(venue.rating)} <span class="cell-muted">(${number(venue.reviews)})</span></span><span>${icon('users')} ${capacityLabel}</span>${venue.instant_booking ? '<span class="instant-badge" title="يُقبل طلبك مباشرة وتنتقل للدفع">⚡ تأكيد فوري</span>' : ''}</div>${typeof venueBadgesMarkup === 'function' ? venueBadgesMarkup(venue) : ''}${adminIdentifiers}${instantToggle}${offer}${editNotice}${uploadNotice}<div class="feature-pills">${venue.features.slice(0, 3).map((feature) => `<span class="feature-pill">${h(feature)}</span>`).join('')}</div><div class="venue-footer"><span class="venue-price">${priceLabel}</span><span class="venue-card-actions">${footerActions}</span></div></div></article>`;
 }
 
 function renderAdminVenues() {
@@ -2050,7 +2050,7 @@ function renderCustomerDiscovery() {
     if (section.key === 'trust') return trustPanel(section);
     return renderHomeSection(section, activeVenues, advertisedVenueIds);
   }).join('');
-  return `${searchForm}${body}`;
+  return `${searchForm}${typeof recentlyViewedMarkup === 'function' ? recentlyViewedMarkup() : ''}${body}`;
 }
 
 function trustPanel(section) {
@@ -2175,7 +2175,7 @@ function renderCustomerEvent() {
 function renderSavedVenues() {
   const venues = state.data.venues.filter((venue) => state.data.favorites.includes(venue.id) && venue.status === 'active');
   const description = state.user.is_guest ? 'تُحفظ المفضلة على هذا الجهاز فقط ولا تُنقل تلقائيًا إلى الحساب.' : 'تُحفظ قائمة المفضلة في حسابك.';
-  return `${heading('اختياراتك', 'القاعات المفضلة', description, '<button class="button button-soft" data-page="discover">⌕ اكتشاف المزيد</button>')}${venues.length ? `<section class="customer-discovery-grid">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</section>` : '<article class="panel empty-state"><span>♡</span><strong>لم تحفظ قاعة بعد</strong><p>اضغط القلب لإضافتها إلى قائمتك.</p></article>'}`;
+  return `${heading('اختياراتك', 'القاعات المفضلة', description, '<button class="button button-soft" data-page="discover">⌕ اكتشاف المزيد</button>')}${typeof familySharePanel === 'function' ? familySharePanel(venues) : ''}${venues.length ? `<section class="customer-discovery-grid">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</section>` : '<article class="panel empty-state"><span>♡</span><strong>لم تحفظ قاعة بعد</strong><p>اضغط القلب لإضافتها إلى قائمتك.</p></article>'}`;
 }
 
 function renderCustomerOffers() {
@@ -2194,7 +2194,7 @@ function renderCustomerComparisons() {
   const venues = state.compareVenueIds
     .map((id) => state.data.venues.find((venue) => venue.id === id))
     .filter((venue) => venue?.status === 'active');
-  const actions = `<button class="button button-primary" data-action="compare-venues" ${venues.length < 2 ? 'disabled' : ''}>⇄ قارن المختارات</button><button class="button button-soft" data-action="clear-comparison" ${venues.length ? '' : 'disabled'}>مسح القائمة</button>`;
+  const actions = `<button class="button button-primary" data-action="compare-venues" ${venues.length < 2 ? 'disabled' : ''}>⇄ قارن المختارات</button><button class="button button-soft" data-action="clear-comparison" ${venues.length ? '' : 'disabled'}>مسح القائمة</button>${typeof bulkQuoteButton === 'function' ? bulkQuoteButton(venues) : ''}`;
   return `${heading('اختر الأنسب', 'المقارنات', 'أضف القاعات من البحث للمقارنة، حتى ثلاث قاعات.', actions)}${venues.length ? `<section class="customer-discovery-grid">${venues.map((venue, index) => venueCard(venue, index, true)).join('')}</section>` : '<article class="panel empty-state"><span>⇄</span><strong>لم تضف قاعات للمقارنة</strong><p>استخدم زر «مقارنة» على بطاقات القاعات.</p><button class="button button-primary" data-page="discover">اذهب إلى البحث</button></article>'}`;
 }
 
@@ -2217,7 +2217,7 @@ function renderCustomerSettings() {
   </article>`;
   return `${heading('حسابك وتفضيلاتك', 'الإعدادات', 'تحكم في معلومات حسابك وخيارات استخدام أنس.') }${refundAccountNotice()}
     <article class="panel settings-profile"><span class="avatar">${h(state.user.name.slice(0, 1))}</span><div><strong>${h(state.user.name)}</strong><small>${/@phone\.invalid$/.test(state.user.email || '') ? `<bdi dir="ltr">${h(state.user.phone)}</bdi>` : h(state.user.email)}</small>${accountNumbers()}</div><button class="button button-soft button-small" data-action="edit-profile">تعديل المعلومات</button></article>
-    ${ownerApplication}${providerApplication}
+    ${typeof referralPanel === 'function' ? referralPanel() : ''}${ownerApplication}${providerApplication}
     <section class="settings-grid"><article class="panel settings-panel"><h2>الحساب</h2>
       <button class="settings-row" data-action="edit-profile"><span><strong>المعلومات الشخصية</strong><small>تعديل الاسم المرتبط بحسابك</small></span><b>←</b></button>
       ${state.whatsappCodes && !state.user.is_guest ? `<button class="settings-row" data-action="verify-phone"><span><strong>رقم الهاتف</strong><small>${state.user.phone ? `<bdi dir="ltr">${h(state.user.phone)}</bdi> · ${state.user.phone_verified ? 'موثّق · اضغط لتغييره' : 'غير موثّق · اضغط لتوثيقه برمز واتساب'}` : 'أضف رقمك ووثّقه برمز واتساب'}</small></span><b>←</b></button>` : ''}
@@ -3225,12 +3225,21 @@ function initializeBookingCalendar(venue) {
 
 const CASH_DEPOSIT_NOTE = 'يُدفع التأمين نقدًا لصاحب القاعة، ولا يدخل في مبلغ الحجز.';
 
-function bookingEstimate(venue, market, price) {
-  const tax = Number((price * Number(market?.tax || 0) / 100).toFixed(2));
+function bookingEstimate(venue, market, price, extras = {}) {
+  // extras: the day or season rule behind the price (basePrice, percent, label) and a discount code (discount, code).
+  const discount = Number(extras.discount || 0);
+  const rental = Number((price - discount).toFixed(2));
+  const tax = Number((rental * Number(market?.tax || 0) / 100).toFixed(2));
   const deposit = Number(venue.deposit || 0);
-  return `<div class="calculated-line"><span>الباقة والخدمات</span><span>${money(price, market?.currency_code)}</span></div>
-    <div class="calculated-line"><span>الضريبة (${number(market?.tax || 0)}%)</span><span>${money(tax, market?.currency_code)}</span></div>
-    <div class="calculated-line total"><span>الإجمالي التقديري</span><span>${money(price + tax, market?.currency_code)}</span></div>
+  const currency = market?.currency_code;
+  const rule = extras.percent
+    ? `<div class="calculated-line"><span>سعر الباقة</span><span>${money(extras.basePrice, currency)}</span></div>
+    <div class="calculated-line"><span>${h(extras.label)} (${extras.percent > 0 ? '+' : ''}${number(extras.percent)}%)</span><span dir="ltr">${extras.percent > 0 ? '+' : '−'}${money(Math.abs(price - extras.basePrice), currency)}</span></div>`
+    : `<div class="calculated-line"><span>الباقة والخدمات</span><span>${money(price, currency)}</span></div>`;
+  const off = discount ? `<div class="calculated-line discount"><span>خصم الكود <bdi dir="ltr">${h(extras.code || '')}</bdi></span><span dir="ltr">−${money(discount, currency)}</span></div>` : '';
+  return `${rule}${off}
+    <div class="calculated-line"><span>الضريبة (${number(market?.tax || 0)}%)</span><span>${money(tax, currency)}</span></div>
+    <div class="calculated-line total"><span>الإجمالي التقديري</span><span>${money(rental + tax, currency)}</span></div>
     ${deposit > 0 ? `<div class="calculated-line"><span>التأمين (نقدًا لصاحب القاعة)</span><span>${money(deposit, market?.currency_code)}</span></div>
     <p class="help-text">${CASH_DEPOSIT_NOTE}</p>` : ''}
     ${venue.cancellation_allowed === false ? '<p class="help-text">الإلغاء غير متاح لهذا الحجز.</p>' : `<p class="help-text">${venue.cancellation_policy === 'deadline' ? `يُسترد الإيجار عند الإلغاء قبل الموعد بـ${number(venue.cancellation_days)} أيام تقويمية على الأقل.` : 'الإيجار غير قابل للاسترداد عند الإلغاء.'}</p>`}`;
@@ -3276,6 +3285,7 @@ function createBooking(venue) {
       const services = typeof selectedEventServices === 'function' ? selectedEventServices() : [];
       const result = await api('/api/bookings', { method: 'POST', body: {
         ...request, venue_id: venue.id, guests: Number(request.guests), deposit: Number(venue.deposit || 0), ...(services.length ? { services } : {}),
+        ...(typeof bookingPriceFields === 'function' ? bookingPriceFields() : {}),
         cancellation_policy: venue.cancellation_policy, cancellation_days: venue.cancellation_days, cancellation_allowed: venue.cancellation_allowed,
       } });
       if (state.user?.id !== userId) return;
@@ -3300,6 +3310,7 @@ function createBooking(venue) {
   }
   initializeBookingCalendar(venue);
   if (typeof initializeEventPackage === 'function') initializeEventPackage(venue);
+  if (typeof initializeBookingExtras === 'function') initializeBookingExtras(venue);
 }
 
 function venueCalendarMonthOffset(month, offset) {
@@ -3419,10 +3430,11 @@ function openVenueDetails(venue) {
     eyebrow: `${h(venue.type)} · ${h(location)}`,
     wide: true,
     venueDetail: true,
-    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section>${typeof venueVideosMarkup === 'function' ? venueVideosMarkup(venue) : ''}<section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div><div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p>${venue.deposit > 0 ? `<p class="help-text">${CASH_DEPOSIT_NOTE}</p>` : ''}<p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}${venuePolicyAnswersMarkup(venue)}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
+    body: `<div class="venue-detail-layout"><section class="venue-detail-main"><div class="venue-preview">${gallery}</div><section class="venue-detail-block"><h3>المرافق والتجهيزات</h3><div class="feature-pills">${features}</div></section>${typeof venueVideosMarkup === 'function' ? venueVideosMarkup(venue) : ''}<section class="venue-detail-block"><h3>التقويم والتوفر</h3><div class="booking-calendar venue-detail-calendar" id="venue-availability-calendar" data-venue-id="${h(venue.id)}" data-month="${h(month)}">${venueDetailCalendarContent(venue, month)}</div></section><section class="venue-detail-block"><h3>تقييمات وآراء العملاء</h3><div id="venue-customer-reviews" data-venue-id="${h(venue.id)}"><p class="help-text" role="status">جارٍ تحميل آراء العملاء…</p></div></section></section><aside class="venue-detail-aside">${venueShareMarkup(venue)}<div class="venue-detail-rating">☆ ${number(venue.rating)} <span>(${number(venue.reviews)} مراجعة)</span></div>${typeof venueBadgesMarkup === 'function' ? venueBadgesMarkup(venue, { withResponse: true }) : ''}<div class="venue-detail-stat"><span>رقم القاعة</span><strong dir="ltr">${h(venue.venue_number || 'غير متوفر')}</strong></div><div class="venue-detail-stat"><span>رقم الترخيص</span><strong dir="ltr">${h(venue.license_number || 'غير مسجل')}</strong></div><div class="venue-detail-stat"><span>الولاية</span><strong>${h(location)}</strong></div><div class="venue-detail-stat"><span>السعة</span><strong>حتى ${number(venue.capacity)} ضيف</strong></div><div class="venue-detail-stat"><span>وقت الدخول</span><strong dir="ltr">${h(venue.booking_start || '—')}</strong></div><div class="venue-detail-stat"><span>وقت الخروج</span><strong dir="ltr">${h(venue.booking_end || '—')}</strong></div><div class="venue-detail-block"><h3>الباقات والأسعار</h3><div class="venue-package-list">${packages}</div><p class="help-text">السعر النهائي والضريبة يظهران قبل إرسال طلب الحجز.</p></div><div class="venue-detail-block"><h3>خيارات الدفع والتأمين</h3><div class="venue-payment-options">${paymentMethods.map((method) => `<span>${h(method)}</span>`).join('')}</div><p class="venue-detail-stat"><span>مبلغ التأمين</span><strong>${venue.deposit > 0 ? money(venue.deposit, currency) : 'غير مطلوب'}</strong></p>${venue.deposit > 0 ? `<p class="help-text">${CASH_DEPOSIT_NOTE}</p>` : ''}<p class="help-text">${paymentText('خيارات الدفع تجريبية ولا تخصم أموالًا حقيقية.', 'الدفع بعد موافقة القاعة، بالبطاقة أو بالتحويل البنكي.')}</p><div class="venue-installment-note"><strong>معلومات التقسيط</strong>${installmentDetails}</div></div><div class="venue-detail-block"><h3>السياسات</h3>${policyText}${venuePolicyAnswersMarkup(venue)}<div class="venue-policy-item"><strong>الإلغاء</strong><p>${h(cancellationPolicy)}</p></div><div class="venue-policy-item"><strong>تعديل الحجز</strong><p>${h(venue.change_policy || 'لم تُحدد سياسة مستقلة لتعديل الحجز؛ راجع القاعة قبل إرسال الطلب.')}</p></div></div></aside></div><section class="venue-detail-block venue-similar-section"><h3>قاعات مشابهة</h3>${venueSimilarMarkup(venue)}</section>`,
     buttons: isOwnVenue(venue) ? [{ label: 'إغلاق', action: 'close' }]
-      : [{ label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
+      : [...(typeof venueChatButtons === 'function' ? venueChatButtons(venue) : []), { label: 'احجز الآن', className: 'button-primary venue-detail-book-button', action: `book-venue:${venue.id}` }],
   });
+  if (typeof rememberViewedVenue === 'function') rememberViewedVenue(venue.id);
   setVenueLink(venue);
   return Promise.all([
     loadVenueDetailCalendar(venue, month),
@@ -5062,6 +5074,7 @@ async function registerWithOtp(channel, identifier, code, pendingData = {}) {
       role: pendingData.role || 'customer',
       password: pendingData.password || undefined,
       application,
+      ref: typeof referralCodeFromLink === 'function' ? referralCodeFromLink() : undefined,
     },
   });
   if (result.pending_approval) {
@@ -5104,6 +5117,7 @@ async function submitAuth(event) {
     const asPhone = state.authMode === 'login' ? typedPhone(data.email) : null;
     if (asPhone) data.email = asPhone;
     const route = state.authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+    if (state.authMode !== 'login' && typeof referralCodeFromLink === 'function') data.ref = referralCodeFromLink();
     const result = await api(route, { method: 'POST', body: data });
     state.user = result.user;
     state.csrf = result.csrf;
@@ -5368,6 +5382,7 @@ document.addEventListener('click', (event) => {
     }
     const [type, id] = action.split(':');
     closeDialog();
+    if (typeof handleEngageDialogAction === 'function' && handleEngageDialogAction(type, id)) return;
     if (type === 'receipt') return printReceipt(findBooking(id));
     if (type === 'edit-legal-document') {
       if (state.user?.role !== 'admin') return toast('تحرير المستندات متاح لمدير النظام فقط.', true);
@@ -5606,7 +5621,8 @@ document.addEventListener('change', (event) => {
     if (venue && estimate && selectedPackage) {
       const price = selectedPackage.price;
       const market = state.data.markets.find((item) => item.code === venue.market_code);
-      estimate.innerHTML = bookingEstimate(venue, market, price);
+      if (typeof refreshBookingEstimate === 'function') refreshBookingEstimate();
+      else estimate.innerHTML = bookingEstimate(venue, market, price);
       const includes = document.getElementById('booking-package-includes');
       if (includes) includes.innerHTML = selectedPackage.includes?.length
         ? selectedPackage.includes.map((item) => `<span class="feature-pill">${h(item)}</span>`).join('')

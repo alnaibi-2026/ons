@@ -4,6 +4,7 @@ import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'engage.dart';
 import 'booking_actions.dart';
 import 'content_pages.dart';
 import 'customer_pages.dart';
@@ -531,6 +532,7 @@ class VenueCard extends StatelessWidget {
                           ]),
                         ),
                       ],
+                      VenueBadges(venue: venue),
                     ]),
                   ),
                   if (numberOf(venue['rating']) > 0)
@@ -583,8 +585,46 @@ class _BookVenuePageState extends State<BookVenuePage> {
   bool _available = false;
   bool _busy = false;
   List<String> _services = const [];
+  final _promo = TextEditingController();
+  PromoResult? _applied;
+  String _appliedKey = '';
+  String _promoStatus = '';
 
   Map<String, dynamic> get venue => widget.venue;
+
+  /// The chosen package's price on the chosen date, after the owner's day and season rules.
+  DatedPrice get _dated => priceForDate(_packages[_package]['price'], venue['pricing_rules'], _date == null ? '' : isoDate(_date!));
+  String get _priceKey => '$_package|${_date == null ? '' : isoDate(_date!)}|${_dated.price}';
+  double get _discount => _applied != null && _appliedKey == _priceKey ? _applied!.discount : 0;
+
+  Future<void> _applyPromo() async {
+    final code = _promo.text.trim();
+    if (code.isEmpty) {
+      return setState(() {
+        _applied = null;
+        _promoStatus = '';
+      });
+    }
+    if (_date == null) return setState(() => _promoStatus = 'اختر التاريخ أولًا ثم طبّق الكود.');
+    final key = _priceKey;
+    setState(() => _promoStatus = 'جارٍ التحقق من الكود…');
+    try {
+      final result = await checkPromo(widget.state, text(venue['id']), _dated.price, isoDate(_date!), code);
+      if (!mounted || key != _priceKey) return;
+      setState(() {
+        _applied = result;
+        _appliedKey = key;
+        _promoStatus = '${tr('طُبّق الكود')}${result.label.isEmpty ? '' : ' «${result.label}»'}: ${tr('خصم')} ${money(result.discount)}';
+      });
+    } on ApiError catch (failure) {
+      if (mounted) {
+        setState(() {
+          _applied = null;
+          _promoStatus = failure.message;
+        });
+      }
+    }
+  }
   Map<String, dynamic>? get _market => listOf(widget.state.data['markets']).where((market) => market['code'] == venue['market_code']).firstOrNull;
 
   @override
@@ -608,6 +648,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
   void dispose() {
     _guests.dispose();
     _note.dispose();
+    _promo.dispose();
     super.dispose();
   }
 
@@ -658,6 +699,8 @@ class _BookVenuePageState extends State<BookVenuePage> {
         'cancellation_days': venue['cancellation_days'],
         'cancellation_allowed': venue['cancellation_allowed'],
         if (_services.isNotEmpty) 'services': _services,
+        'price': _dated.price,
+        if (_discount > 0) 'promo_code': _applied!.code,
       });
       await widget.state.reload();
       if (!mounted) return;
@@ -675,9 +718,13 @@ class _BookVenuePageState extends State<BookVenuePage> {
 
   @override
   Widget build(BuildContext context) {
-    final price = numberOf(_packages[_package]['price']);
+    final base = numberOf(_packages[_package]['price']);
+    final dated = _dated;
+    final price = dated.price;
+    final discount = _discount;
+    final rental = double.parse((price - discount).toStringAsFixed(2));
     final taxRate = numberOf(_market?['tax']);
-    final tax = double.parse((price * taxRate / 100).toStringAsFixed(2));
+    final tax = double.parse((rental * taxRate / 100).toStringAsFixed(2));
     final deposit = numberOf(venue['deposit']);
     final currency = venue['currency'] ?? _market?['currency_code'];
     return Scaffold(
@@ -700,7 +747,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
           OutlinedButton.icon(
             onPressed: _pickDate,
             icon: const Icon(Icons.event),
-            label: Text(_date == null ? 'اختر التاريخ' : dateLabel(isoDate(_date!))),
+            label: Text(_date == null ? 'اختر التاريخ' : dualDateLabel(isoDate(_date!))),
           ),
           if (_availability.isNotEmpty)
             Padding(
@@ -730,14 +777,40 @@ class _BookVenuePageState extends State<BookVenuePage> {
           InfoRow('الدخول والخروج', '${venue['booking_start']} – ${venue['booking_end']}'),
           const SizedBox(height: 12),
           TextField(controller: _note, maxLength: 1000, maxLines: 3, decoration: InputDecoration(labelText: tr('ملاحظات (اختياري)'))),
+          if (!widget.state.isGuest) ...[
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _promo,
+                  textCapitalization: TextCapitalization.characters,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(labelText: tr('كود الخصم (اختياري)')),
+                  onSubmitted: (_) => _applyPromo(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: _applyPromo, child: const Text('تطبيق')),
+            ]),
+            if (_promoStatus.isNotEmpty)
+              Text(_applied != null && discount == 0 ? 'تغير التاريخ أو الباقة؛ اضغط «تطبيق» مرة أخرى.' : _promoStatus,
+                  style: TextStyle(color: discount > 0 ? good : muted, fontSize: 12)),
+            const SizedBox(height: 8),
+          ],
+          if (hasPricingRules(venue['pricing_rules']) && _date == null)
+            const Text('يختلف سعر هذه القاعة حسب اليوم أو الموسم؛ يظهر السعر بعد اختيار التاريخ.', style: TextStyle(color: muted, fontSize: 12)),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(children: [
-                InfoRow('الباقة', money(price, currency)),
+                if (dated.percent != 0) ...[
+                  InfoRow('سعر الباقة', money(base, currency)),
+                  InfoRow('${tr(dated.label)} (${dated.percent > 0 ? '+' : ''}${dated.percent}%)', '${dated.percent > 0 ? '+' : '−'}${money((price - base).abs(), currency)}'),
+                ] else
+                  InfoRow('الباقة', money(price, currency)),
+                if (discount > 0) InfoRow('${tr('خصم الكود')} ${_applied!.code}', '−${money(discount, currency)}'),
                 InfoRow('الضريبة (${taxRate.toStringAsFixed(0)}%)', money(tax, currency)),
                 const Divider(),
-                InfoRow('الإجمالي التقديري', money(price + tax, currency), strong: true),
+                InfoRow('الإجمالي التقديري', money(rental + tax, currency), strong: true),
                 if (deposit > 0) ...[
                   InfoRow('التأمين (نقدًا لصاحب القاعة)', money(deposit, currency)),
                   const Text(cashDepositNote, style: TextStyle(color: muted, fontSize: 12)),

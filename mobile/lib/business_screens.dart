@@ -8,6 +8,7 @@ import 'i18n.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'engage.dart';
 import 'booking_actions.dart';
 import 'customer_screens.dart';
 import 'event_planner.dart';
@@ -466,6 +467,18 @@ class OwnerVenuesTab extends StatelessWidget {
                               label: Text('${tr('فيديوهات القاعة')} (${listOf(venue['videos']).length})'),
                             ),
                           ),
+                          Wrap(spacing: 4, children: [
+                            TextButton.icon(
+                              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PricingRulesPage(state: state, venue: venue))),
+                              icon: const Icon(Icons.percent_rounded),
+                              label: Text(hasPricingRules(venue['pricing_rules']) ? 'أسعار الأيام والمواسم ✓' : 'أسعار الأيام والمواسم'),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CalendarSyncPage(state: state, venue: venue))),
+                              icon: const Icon(Icons.sync_rounded),
+                              label: const Text('ربط التقويم'),
+                            ),
+                          ]),
                           const SectionTitle('الأيام المغلقة'),
                           BlockedDates(
                             state: state,

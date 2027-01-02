@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'app_state.dart';
+import 'engage.dart';
 import 'customer_screens.dart';
 import 'event_planner.dart';
 import 'format.dart';
@@ -111,6 +112,28 @@ class VenueDetailPage extends StatelessWidget {
                           : const _Stat(icon: Icons.verified_outlined, value: 'بموافقة', label: 'صاحب القاعة'),
                     ),
                   ]),
+                  VenueBadges(venue: venue, withResponse: true),
+                  if (!own && text(venue['owner_id']).isNotEmpty && (state.role == 'customer' || state.isGuest))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Row(children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => startVenueChat(context, state, venue),
+                            icon: const Icon(Icons.chat_bubble_outline),
+                            label: const Text('راسل القاعة'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => startVenueChat(context, state, venue, quote: true),
+                            icon: const Icon(Icons.request_quote_outlined),
+                            label: const Text('اطلب عرض سعر'),
+                          ),
+                        ),
+                      ]),
+                    ),
                   const SizedBox(height: 12),
                   _Block(children: [
                     InfoRow('رقم القاعة', text(venue['venue_number']).isEmpty ? 'غير متوفر' : text(venue['venue_number'])),

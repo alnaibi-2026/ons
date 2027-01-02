@@ -59,6 +59,21 @@ export function ensureEventPlannerSchema(db) {
   );
   CREATE INDEX IF NOT EXISTS event_tasks_booking ON event_tasks(booking_id, position);
   CREATE TABLE IF NOT EXISTS event_task_lists (booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE);
+  CREATE TABLE IF NOT EXISTS event_budgets (
+    booking_id TEXT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+    total REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS event_budget_items (
+    id TEXT PRIMARY KEY,
+    booking_id TEXT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    planned REAL NOT NULL DEFAULT 0,
+    paid REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS event_budget_items_booking ON event_budget_items(booking_id);
   CREATE TABLE IF NOT EXISTS event_invitations (
     id TEXT PRIMARY KEY,
     booking_id TEXT NOT NULL UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
@@ -216,9 +231,39 @@ export function createEventPlanner({ db, getNow, transaction, notify, audit, Htt
     };
   }
 
+  // ---------- Budget ----------
+
+  /**
+   * The event's budget: the total the customer sets, their own lines (dress, gifts, travel…), and lines the platform
+   * fills in by itself from the venue booking and the services booked for the event.
+   */
+  function budgetOf(booking) {
+    const row = db.prepare('SELECT total FROM event_budgets WHERE booking_id=?').get(booking.id);
+    const paidVenue = booking.payment_status === 'paid' && ['confirmed', 'cancelled'].includes(booking.status);
+    const automatic = [{ id: 'venue', title: `حجز القاعة ${booking.id}`, planned: Number(booking.total), paid: paidVenue ? Number(booking.total) - Number(booking.rental_refund || 0) : 0, automatic: true }];
+    for (const service of db.prepare(`SELECT id,service_name,price,status,payment_status,refund_amount FROM service_bookings
+      WHERE venue_booking_id=? AND customer_id=? AND status IN ('pending','awaiting_payment','confirmed') ORDER BY created_at`).all(booking.id, booking.customer_id)) {
+      automatic.push({ id: service.id, title: service.service_name, planned: Number(service.price), paid: service.payment_status === 'paid' ? Number(service.price) - Number(service.refund_amount || 0) : 0, automatic: true });
+    }
+    const own = db.prepare('SELECT id,title,planned,paid FROM event_budget_items WHERE booking_id=? ORDER BY created_at,rowid').all(booking.id)
+      .map((item) => ({ ...item, planned: Number(item.planned), paid: Number(item.paid), automatic: false }));
+    const items = [...automatic, ...own];
+    const round = (value) => Math.round(value * 100) / 100;
+    const planned = round(items.reduce((sum, item) => sum + item.planned, 0));
+    const paid = round(items.reduce((sum, item) => sum + item.paid, 0));
+    const total = Number(row?.total || 0);
+    return { total, planned, paid, remaining: total ? round(total - planned) : null, items };
+  }
+
+  const amount = (value, label) => {
+    const result = Math.round(Number(value ?? 0) * 100) / 100;
+    failIf(!Number.isFinite(result) || result < 0 || result > 10_000_000, 400, `${label} غير صالح.`, 'invalid_budget');
+    return result;
+  };
+
   /** The planner parts of /api/customer/events/:id. */
   function eventExtras(booking, origin) {
-    return { plan: planOf(booking.id), tasks: tasksOf(booking), invitation: invitationView(booking, origin), themes: INVITATION_THEMES };
+    return { plan: planOf(booking.id), tasks: tasksOf(booking), invitation: invitationView(booking, origin), themes: INVITATION_THEMES, budget: budgetOf(booking) };
   }
 
   function readGuest(body, current = {}) {
@@ -232,13 +277,45 @@ export function createEventPlanner({ db, getNow, transaction, notify, audit, Htt
 
   /** Handles the customer's event routes; returns the response, or undefined when the route is not ours. */
   async function handle({ method, pathname, user, readBody, origin }) {
-    const match = pathname.match(/^\/api\/customer\/events\/([A-Za-z0-9_-]+)\/(tasks|invitation)(?:\/(guests))?(?:\/([A-Za-z0-9_-]+))?$/);
+    const match = pathname.match(/^\/api\/customer\/events\/([A-Za-z0-9_-]+)\/(tasks|invitation|budget)(?:\/(guests))?(?:\/([A-Za-z0-9_-]+))?$/);
     if (!match) return undefined;
     failIf(user?.role !== 'customer' || user.is_guest, 403, 'هذه الصفحة للعميل صاحب الحجز.', 'forbidden');
     const [, bookingId, area, guestsPath, itemId] = match;
     const booking = db.prepare('SELECT * FROM bookings WHERE id=? AND customer_id=?').get(bookingId, user.id);
     failIf(!booking, 404, 'حجز القاعة غير موجود.', 'not_found');
     const done = (status = 200) => ({ status, body: eventExtras(booking, origin) });
+
+    if (area === 'budget') {
+      failIf(guestsPath, 404, 'المسار غير موجود.', 'not_found');
+      if (method === 'PUT' && !itemId) {
+        const body = await readBody();
+        db.prepare(`INSERT INTO event_budgets(booking_id,total,updated_at) VALUES(?,?,?)
+          ON CONFLICT(booking_id) DO UPDATE SET total=excluded.total,updated_at=excluded.updated_at`).run(booking.id, amount(body.total, 'مبلغ الميزانية'), now());
+        return done();
+      }
+      if (method === 'POST' && !itemId) {
+        const body = await readBody();
+        failIf(db.prepare('SELECT COUNT(*) AS n FROM event_budget_items WHERE booking_id=?').get(booking.id).n >= 60, 409, 'يمكن إضافة 60 بندًا كحد أقصى.', 'budget_limit');
+        db.prepare('INSERT INTO event_budget_items(id,booking_id,title,planned,paid,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+          .run(`EB-${token(8)}`, booking.id, text(body.title, 'اسم البند', { min: 2, max: 80 }), amount(body.planned, 'المبلغ المتوقع'), amount(body.paid, 'المبلغ المدفوع'), now(), now());
+        return done(201);
+      }
+      const item = itemId && db.prepare('SELECT * FROM event_budget_items WHERE id=? AND booking_id=?').get(itemId, booking.id);
+      failIf(itemId && !item, 404, 'البند غير موجود.', 'not_found');
+      if (method === 'PATCH' && item) {
+        const body = await readBody();
+        db.prepare('UPDATE event_budget_items SET title=?,planned=?,paid=?,updated_at=? WHERE id=?').run(
+          body.title === undefined ? item.title : text(body.title, 'اسم البند', { min: 2, max: 80 }),
+          body.planned === undefined ? item.planned : amount(body.planned, 'المبلغ المتوقع'),
+          body.paid === undefined ? item.paid : amount(body.paid, 'المبلغ المدفوع'), now(), item.id);
+        return done();
+      }
+      if (method === 'DELETE' && item) {
+        db.prepare('DELETE FROM event_budget_items WHERE id=?').run(item.id);
+        return done();
+      }
+      return undefined;
+    }
 
     if (area === 'tasks') {
       failIf(guestsPath, 404, 'المسار غير موجود.', 'not_found');

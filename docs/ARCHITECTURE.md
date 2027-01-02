@@ -74,7 +74,9 @@ Every 30 seconds (`processDueWork`, near the end of `createRiwaqApp`), in this o
 1. `cards.reconcile()` asks the card gateway about unfinished payments (so a paid booking is never expired)
 2. `lifecycle.runDueWork()` handles deadlines, expiry, reminders and the email queue
 3. `planner.run()`, `waitlist.run()`, `packages.remindRenewals()`
-4. `whatsapp.run()` sends queued WhatsApp messages (only 10:00–21:00 Oman time; verification codes any time)
+4. `conversations.run()` (expires quotes), `promos.run()` (invite-a-friend rewards), `family.run()` (price-drop
+   alerts), `calendars.run()` (iCal import every 30 minutes)
+5. `whatsapp.run()` sends queued WhatsApp messages (only 10:00–21:00 Oman time; verification codes any time)
 
 Database backups: checked on start and every hour; one verified copy per UTC day in `<data>/backups/`, last 7 kept.
 
@@ -107,7 +109,14 @@ Database backups: checked on start and every hour; one verified copy per UTC day
 | `venue-facilities.js` | The facilities catalog owners tick (52 items in 6 groups) |
 | `venue-videos.js` | Short venue videos (raw MP4 upload) |
 | `venue-waitlist.js` | "Tell me when this date frees up" |
-| `event-planner.js` | A customer's event around one booking: services, tasks, invitations, guests |
+| `event-planner.js` | A customer's event around one booking: services, tasks, invitations, guests, budget |
+| `conversations.js` | In-app chat between customers and owners or providers, quote requests and owner quotes |
+| `contact-filter.js` | Finds phone numbers, emails, links and handles in chat (also numbers written in words or split over messages) |
+| `pricing-rules.js` | Day-of-week and season price rules (mirrored in `app-engage.js` and `mobile/lib/engage.dart`) |
+| `promo-codes.js` | Discount codes (platform- or owner-funded) and invite-a-friend rewards |
+| `venue-badges.js` | Trust badges: verified, quick responder, top rated |
+| `venue-calendar.js` | iCal export of a venue's busy days and import from another calendar |
+| `family-favorites.js` | A link to a customer's favourites that family can vote on (`/f/<token>`), and price-drop alerts |
 | `site-content.js`, `site-info.js`, `suggested-content.js` | FAQs, help, home highlights, legal pages, contact info, starter texts |
 | `public-pages.js`, `seo-pages.js` | Pages for search engines and link previews |
 | `admin-report.js` | Period reports for the admin dashboard |
@@ -127,6 +136,8 @@ Database backups: checked on start and every hour; one verified copy per UTC day
   When you add an Arabic string, add its English line to the dictionary.
 - HTML is built with template strings; every value passes through `h()` (escape). Keep it that way. The
   Content-Security-Policy blocks inline scripts as a second line of defence.
+- `app-events.js` and `app-engage.js` load after `app.js` and add their pages and buttons through small hooks
+  (`typeof fn === 'function' ? fn() : ''`); their buttons use `data-ev`, not `data-action`.
 - `admin/admin.js` is a separate app at `/admin` (or on `RIWAQ_ADMIN_HOST`) with its own session cookies.
 - Asset `?v=` query strings are rewritten by the server to content hashes; no manual cache-busting.
 
@@ -152,7 +163,8 @@ in their own module). The main ones:
 | Venue bookings | `bookings`, `booking_receipts`, `payment_attempts`, `owner_payouts` |
 | Services | `provider_profiles`, `provider_services`, `provider_categories`, `service_bookings`, `service_payouts` |
 | Payments | `thawani_sessions`, `thawani_refunds`, `ompay_transactions`, `ompay_refunds`, `ompay_payees`, `payment_gateways` |
-| Messages | `notifications`, `email_outbox`, `whatsapp_*` |
+| Messages | `notifications`, `email_outbox`, `whatsapp_*`, `conversations`, `chat_messages`, `chat_flags`, `chat_restrictions` |
+| Growth | `venue_quotes`, `promo_codes`, `referral_codes`, `referrals`, `referral_settings`, `favorite_shares`, `favorite_votes`, `venue_price_watch`, `venue_calendars`, `event_budgets`, `event_budget_items` |
 | Content | `faqs`, `help_articles`, `home_highlights`, `legal_documents`, `site_info`, `platform_settings`, `markets` |
 | Log | `audit_log`: every admin and money action, with who did it |
 
@@ -179,6 +191,16 @@ These decisions are spread through the code and are easy to break by "fixing" th
 - **Verification codes:** at most 5 a day per account, plus a platform-wide daily WhatsApp cap. 20 wrong
   passwords in 15 minutes from any address hold the account for 15 minutes.
 - **Phone sign-in** needs a number the user has proven; a number only typed at sign-up signs in nobody.
+- **Chat filter:** phone numbers, emails, links and social handles are blocked until the pair has a confirmed,
+  paid booking. The 1st block warns, the 2nd is a final warning, the 3rd suspends chat until an admin restores it.
+  Lifting the filter does not show anyone's phone number by itself.
+- **Discount codes** apply to venue bookings only, once per customer, and never together with a quote. A
+  platform code is capped so the fall in the total fits inside the commission: the owner's net is unchanged
+  (`venueOwnerNet` adds `platform_discount` back before commission). An owner code lowers the owner's price.
+- **Price rules** (day or season %) change only requests made from now on; a season wins over the weekday; the
+  server refuses a request whose price differs from the one the customer saw (`price_changed`).
+- **Invite a friend** is off until the admin turns it on; both sides get a code after the invited customer's
+  first paid booking whose date has passed.
 - Times: venue dates use their market's time zone; services and reports use Muscat time.
 
 ## 8. Settings (environment variables)

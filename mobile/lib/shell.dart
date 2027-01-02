@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'account_screen.dart';
 import 'api.dart';
 import 'app_state.dart';
+import 'engage.dart';
 import 'business_screens.dart';
 import 'customer_pages.dart';
 import 'customer_screens.dart';
@@ -75,6 +76,7 @@ class _HomeShellState extends State<HomeShell> {
         return [
           _Page('owner-home', 'لوحة التحكم', Icons.dashboard_outlined, () => OwnerDashboardTab(state: state, go: _go), bar: 'الرئيسية'),
           _Page('owner-bookings', 'طلبات الحجوزات', Icons.event_note_outlined, () => OwnerBookingsTab(state: state), badge: open, bar: 'الطلبات'),
+          _Page('messages', 'الرسائل', Icons.chat_bubble_outline, () => MessagesTab(state: state), badge: unreadMessages(state)),
           _Page('owner-calendar', 'التقويم والمواعيد', Icons.calendar_month_outlined, () => OwnerCalendarTab(state: state, go: _go), bar: 'التقويم'),
           _Page('owner-venues', 'إدارة القاعات', Icons.apartment_outlined, () => OwnerVenuesTab(state: state), bar: 'قاعاتي'),
           _Page('owner-reviews', 'التقييمات', Icons.star_outline_rounded, () => OwnerReviewsTab(state: state)),
@@ -87,6 +89,7 @@ class _HomeShellState extends State<HomeShell> {
         return [
           _Page('provider-home', 'خدماتي', Icons.star_outline_rounded, () => ProviderServicesTab(state: state), bar: 'خدماتي'),
           _Page('provider-bookings', 'طلبات الخدمات', Icons.event_note_outlined, () => ProviderBookingsTab(state: state), badge: open, bar: 'الطلبات'),
+          _Page('messages', 'الرسائل', Icons.chat_bubble_outline, () => MessagesTab(state: state), badge: unreadMessages(state)),
           _Page('service-payouts', 'تحويلاتي', Icons.account_balance_wallet_outlined, () => ProviderBalancesTab(state: state), bar: 'تحويلاتي'),
           _Page('partner-packages', 'الباقات والرسوم', Icons.campaign_outlined, () => PartnerPackagesTab(state: state), bar: 'الباقات'),
           _Page('account', 'حسابي', Icons.person_outline, () => AccountTab(state: state), bar: 'حسابي'),
@@ -106,6 +109,7 @@ class _HomeShellState extends State<HomeShell> {
           _Page('my-bookings', 'حجوزاتي', Icons.event_note_outlined, () => _BookingsHub(state: state, go: _go), badge: open, bar: 'حجوزاتي'),
           // Older links to the service bookings page open the same page on its services tab.
           _Page('service-bookings', 'حجوزاتي', Icons.event_note_outlined, () => _BookingsHub(state: state, go: _go, services: true), menu: false),
+          if (!state.isGuest) _Page('messages', 'الرسائل', Icons.chat_bubble_outline, () => MessagesTab(state: state), badge: unreadMessages(state)),
           _Page('saved', 'القاعات المفضلة', Icons.favorite_border, () => SavedTab(state: state, go: _go)),
           _Page('compare', 'المقارنات', Icons.compare_arrows_rounded, () => CompareTab(state: state, go: _go),
               badge: state.compareIds.length),

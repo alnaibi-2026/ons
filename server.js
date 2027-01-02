@@ -41,6 +41,12 @@ import { AD_IMAGE_BODY_LIMIT, createOwnerPackages, ensureOwnerPackagesSchema } f
 import { createTestData, SAMPLE_IMAGES } from './test-data.js';
 import { AUDIENCES as PUSH_AUDIENCES, createWhatsAppReviews, ensureWhatsAppSchema } from './whatsapp-reviews.js';
 import { createFirebasePush, readWebPushConfig } from './firebase-push.js';
+import { ensureBookingPriceColumns, parsePricingRules, priceForDate, validatePricingRules } from './pricing-rules.js';
+import { createPromoCodes, ensurePromoSchema } from './promo-codes.js';
+import { createConversations, ensureConversationSchema } from './conversations.js';
+import { createFamilyFavorites, ensureFamilyFavoritesSchema } from './family-favorites.js';
+import { createVenueCalendar, ensureVenueCalendarSchema } from './venue-calendar.js';
+import { createVenueBadges, ensureVenueBadgeSchema } from './venue-badges.js';
 
 export { HttpError };
 
@@ -295,6 +301,9 @@ function formatBooking(booking, includeCommission = true) {
     price: Number(booking.price),
     tax: Number(booking.tax),
     extra: Number(booking.extra),
+    base_price: Number(booking.base_price || 0),
+    discount: Number(booking.discount || 0),
+    platform_discount: Number(booking.platform_discount || 0),
     ...(!includeCommission || commissionRate === null || commissionRate === undefined
       ? {}
       : { commission_rate: Number(commissionRate) }),
@@ -442,6 +451,7 @@ function venueFromRow(row) {
     image: row.image_path || '',
     is_featured: Boolean(row.is_featured),
     instant_booking: Boolean(Number(row.instant_booking || 0)),
+    pricing_rules: parsePricingRules(row.pricing_rules),
     status: row.status,
   } : null;
 }
@@ -1402,6 +1412,18 @@ const collectedOnly = (live) => (live ? `AND (EXISTS (SELECT 1 FROM thawani_sess
 const gatewayShare = (kind) => `COALESCE((SELECT o.split_amount FROM ompay_transactions o WHERE o.booking_id=b.id AND o.kind='${kind}' AND o.status='paid' LIMIT 1),0)`;
 
 /** What the platform still owes venue owners. Bank transfers go straight to the venue's own account, so they are not owed again. */
+/**
+ * What the owner earns from a venue booking: the rental kept after refunds, less commission. A discount the
+ * platform funds (platform_discount) is added back first, so the owner is paid as if there were no discount.
+ */
+function venueOwnerNet(booking) {
+  const total = Number(booking.total);
+  const rental = Number((total - Number(booking.rental_refund || 0)).toFixed(2));
+  const funded = Number(booking.platform_discount || 0);
+  const gross = total > 0 && funded > 0 ? Number((rental * (total + funded) / total).toFixed(2)) : rental;
+  return Number((gross - Number((gross * booking.commission_rate / 100).toFixed(2))).toFixed(2));
+}
+
 function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = false) {
   if (!['admin', 'owner'].includes(user.role)) return [];
   const ownerFilter = user.role === 'admin' ? 'WHERE v.owner_id IS NOT NULL' : 'WHERE v.owner_id=?';
@@ -1422,8 +1444,7 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
       // A paid booking the customer cancelled keeps whatever rental the cancellation policy did not return.
       const retainedCancellation = booking.status === 'cancelled' && booking.payment_status === 'paid';
       if (!eligible && !retainedCancellation) return sum;
-      const rental = Number((booking.total - booking.rental_refund).toFixed(2));
-      const net = Number((rental - Number((rental * booking.commission_rate / 100).toFixed(2))).toFixed(2));
+      const net = venueOwnerNet(booking);
       // A share OMPAY paid to the owner at payment time is not owed again, nor are its later refunds: OMPAY takes
       // those back from the same account.
       const due = booking.gateway_share > 0 ? 0 : net;
@@ -1945,6 +1966,7 @@ function renderStaticFile(res, pathname, host = '', versioned = false) {
     '/app-legal.js': ['app-legal.js', 'text/javascript; charset=utf-8'],
     '/app-strips.js': ['app-strips.js', 'text/javascript; charset=utf-8'],
     '/app-events.js': ['app-events.js', 'text/javascript; charset=utf-8'],
+    '/app-engage.js': ['app-engage.js', 'text/javascript; charset=utf-8'],
     ...Object.fromEntries(['arabic-400', 'arabic-600', 'latin-400', 'latin-600'].map((name) => [`/fonts/plex-${name}.woff2`, [`fonts/plex-${name}.woff2`, 'font/woff2']])),
     '/hall-hero.svg': ['hall-hero.svg', 'image/svg+xml; charset=utf-8'],
     '/ons-logo.jpg': ['ons-logo.jpg', 'image/jpeg'],
@@ -2063,6 +2085,12 @@ export async function createRiwaqApp({
   ensureWaitlistSchema(db);
   ensureEventPlannerSchema(db);
   ensureVenueVideosSchema(db);
+  ensureBookingPriceColumns(db);
+  ensurePromoSchema(db);
+  ensureConversationSchema(db);
+  ensureFamilyFavoritesSchema(db);
+  ensureVenueCalendarSchema(db);
+  ensureVenueBadgeSchema(db);
   seedProviderCategoryTypes(db);
   reconcileApprovedOwnerApplications(db);
   const adminCredentials = await seedAdmin(db, { adminEmail, adminPassword, log }).catch((error) => {
@@ -2225,11 +2253,10 @@ export async function createRiwaqApp({
   /** The owner's or provider's share, paid by OMPAY into their own settlement account when the admin linked one. */
   function ompaySplit(kind, id) {
     if (kind === 'venue') {
-      const booking = db.prepare(`SELECT b.total,b.commission_rate,p.settlement_id FROM bookings b
+      const booking = db.prepare(`SELECT b.total,b.commission_rate,b.platform_discount,p.settlement_id FROM bookings b
         JOIN ompay_payees p ON p.kind='venue' AND p.subject_id=b.venue_id WHERE b.id=?`).get(id);
       if (!booking) return null;
-      const rental = Number(booking.total);
-      return { account: booking.settlement_id, amount: Number((rental - Number((rental * booking.commission_rate / 100).toFixed(2))).toFixed(2)) };
+      return { account: booking.settlement_id, amount: venueOwnerNet({ ...booking, rental_refund: 0 }) };
     }
     if (kind === 'service') {
       const booking = db.prepare(`SELECT b.price,b.commission_rate,p.settlement_id FROM service_bookings b
@@ -2289,6 +2316,29 @@ export async function createRiwaqApp({
     secureCookies: process.env.NODE_ENV === 'production', verifyOrigin,
   });
   const insights = createOwnerInsights({ db, HttpError, todayFor: venueToday, demand: (venueId, from) => waitlist.demand(venueId, from) });
+  const promos = createPromoCodes({
+    db, getNow, transaction: dbTransaction, notify: (...args) => createNotification(...args), audit: saveAudit, HttpError, todayFor: venueToday,
+  });
+  const activeVenue = (venueId, { any = false } = {}) => {
+    const row = db.prepare(`SELECT * FROM venues WHERE id=?${any ? '' : " AND status='active'"}`).get(venueId);
+    return row ? venueFromRow(row) : null;
+  };
+  const conversations = createConversations({
+    db, getNow, transaction: dbTransaction, notify: (...args) => createNotification(...args), notifyAdmins: (...args) => notifyAdmins(...args),
+    audit: saveAudit, HttpError, venueDetails: activeVenue, todayFor: venueToday,
+    providerOf: (providerId) => db.prepare(`SELECT u.id,u.name FROM users u WHERE u.id=? AND u.active=1
+      AND EXISTS (SELECT 1 FROM provider_services s WHERE s.provider_id=u.id AND s.active=1)`).get(providerId) || null,
+  });
+  const family = createFamilyFavorites({
+    db, getNow, notify: (...args) => createNotification(...args), HttpError, verifyOrigin,
+    secureCookies: process.env.NODE_ENV === 'production',
+    money: (amount, currency) => `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${currency === 'OMR' ? 'ر.ع.' : currency}`,
+    venueList: (ids) => ids.map((id) => activeVenue(id)).filter(Boolean).map((venue) => ({
+      ...venue, currency: db.prepare('SELECT currency_code FROM markets WHERE code=?').get(venue.market_code)?.currency_code || 'OMR',
+    })),
+  });
+  const calendars = createVenueCalendar({ db, getNow, HttpError, audit: saveAudit, todayFor: venueToday });
+  const badges = createVenueBadges({ db, HttpError, audit: saveAudit, responseStats: (partnerId) => conversations.responseStats(partnerId) });
   const videos = createVenueVideos({
     db, getNow, audit: saveAudit, notify: (...args) => createNotification(...args), notifyAdmins: (...args) => notifyAdmins(...args),
     HttpError, uploadsDirectory, viewer: (req) => mediaViewer(req),
@@ -2877,6 +2927,7 @@ export async function createRiwaqApp({
       }
       db.prepare('DELETE FROM verification_codes WHERE identifier_hash=? AND channel=?').run(identifierHash, channel);
       saveAudit(db, id, `إنشاء حساب ${body.role} عبر ${channel}`);
+      if (body.role === 'customer') promos.recordReferral(id, body.ref);
       const user = asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id));
       const session = startSession(db, id);
       return jsonResponse(res, 201, { user, csrf: session.csrf, verified: true }, { 'Set-Cookie': session.cookies });
@@ -2920,6 +2971,7 @@ export async function createRiwaqApp({
         throw error;
       }
       saveAudit(db, id, `إنشاء حساب ${body.role}`);
+      promos.recordReferral(id, body.ref);
       const user = asPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id));
       const session = startSession(db, id);
       return jsonResponse(res, 201, { user, csrf: session.csrf }, { 'Set-Cookie': session.cookies });
@@ -3627,6 +3679,7 @@ export async function createRiwaqApp({
       const loaded = loadBootstrap(db, user, getNow(), livePayments);
       packages.decorateVenues(loaded.venues);
       videos.decorateVenues(loaded.venues, user);
+      badges.decorateVenues(loaded.venues);
       if (user.role === 'customer') packages.decorateServices(loaded.providerServices);
       return jsonResponse(res, 200, {
         ...loaded,
@@ -3636,6 +3689,8 @@ export async function createRiwaqApp({
         facilities: loadFacilities(db, { withCounts: user.role === 'admin' }),
         reviewCriteria: loadReviewCriteria(db, { withCounts: user.role === 'admin' }),
         waitlist: user.role === 'customer' && !user.is_guest ? waitlist.listFor(user.id) : undefined,
+        chat: user.is_guest ? undefined : conversations.summaryFor(user),
+        familyShare: user.role === 'customer' && !user.is_guest ? family.forCustomer(user.id, publicOrigin(req.headers.host)) : undefined,
         pendingVideos: user.role === 'admin' ? videos.pending() : undefined,
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         testData: user.role === 'admin' ? testData.status() : undefined,
@@ -4958,9 +5013,11 @@ export async function createRiwaqApp({
       // Date-change requests need an answer whatever period the report shows.
       counts.reschedules = db.prepare(`SELECT COUNT(*) AS n FROM bookings b JOIN venues v ON v.id=b.venue_id
         WHERE v.owner_id=? AND b.status='confirmed' AND b.reschedule_status='pending'`).get(user.id).n;
-      const currencies = db.prepare(`SELECT b.currency,COUNT(*) AS count,SUM(b.total) AS gross,
-          SUM((b.total-b.rental_refund)*b.commission_rate/100) AS commission,
-          SUM((b.total-b.rental_refund)*(1-b.commission_rate/100)) AS estimated_net
+      // A discount the platform funds is paid to the owner, so it counts in the owner's gross.
+      const kept = '((b.total-b.rental_refund)*(b.total+b.platform_discount)/b.total)';
+      const currencies = db.prepare(`SELECT b.currency,COUNT(*) AS count,SUM(b.total+b.platform_discount) AS gross,
+          SUM(${kept}*b.commission_rate/100) AS commission,
+          SUM(${kept}*(1-b.commission_rate/100)) AS estimated_net
         ${from} AND b.status='confirmed' AND b.payment_status='paid'
         GROUP BY b.currency ORDER BY b.currency`).all(...args);
       const page = Number(pageText);
@@ -5145,7 +5202,12 @@ export async function createRiwaqApp({
       || await waitlist.handle({ method, pathname, user, readBody: () => readJson(req) })
       || await planner.handle({ method, pathname, user, readBody: () => readJson(req), origin: publicOrigin(req.headers.host) })
       || insights.handle({ method, pathname, user, searchParams: url.searchParams })
-      || await videos.handle({ method, pathname, user, req, searchParams: url.searchParams, readBody: () => readJson(req) });
+      || await videos.handle({ method, pathname, user, req, searchParams: url.searchParams, readBody: () => readJson(req) })
+      || await promos.handle({ method, pathname, user, readBody: () => readJson(req), origin: publicOrigin(req.headers.host) })
+      || await conversations.handle({ method, pathname, user, readBody: () => readJson(req) })
+      || await family.handle({ method, pathname, user, origin: publicOrigin(req.headers.host) })
+      || await calendars.handle({ method, pathname, user, readBody: () => readJson(req), origin: publicOrigin(req.headers.host) })
+      || await badges.handle({ method, pathname, user, readBody: () => readJson(req) });
     if (extension) return jsonResponse(res, extension.status, extension.body);
 
     if (method === 'POST' && pathname === '/api/ads') {
@@ -5758,6 +5820,20 @@ export async function createRiwaqApp({
       }
     }
 
+    match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/pricing-rules$/);
+    if (method === 'PUT' && match) {
+      requireRole(user, ['owner', 'admin']);
+      const venue = findVenue(db, match[1]);
+      httpErrorIf(!venue, 404, 'القاعة غير موجودة.', 'not_found');
+      assertVenueAccess(user, venue);
+      const body = await readJson(req);
+      const rules = validatePricingRules(body, (message) => { throw new HttpError(400, message, 'invalid_pricing_rules'); }, venueToday(venue.id));
+      // Price rules apply at once, like closing days: they change only requests made from now on.
+      db.prepare('UPDATE venues SET pricing_rules=?,updated_at=? WHERE id=?').run(JSON.stringify(rules), getNow().toISOString(), venue.id);
+      saveAudit(db, user.id, `تعديل أسعار الأيام والمواسم لقاعة «${venue.name}»`);
+      return jsonResponse(res, 200, { pricing_rules: rules });
+    }
+
     match = pathname.match(/^\/api\/venues\/([A-Za-z0-9_-]+)\/favorite$/);
     if (method === 'POST' && match) {
       requireRole(user, ['customer']);
@@ -5828,19 +5904,25 @@ export async function createRiwaqApp({
       httpErrorIf(venue.owner_id === user.id, 403, 'لا يمكنك حجز قاعتك الخاصة.', 'own_venue');
       const market = db.prepare('SELECT * FROM markets WHERE code=? AND active=1').get(venue.market_code);
       httpErrorIf(!market, 400, 'سوق القاعة متوقف حاليًا.', 'market_inactive');
-      const date = typeof body.date === 'string' ? body.date : '';
+      // A quote from the owner fixes the date, guests, package and price; otherwise the customer chooses them.
+      const quote = body.quote_id ? conversations.quoteForBooking(body.quote_id, user, venue.id) : null;
+      httpErrorIf(quote && body.promo_code, 409, 'لا يُجمع كود الخصم مع عرض السعر الخاص.', 'promo_with_quote');
+      const date = quote ? quote.date : typeof body.date === 'string' ? body.date : '';
       httpErrorIf(!isIsoDate(date) || date <= todayInTimeZone(market.time_zone), 400, 'اختر تاريخًا مستقبليًا للمناسبة.', 'invalid_date');
       httpErrorIf((body.start !== undefined && body.start !== venue.booking_start)
         || (body.end !== undefined && body.end !== venue.booking_end),
       409, 'أوقات الحجز المحددة من صاحب القاعة مختلفة. حدّث الصفحة وحاول مجددًا.', 'booking_time_changed');
-      const guests = Number(body.guests);
+      const guests = quote ? quote.guests : Number(body.guests);
       httpErrorIf(!Number.isSafeInteger(guests) || guests < 1 || guests > venue.capacity, 400, `لا تتجاوز السعة المتاحة (${venue.capacity} ضيفًا).`, 'invalid_capacity');
-      const packageName = validateText(body.package || 'الباقة الأساسية', 'الباقة', { max: 60 });
+      const packageName = quote ? quote.package : validateText(body.package || 'الباقة الأساسية', 'الباقة', { max: 60 });
       const selectedPackage = venue.packages.find((item) => item.name === packageName);
-      httpErrorIf(!selectedPackage, 400, 'اختر إحدى الباقات المتاحة لهذه القاعة.', 'invalid_package');
-      const price = selectedPackage.price;
+      httpErrorIf(!selectedPackage && !quote, 400, 'اختر إحدى الباقات المتاحة لهذه القاعة.', 'invalid_package');
+      const basePrice = selectedPackage ? Number(selectedPackage.price) : quote.price;
+      const dated = quote ? { price: quote.price, label: 'عرض سعر خاص' } : priceForDate(basePrice, venue.pricing_rules, date);
+      const price = dated.price;
+      // The customer saw a price for this date; if the owner changed the rules since, they review it again.
+      httpErrorIf(!quote && body.price !== undefined && Number(body.price) !== price, 409, 'تغير سعر الباقة لهذا التاريخ. حدّث الصفحة وراجع السعر.', 'price_changed');
       const extra = 0;
-      const tax = Number((price * Number(market.tax) / 100).toFixed(2));
       const cancellationDays = effectiveCancellationDays(venue.cancellation_policy, venue.cancellation_days, settings);
       httpErrorIf(!settings.allow_cancellations && body.cancellation_allowed !== false, 409, 'الإلغاء غير متاح لهذا الحجز. حدّث الصفحة وراجع الشروط.', 'cancellation_policy_changed');
       httpErrorIf(settings.allow_cancellations && body.cancellation_allowed === false, 409, 'تغيرت شروط الإلغاء. حدّث الصفحة وراجعها.', 'cancellation_policy_changed');
@@ -5849,15 +5931,29 @@ export async function createRiwaqApp({
         || body.cancellation_days !== cancellationDays),
       409, 'تغيرت سياسة الإلغاء أو لم تُراجع. حدّث الصفحة قبل الحجز.', 'cancellation_policy_changed');
       // The deposit is paid in cash to the owner, so the platform charges the rental only and keeps the deposit for display.
-      const total = Number((price + extra + tax).toFixed(2));
+      // A discount code is checked again inside the transaction, so two bookings cannot use its last place.
+      const priced = (discountCode) => {
+        if (!discountCode) {
+          const tax = Number((price * Number(market.tax) / 100).toFixed(2));
+          return { tax, total: Number((price + extra + tax).toFixed(2)), discount: 0, platformDiscount: 0, promo: null };
+        }
+        const applied = promos.apply({ code: discountCode, user, venue, price, taxRate: Number(market.tax), date });
+        const discounted = Number((price - applied.discount).toFixed(2));
+        return { tax: Number((discounted * Number(market.tax) / 100).toFixed(2)), total: applied.total, discount: applied.discount, platformDiscount: applied.platformDiscount, promo: applied.promo };
+      };
+      const promoCode = typeof body.promo_code === 'string' ? body.promo_code.trim() : '';
+      const { tax, total } = priced(promoCode);
       const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
       // The platform setting accepts every request; an owner may also accept their own venue's at once.
-      const instant = Boolean(settings.auto_approve_bookings || venue.instant_booking);
+      // A booking from the owner's own quote needs no second answer from them.
+      const instant = Boolean(settings.auto_approve_bookings || venue.instant_booking || quote);
       const plannedServices = planner.checkPlan(user, body.services, date);
       let booking;
       dbTransaction(db, () => {
         if (isVenueDateBlocked(db, venue.id, date)) throw new HttpError(409, 'القاعة غير متاحة في هذا التاريخ. اختر يومًا آخر.', 'date_unavailable');
         if (bookingsConflict(db, venue.id, date, venue.booking_start, venue.booking_end)) throw new HttpError(409, 'يتعارض الموعد مع حجز قائم. اختر موعدًا آخر.', 'booking_conflict');
+        const pricing = priced(promoCode);
+        httpErrorIf(pricing.total !== total, 409, 'تغير خصم الكود. حدّث الصفحة وأعد المحاولة.', 'promo_changed');
         const created = getNow().toISOString();
         const seq = Number(db.prepare(`INSERT INTO bookings(id,customer_id,venue_id,date,start,end,guests,package,price,extra,tax,total,cash_deposit,cancellation_policy,cancellation_days,currency,commission_rate,status,payment_status,note,created_at,updated_at,cancellation_allowed,deadline,reschedule_days)
           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'unpaid',?,?,?,?,?,?)`).run(
@@ -5866,6 +5962,9 @@ export async function createRiwaqApp({
         ).lastInsertRowid);
         const id = `RW-${String(seq).padStart(4, '0')}`;
         db.prepare('UPDATE bookings SET id=? WHERE seq=?').run(id, seq);
+        db.prepare('UPDATE bookings SET base_price=?,price_rule=?,quote_id=?,promo_code=?,promo_code_id=?,discount=?,platform_discount=? WHERE id=?')
+          .run(basePrice, dated.label || '', quote?.id || '', pricing.promo?.code || '', pricing.promo?.id || '', pricing.discount, pricing.platformDiscount, id);
+        if (quote) conversations.acceptQuote(quote.id, id);
         booking = db.prepare(`SELECT b.*,u.name AS customer,v.name AS venue FROM bookings b JOIN users u ON u.id=b.customer_id JOIN venues v ON v.id=b.venue_id WHERE b.id=?`).get(id);
         const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(venue.id);
         if (owner?.owner_id && settings.notify_owner_booking) createNotification(db, owner.owner_id, 'طلب حجز جديد على قاعتك', instant
@@ -5943,15 +6042,15 @@ export async function createRiwaqApp({
           dbTransaction(db, () => {
             httpErrorIf(isVenueDateBlocked(db, booking.venue_id, booking.date), 409, 'القاعة أغلقت هذا التاريخ؛ تعذر قبول الطلب.', 'date_unavailable');
             httpErrorIf(bookingsConflict(db, booking.venue_id, booking.date, booking.start, booking.end, booking.id), 409, 'الموعد لم يعد متاحًا؛ راجع التقويم.', 'booking_conflict');
-            const approved = db.prepare(`UPDATE bookings SET status='awaiting_payment',deadline=?,updated_at=? WHERE id=? AND status='pending'`)
-              .run(lifecycle.paymentDeadline(), getNow().toISOString(), booking.id);
+            const approved = db.prepare(`UPDATE bookings SET status='awaiting_payment',deadline=?,updated_at=?,responded_at=? WHERE id=? AND status='pending'`)
+              .run(lifecycle.paymentDeadline(), getNow().toISOString(), getNow().toISOString(), booking.id);
             httpErrorIf(!approved.changes, 409, 'الطلب لم يعد بانتظار الموافقة.', 'invalid_booking_state');
             createNotification(db, booking.customer_id, 'وافق صاحب القاعة على طلبك', `${booking.venue} · ${booking.id} · أتمم الدفع خلال ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true, whatsapp: true });
             saveAudit(db, user.id, `الموافقة على ${booking.id}؛ بانتظار الدفع`);
           });
         } else {
           const reason = validateText(body.reason, 'سبب الرفض', { min: 5, max: 500 });
-          const rejected = db.prepare(`UPDATE bookings SET status='rejected',rejection_reason=?,updated_at=? WHERE id=? AND status='pending'`).run(reason, getNow().toISOString(), booking.id);
+          const rejected = db.prepare(`UPDATE bookings SET status='rejected',rejection_reason=?,updated_at=?,responded_at=? WHERE id=? AND status='pending'`).run(reason, getNow().toISOString(), getNow().toISOString(), booking.id);
           httpErrorIf(!rejected.changes, 409, 'الطلب لم يعد بانتظار الموافقة.', 'invalid_booking_state');
           createNotification(db, booking.customer_id, 'تعذر قبول طلب الحجز', `${booking.venue} · ${reason}`, 'notify_customer_status', { email: true, whatsapp: true });
           saveAudit(db, user.id, `رفض ${booking.id}: ${reason}`);
@@ -6348,6 +6447,8 @@ export async function createRiwaqApp({
       }
       if (renderStaticFile(res, url.pathname, host, url.searchParams.has('v'))) return;
       if (await planner.page(req, res, url, publicOrigin(host))) return;
+      if (await family.page(req, res, url, publicOrigin(host))) return;
+      if ((req.method === 'GET' || req.method === 'HEAD') && calendars.serveExport(req, res, url.pathname)) return;
       if (url.pathname.startsWith('/media/') && await videos.serve(req, res, url.pathname)) return;
       const isAdminHost = host.toLowerCase() === (process.env.RIWAQ_ADMIN_HOST || '').trim().toLowerCase();
       if (req.method === 'GET' && !isAdminHost && await renderPublicPage(res, url.pathname, host, url.searchParams)) return;
@@ -6414,6 +6515,10 @@ export async function createRiwaqApp({
     planner.run();
     waitlist.run();
     packages.remindRenewals();
+    conversations.run();
+    promos.run();
+    family.run();
+    await calendars.run();
     await whatsapp.run();
   };
   const runDueWork = () => processDueWork().catch((error) => console.error('Scheduled booking work failed:', error));

@@ -641,8 +641,8 @@ function setLanguage(language) {
 }
 
 const PAGE_GROUPS = [
-  ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['ads', 'الإعلانات']]],
-  ['المالية', [['payouts', 'التحويلات المالية'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
+  ['التشغيل', [['overview', 'نظرة عامة'], ['bookings', 'الحجوزات'], ['venues', 'القاعات'], ['providers', 'مقدمو الخدمات'], ['support', 'الدعم والرسائل'], ['chatFlags', 'مراقبة المحادثات'], ['ads', 'الإعلانات']]],
+  ['المالية', [['payouts', 'التحويلات المالية'], ['promos', 'أكواد الخصم ودعوة صديق'], ['packages', 'الباقات والاشتراكات'], ['payments', 'بوابات وعمليات الدفع'], ['commissions', 'عمولات مقدمي الخدمات'], ['markets', 'الأسواق والضرائب']]],
   ['الحسابات', [['users', 'الحسابات والصلاحيات'], ['audit', 'سجل النشاط']]],
   ['المحتوى', [['home', 'أقسام الصفحة الرئيسية'], ['faqs', 'الأسئلة الشائعة'], ['help', 'مركز المساعدة'], ['contact', 'اتصل بنا'], ['about', 'من نحن'], ['legal', 'المستندات القانونية'], ['policies', 'بنود سياسات القاعات'], ['blog', 'المدونة']]],
   ['الإعدادات', [['types', 'أنواع القاعات'], ['facilities', 'مرافق القاعات'], ['reviewCriteria', 'بنود التقييم'], ['whatsapp', 'واتساب والقوالب'], ['push', 'إشعارات الهاتف'], ['settings', 'إعدادات النظام']]],
@@ -657,6 +657,8 @@ const pageFromHash = () => {
 const ICONS = {
   overview: '<path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z"/>',
   venues: '<path d="M3 21h18M5 21V10l7-6 7 6v11M10 21v-6h4v6"/>',
+  chatFlags: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12zM12 8v4M12 15h.01"/>',
+  promos: '<path d="M20 12l-8 8-9-9V3h8zM7.5 7.5h.01"/>',
   bookings: '<path d="M4 6h16v15H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/>',
   providers: '<path d="M3 8h18v12H3zM9 8V5h6v3M3 13h18"/>',
   support: '<path d="M4 5h16v12H9l-5 4z"/>',
@@ -1070,7 +1072,7 @@ function layoutView() {
 }
 
 function pageView() {
-  const views = { overview, venues, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, facilities, reviewCriteria, policies, markets, commissions, payments, legal, settings, providers, audit };
+  const views = { overview, venues, chatFlags, promos, bookings, users, support, ads, payouts, packages, whatsapp, push, home, faqs, help, contact, about, blog, types, facilities, reviewCriteria, policies, markets, commissions, payments, legal, settings, providers, audit };
   return views[state.page]();
 }
 
@@ -1296,8 +1298,8 @@ function venues() {
       ? [`<tr class="group-row"><th colspan="7">${h(v.governorate || 'بدون محافظة')} <small>(${perGovernorate.get(v.governorate || '')})</small></th></tr>`] : [];
     return [...heading, `<tr><td><strong>${h(v.name)}</strong><small>${h(v.city)}${v.area ? ` · ${h(v.area)}` : ''} · ${h(v.type)}</small></td>
       <td>${h(owner ? owner.name : 'إدارة المنصة')}</td><td>${v.capacity}</td><td>${money(v.price, currencyOf(v))}</td>
-      <td>${h(v.commission_rate)}%${v.is_featured ? ' · مميزة' : ''}</td><td>${statusPill(VENUE_STATUS, v.status)}${v.pending_edit ? '<small>تعديلات بانتظار المراجعة</small>' : v.edit_in_progress ? '<small>مسودة غير مرسلة</small>' : ''}</td>
-      <td class="actions">${btn('تعديل', 'edit-venue', { id: v.id })}${ompayButton('venue', v.id, v.name)}${v.status === 'review' ? btn('اعتماد', 'publish-venue', { id: v.id }, 'primary') : ''}
+      <td>${h(v.commission_rate)}%${v.is_featured ? ' · مميزة' : ''}${v.verified ? ' · موثقة ✓' : ''}</td><td>${statusPill(VENUE_STATUS, v.status)}${v.pending_edit ? '<small>تعديلات بانتظار المراجعة</small>' : v.edit_in_progress ? '<small>مسودة غير مرسلة</small>' : ''}</td>
+      <td class="actions">${btn('تعديل', 'edit-venue', { id: v.id })}${v.status === 'active' ? btn(v.verified ? 'إلغاء التوثيق' : 'توثيق ✓', 'venue-verified', { id: v.id, verified: v.verified ? '0' : '1' }, v.verified ? '' : 'primary') : ''}${ompayButton('venue', v.id, v.name)}${v.status === 'review' ? btn('اعتماد', 'publish-venue', { id: v.id }, 'primary') : ''}
       ${v.pending_edit ? btn('مراجعة التعديلات', 'review-venue-edit', { id: v.id }, 'primary') : ''}
       ${v.edit_in_progress ? btn('إلغاء المسودة', 'cancel-venue-edit', { id: v.id, revision: v.edit_in_progress.revision }, 'danger') : ''}
       ${v.upload_in_progress ? btn('إلغاء الرفع المتعثر', 'cancel-venue-upload', { id: v.id }, 'danger') : ''}
@@ -2660,6 +2662,104 @@ function testDataPanel() {
     : `<p>أنشئ 10 قاعات و10 خدمات تجريبية لتجربة الموقع والتطبيق قبل الإطلاق، ومعها حساب صاحب قاعات وحساب مقدم خدمات تختار كلمة مرورهما. احذفها كلها بضغطة واحدة متى انتهيت.</p>
       <p>${btn('إنشاء بيانات تجريبية', 'create-test-data', {}, 'primary')}</p>`;
   return panel('البيانات التجريبية', body);
+}
+
+// ---------- Discount codes, invite a friend, chat review ----------
+
+/** Loads a page's own list once; the page draws again when it arrives. */
+function lazy(key, path, pick) {
+  if (state[key] === undefined) {
+    state[key] = null;
+    api(path).then((data) => { state[key] = pick(data); render(); }).catch((error) => { state[key] = undefined; toast(error.message, true); });
+  }
+  return state[key];
+}
+
+function promos() {
+  const codes = lazy('promoCodes', '/api/admin/promo-codes', (data) => data.promoCodes);
+  const referral = lazy('referralSettings', '/api/admin/referral', (data) => data.referral);
+  const money0 = (value) => money(value, 'OMR');
+  const rows = (codes || []).map((p) => `<tr><td><strong dir="ltr">${h(p.code)}</strong><small>${h(p.label || '')}</small></td>
+    <td>${p.funded_by === 'platform' ? pill('المنصة', 'ok') : pill(`صاحب القاعة${p.owner_name ? ` · ${p.owner_name}` : ''}`)}</td>
+    <td>${p.kind === 'percent' ? `${p.value}%${p.max_discount ? ` (حتى ${money0(p.max_discount)})` : ''}` : money0(p.value)}${p.min_price ? `<small>من ${money0(p.min_price)}</small>` : ''}</td>
+    <td>${h(p.venue_name || 'كل القاعات')}</td><td>${p.uses}${p.max_uses ? ` / ${p.max_uses}` : ''}</td>
+    <td>${h(p.starts_on || '—')} ← ${h(p.ends_on || '—')}</td><td>${p.active ? pill('يعمل', 'ok') : pill('متوقف', 'warn')}</td>
+    <td class="actions">${p.funded_by === 'platform' ? btn('تعديل', 'promo-edit', { id: p.id }) : ''}${btn(p.active ? 'إيقاف' : 'تشغيل', 'promo-toggle', { id: p.id, active: p.active ? '0' : '1' })}</td></tr>`);
+  const referralBody = !referral ? empty('جارٍ التحميل…') : `<p>${referral.enabled ? pill('مفعّل', 'ok') : pill('متوقف', 'warn')}
+      مكافأة كل طرف: <b>${money0(referral.amount)}</b> · صلاحية الكود: <b>${referral.valid_days}</b> يومًا</p>
+    <p>دعوات مسجلة: <b>${referral.invited}</b> · مكافآت صُرفت: <b>${referral.rewarded}</b></p>
+    <p>يحصل الداعي والمدعو كلٌّ على كود خصم شخصي تدفعه المنصة، بعد أول حجز مدفوع للمدعو تمر مناسبته دون إلغاء. لا يتجاوز الخصم عمولة المنصة، فلا يتأثر صاحب القاعة.</p>
+    <div class="actions">${btn('تعديل', 'referral-edit', {}, 'primary')}</div>`;
+  return `${head('أكواد الخصم ودعوة صديق', btn('+ كود خصم من المنصة', 'promo-new', {}, 'primary'))}
+    ${panel('دعوة صديق', referralBody)}
+    ${panel('الأكواد', `<p>كود المنصة لا يتجاوز عمولتها في الحجز، فيصل لصاحب القاعة كامل مستحقه. كود صاحب القاعة يخفض سعره هو.</p>
+      ${codes ? table(['الكود', 'الممول', 'الخصم', 'القاعة', 'الاستخدام', 'الفترة', 'الحالة', ''], rows, 'لا أكواد بعد.') : empty('جارٍ التحميل…')}`)}`;
+}
+
+function promoDialog(id) {
+  const p = id ? (state.promoCodes || []).find((item) => item.id === id) : null;
+  const venueOptions = [['', 'كل القاعات'], ...state.data.venues.filter((v) => v.status === 'active').map((v) => [v.id, v.name])];
+  openDialog({
+    title: p ? `تعديل الكود ${p.code}` : 'كود خصم من المنصة',
+    body: `${p ? '' : field({ name: 'code', label: 'الكود (حروف إنجليزية كبيرة وأرقام وشرطة)', required: true, placeholder: 'WELCOME10' })}
+      ${field({ name: 'label', label: 'وصف قصير', value: p?.label || '' })}
+      ${field({ name: 'kind', label: 'النوع', value: p?.kind || 'percent', options: [['percent', 'نسبة %'], ['fixed', 'مبلغ ثابت']] })}
+      ${field({ name: 'value', label: 'القيمة', type: 'number', step: '0.1', min: 0, required: true, value: p?.value ?? '' })}
+      ${field({ name: 'max_discount', label: 'أقصى خصم للنسبة (0 = بلا حد)', type: 'number', min: 0, value: p?.max_discount ?? 0 })}
+      ${field({ name: 'min_price', label: 'أقل سعر للحجز', type: 'number', min: 0, value: p?.min_price ?? 0 })}
+      ${field({ name: 'max_uses', label: 'عدد مرات الاستخدام (0 = بلا حد)', type: 'number', min: 0, step: '1', value: p?.max_uses ?? 0 })}
+      ${p ? '' : field({ name: 'venue_id', label: 'القاعة', options: venueOptions })}
+      ${field({ name: 'starts_on', label: 'يبدأ في', type: 'date', value: p?.starts_on || '' })}
+      ${field({ name: 'ends_on', label: 'ينتهي في', type: 'date', value: p?.ends_on || '' })}`,
+    submit: p ? 'حفظ' : 'إنشاء',
+    successMessage: p ? 'حُفظ الكود.' : 'أُنشئ الكود.',
+    onSubmit: async (form) => {
+      const value = (name) => String(form.get(name) ?? '').trim();
+      const body = { label: value('label'), kind: value('kind'), value: Number(value('value')), max_discount: Number(value('max_discount') || 0),
+        min_price: Number(value('min_price') || 0), max_uses: Number(value('max_uses') || 0), starts_on: value('starts_on'), ends_on: value('ends_on') };
+      const result = p
+        ? await api(`/api/admin/promo-codes/${p.id}`, { method: 'PATCH', body })
+        : await post('/api/admin/promo-codes', { ...body, code: value('code').toUpperCase(), venue_id: value('venue_id') });
+      state.promoCodes = result.promoCodes;
+    },
+  });
+}
+
+function referralDialog() {
+  const r = state.referralSettings || { enabled: false, amount: 5, valid_days: 180 };
+  openDialog({
+    title: 'إعداد دعوة صديق',
+    body: `${field({ name: 'enabled', label: 'الحالة', value: r.enabled ? '1' : '0', options: [['1', 'مفعّل'], ['0', 'متوقف']] })}
+      ${field({ name: 'amount', label: 'مكافأة كل طرف (ر.ع)', type: 'number', step: '0.5', min: 0.5, required: true, value: r.amount })}
+      ${field({ name: 'valid_days', label: 'صلاحية كود المكافأة (أيام)', type: 'number', min: 7, max: 730, step: '1', required: true, value: r.valid_days })}`,
+    successMessage: 'حُفظ الإعداد.',
+    onSubmit: async (form) => {
+      const result = await api('/api/admin/referral', { method: 'PUT', body: { enabled: form.get('enabled') === '1', amount: Number(form.get('amount')), valid_days: Number(form.get('valid_days')) } });
+      state.referralSettings = result.referral;
+    },
+  });
+}
+
+function chatFlags() {
+  const data = lazy('chatFlagData', '/api/admin/chat-flags', (result) => result);
+  if (!data) return `${head('مراقبة المحادثات')}${panel('', empty('جارٍ التحميل…'))}`;
+  const suspended = table(['الحساب', 'المحاولات', 'أُوقف في', ''], data.suspended.map((s) => `<tr><td>${h(s.name)}${codeTag(s.user_id)}</td><td>${s.strikes}</td>
+    <td>${h(String(s.updated_at).replace('T', ' ').slice(0, 16))}</td><td class="actions">${btn('إعادة المحادثة', 'chat-restore', { id: s.user_id }, 'primary')}</td></tr>`), 'لا حسابات موقوفة.');
+  const flags = table(['الحساب', 'الرسالة المحجوبة', 'السبب', 'الوقت', ''], data.flags.map((f) => `<tr><td>${h(f.name)}${codeTag(f.user_id)}<small>محاولات: ${f.strikes}${f.suspended ? ' · موقوف' : ''}</small></td>
+    <td>${h(f.body)}</td><td>${h(f.reasons.join('، '))}</td><td>${h(String(f.created_at).replace('T', ' ').slice(0, 16))}</td>
+    <td class="actions">${f.conversation_id ? btn('عرض المحادثة', 'chat-view', { id: f.conversation_id }) : ''}</td></tr>`), 'لم تُحجب رسائل بعد.');
+  return `${head('مراقبة المحادثات', btn('تحديث', 'chat-flags-reload'))}
+    ${panel('حسابات أوقفت محادثتها', `<p>تُوقف المحادثة تلقائيًا بعد المحاولة الثالثة لمشاركة رقم أو بريد أو رابط قبل تأكيد الحجز ودفعه.</p>${suspended}`)}
+    ${panel('الرسائل المحجوبة', `<p>لم تصل هذه الرسائل للطرف الآخر. راجعها لتعرف إن كان الحجب صحيحًا.</p>${flags}`)}`;
+}
+
+async function chatViewDialog(id) {
+  const { conversation } = await api(`/api/admin/chat/${id}`);
+  openDialog({
+    title: `${conversation.title} · ${conversation.subtitle || ''}`,
+    body: `<div class="chat-review">${conversation.messages.map((m) => `<p><b>${m.from === 'customer' ? 'العميل' : m.from === 'partner' ? 'الشريك' : 'النظام'}</b>
+      <small>${h(String(m.created_at).replace('T', ' ').slice(0, 16))}</small><br>${m.kind === 'quote' && m.quote ? `عرض سعر: ${money(m.quote.price, 'OMR')} · ${h(m.quote.date)} · ${h(m.quote.package)}` : h(m.body)}</p>`).join('') || empty('لا رسائل.')}</div>`,
+  });
 }
 
 function audit() {
@@ -4464,6 +4564,14 @@ const handlers = {
     (v) => post(`/api/admin/package-orders/${id}/reject`, { reason: v.reason }), 'رفض'),
   'stop-package-order': ({ id }) => simpleDialog('إيقاف الباقة', [{ name: 'reason', label: 'السبب (يصل للمالك)', required: true }],
     (v) => post(`/api/admin/package-orders/${id}/stop`, { reason: v.reason }), 'إيقاف'),
+  'venue-verified': ({ id, verified }) => act(() => api(`/api/admin/venues/${id}/verified`, { method: 'PUT', body: { verified: verified === '1' } }), verified === '1' ? 'وُثقت القاعة.' : 'أُلغي التوثيق.'),
+  'promo-new': () => promoDialog(null),
+  'promo-edit': ({ id }) => promoDialog(id),
+  'promo-toggle': ({ id, active }) => act(async () => { state.promoCodes = (await api(`/api/admin/promo-codes/${id}`, { method: 'PATCH', body: { active: active === '1' } })).promoCodes; }, 'تم التحديث.'),
+  'referral-edit': () => referralDialog(),
+  'chat-flags-reload': () => { state.chatFlagData = undefined; render(); },
+  'chat-restore': ({ id }) => confirmDialog('إعادة المحادثة لهذا الحساب وتصفير المحاولات؟', async () => { await post(`/api/admin/chat-restrictions/${id}`, {}); state.chatFlagData = undefined; }, 'إعادة'),
+  'chat-view': ({ id }) => chatViewDialog(id).catch((error) => toast(error.message, true)),
   'whatsapp-connect': () => whatsappDialog(),
   'whatsapp-webhook': () => whatsappWebhookDialog(),
   'whatsapp-subscribe': async () => {

@@ -5,6 +5,7 @@ import 'i18n.dart';
 import 'account_screen.dart';
 import 'application_forms.dart';
 import 'app_state.dart';
+import 'engage.dart';
 import 'booking_actions.dart';
 import 'content_pages.dart';
 import 'customer_screens.dart';
@@ -210,6 +211,7 @@ class SavedTab extends StatelessWidget {
           detail: 'تُحفظ قائمة المفضلة في حسابك.',
           actions: [OutlinedButton.icon(onPressed: () => go('discover'), icon: const Icon(Icons.search), label: const Text('اكتشاف المزيد'))],
         ),
+        FamilyShareCard(state: state),
         if (venues.isEmpty) const EmptyState('لم تحفظ قاعة بعد', detail: 'اضغط القلب لإضافتها إلى قائمتك.', icon: Icons.favorite_border),
         _VenueList(state: state, venues: venues),
       ]),
@@ -695,6 +697,7 @@ class _CustomerSettingsTabState extends State<CustomerSettingsTab> {
       child: ListView(padding: const EdgeInsets.all(16), children: [
         const PageHeading(eyebrow: 'حسابك وتفضيلاتك', title: 'الإعدادات', detail: 'تحكم في معلومات حسابك وخيارات استخدام أنس.'),
         RefundAccountNotice(state: state),
+        ReferralCard(state: state),
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Card(

@@ -91,7 +91,7 @@ function eventCountdownMarkup(booking) {
   if (!['pending', 'awaiting_payment', 'confirmed'].includes(booking.status)) return '';
   const days = eventDaysUntil(booking.date);
   const text = days > 1 ? `${number(days)} يومًا` : days === 1 ? 'غدًا' : days === 0 ? 'اليوم' : 'انتهت المناسبة';
-  return `<section class="panel event-countdown"><span>${days >= 0 ? 'باقي على مناسبتك' : ''}</span><strong>${text}</strong><small>${dateLabel(booking.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</small></section>`;
+  return `<section class="panel event-countdown"><span>${days >= 0 ? 'باقي على مناسبتك' : ''}</span><strong>${text}</strong><small>${dateLabel(booking.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${typeof hijriLabel === 'function' && hijriLabel(booking.date) ? ` · ${h(hijriLabel(booking.date))}` : ''}</small></section>`;
 }
 
 function eventPlanMarkup(plan = []) {
@@ -146,14 +146,14 @@ function eventInvitationMarkup(event) {
 }
 
 function eventPlannerMarkup(event) {
-  return `${eventCountdownMarkup(event.booking)}${eventPlanMarkup(event.plan)}${eventTasksMarkup(event)}${eventInvitationMarkup(event)}`;
+  return `${eventCountdownMarkup(event.booking)}${eventPlanMarkup(event.plan)}${typeof eventBudgetMarkup === 'function' ? eventBudgetMarkup(event) : ''}${eventTasksMarkup(event)}${eventInvitationMarkup(event)}`;
 }
 
 const eventRoute = (suffix = '') => `/api/customer/events/${encodeURIComponent(state.customerEvent.id)}${suffix}`;
 function applyEventExtras(result) {
   const event = state.customerEvent;
   if (!event) return;
-  Object.assign(event, { plan: result.plan, tasks: result.tasks, invitation: result.invitation, themes: result.themes });
+  Object.assign(event, { plan: result.plan, tasks: result.tasks, invitation: result.invitation, themes: result.themes, budget: result.budget });
   if (state.page === 'customer-event') render();
 }
 
