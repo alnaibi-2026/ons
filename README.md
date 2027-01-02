@@ -113,7 +113,7 @@ Production hides the built-in sample venues once and clears their sample ratings
 
 ## Source layout
 
-`server.js` holds the HTTP routes. Schema and migrations are in `database-schema.js`, email and SMS in `messaging.js`, deadlines and the email queue in `booking-lifecycle.js`, Thawani checkout in `thawani-checkout.js`, venue pages in `public-pages.js`, and password recovery in `password-recovery.js`. The site loads `app-*.js` before `app.js`; they are plain scripts sharing one scope, so a new file must also be added to `index.html` and to the file list in `renderStaticFile`.
+Start with `docs/ARCHITECTURE.md` for a map of the whole project. `server.js` holds the HTTP routes. Schema and migrations are in `database-schema.js`, email and SMS in `messaging.js`, deadlines and the email queue in `booking-lifecycle.js`, Thawani checkout in `thawani-checkout.js`, venue pages in `public-pages.js`, and password recovery in `password-recovery.js`. The site loads `app-*.js` before `app.js`; they are plain scripts sharing one scope, so a new file must also be added to `index.html` and to the file list in `renderStaticFile`.
 
 ## Hostinger Node.js deployment
 
