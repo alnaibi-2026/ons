@@ -1051,6 +1051,16 @@ function clientAddress(req) {
   return proxied && forwarded && forwarded.length <= 64 ? forwarded : socketAddress;
 }
 
+/**
+ * For the family vote and guest reply pages. The secret code in their address is what lets someone act, and
+ * in-app browsers (WhatsApp's among them) post these forms with "Origin: null", so that is accepted; an origin
+ * naming another site is still refused.
+ */
+function verifyFormOrigin(req) {
+  if (req.headers.origin === 'null') return;
+  verifyOrigin(req);
+}
+
 function verifyOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return;
@@ -2309,7 +2319,7 @@ export async function createRiwaqApp({
     bookService: (request) => bookHeldService(request),
     servicesOpen: () => Boolean(loadPlatformSettings(db).service_booking_enabled) && platformCollects,
     localNow: (zone) => localDateTime(zone, getNow()),
-    secureCookies: process.env.NODE_ENV === 'production', verifyOrigin,
+    secureCookies: process.env.NODE_ENV === 'production', verifyOrigin: verifyFormOrigin,
   });
   const insights = createOwnerInsights({ db, HttpError, todayFor: venueToday, demand: (venueId, from) => waitlist.demand(venueId, from) });
   const promos = createPromoCodes({
@@ -2326,7 +2336,7 @@ export async function createRiwaqApp({
       AND EXISTS (SELECT 1 FROM provider_services s WHERE s.provider_id=u.id AND s.active=1)`).get(providerId) || null,
   });
   const family = createFamilyFavorites({
-    db, getNow, notify: (...args) => createNotification(...args), HttpError, verifyOrigin,
+    db, getNow, notify: (...args) => createNotification(...args), HttpError, verifyOrigin: verifyFormOrigin,
     secureCookies: process.env.NODE_ENV === 'production',
     money: (amount, currency) => `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${currency === 'OMR' ? 'ر.ع.' : currency}`,
     venueList: (ids) => ids.map((id) => activeVenue(id)).filter(Boolean).map((venue) => ({

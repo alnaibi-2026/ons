@@ -245,10 +245,14 @@ test('family votes on shared favourites, price drops are told, and the event bud
   assert.equal(page.headers.get('referrer-policy'), 'same-origin', 'browsers post the vote form with its real origin, not null');
   const voted = await relative(route, `venue=${encodeURIComponent(f.venue.id)}&vote=up&name=${encodeURIComponent('أم محمد')}&comment=${encodeURIComponent('جميلة')}`);
   assert.equal(voted.status, 303);
-  assert.equal((await f.customer.request('/api/bootstrap')).body.familyShare.votes[f.venue.id].up, 1);
+  // WhatsApp's own browser posts the form with "Origin: null"; another site is still refused.
+  const fromWhatsApp = f.client();
+  assert.equal((await fromWhatsApp(route, `venue=${encodeURIComponent(f.venue.id)}&vote=up&name=${encodeURIComponent('خالد')}`, 'POST', { origin: 'null' })).status, 303);
+  assert.equal((await f.client()(route, `venue=${encodeURIComponent(f.venue.id)}&vote=up`, 'POST', { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await f.customer.request('/api/bootstrap')).body.familyShare.votes[f.venue.id].up, 2);
   await relative(route, `venue=${encodeURIComponent(f.venue.id)}&vote=down`);
   const votes = (await f.customer.request('/api/bootstrap')).body.familyShare.votes[f.venue.id];
-  assert.deepEqual([votes.up, votes.down], [0, 1], 'one vote per relative, changed not added');
+  assert.deepEqual([votes.up, votes.down], [1, 1], 'one vote per relative, changed not added');
   assert.equal((await f.customer.request('/api/favorites/share', undefined, 'DELETE')).status, 200);
   assert.equal((await relative(route)).status, 404);
 
