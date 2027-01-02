@@ -111,7 +111,9 @@ test('unpaid approvals expire but receipts under review and charges in progress 
     ids.push(id);
   }
   const [unpaid, transfer, charging] = ids;
-  assert.equal((await f.customer.request(`/api/bookings/${transfer}/pay`, { payment_method: 'bank_transfer', receipt_data_url: PNG })).status, 200);
+  // A phone photo of a receipt is a few megabytes: the request must not be refused as too large.
+  const photo = `data:image/png;base64,${Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(6 * 1024 * 1024, 7)]).toString('base64')}`;
+  assert.equal((await f.customer.request(`/api/bookings/${transfer}/pay`, { payment_method: 'bank_transfer', receipt_data_url: photo })).status, 200);
   const charge = f.customer.request(`/api/bookings/${charging}/pay`, { payment_method: 'bank_card' });
   while (!finishCharge) await new Promise((resolve) => { setTimeout(resolve, 5); });
 

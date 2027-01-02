@@ -6128,7 +6128,8 @@ export async function createRiwaqApp({
       if (action === 'pay') {
         requireRole(user, ['customer']);
         httpErrorIf(booking.customer_id !== user.id, 403, 'لا يمكن دفع حجز لحساب آخر.', 'forbidden');
-        const body = await readJson(req);
+        // A bank transfer carries its receipt picture in the body, as base64 (a third larger than the file).
+        const body = await readJson(req, Math.ceil(MAX_RECEIPT_BYTES * 1.4) + 32 * 1024);
         const paymentMethod = body.payment_method
           ? validateText(body.payment_method, 'طريقة الدفع', { max: 40 })
           : 'bank_card';
