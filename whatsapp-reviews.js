@@ -15,6 +15,13 @@ const SEND_UNTIL_HOUR = '21:00';
 const REVIEW_DAYS = 5;
 const BATCH = 30;
 
+/** Equal without leaking timing; compared as bytes, so text of the same length in other scripts cannot throw. */
+function sameBytes(left, right) {
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /** What each kind of message is for, and the values it is sent with, in order: {{1}}, {{2}}, ... */
 export const TEMPLATE_PURPOSES = {
   otp: {
@@ -420,8 +427,7 @@ export function createWhatsAppReviews({
   function webhookChallenge(params) {
     const settings = readQuietly();
     const token = String(params.get('hub.verify_token') || '');
-    if (params.get('hub.mode') !== 'subscribe' || !settings?.verify_token || token.length !== settings.verify_token.length) return null;
-    if (!timingSafeEqual(Buffer.from(token), Buffer.from(settings.verify_token))) return null;
+    if (params.get('hub.mode') !== 'subscribe' || !settings?.verify_token || !sameBytes(token, settings.verify_token)) return null;
     return String(params.get('hub.challenge') || '').slice(0, 200);
   }
 
@@ -438,7 +444,7 @@ export function createWhatsAppReviews({
     if (!settings?.app_secret) return false;
     const given = String(headers['x-hub-signature-256'] || '');
     const expected = `sha256=${createHmac('sha256', settings.app_secret).update(raw, 'utf8').digest('hex')}`;
-    if (given.length !== expected.length || !timingSafeEqual(Buffer.from(given), Buffer.from(expected))) return false;
+    if (!sameBytes(given, expected)) return false;
     let payload;
     try { payload = JSON.parse(raw); } catch { return true; }
     const now = stamp();

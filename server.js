@@ -121,8 +121,11 @@ function hash(value) {
 }
 
 function secureEqual(left, right) {
-  if (typeof left !== 'string' || typeof right !== 'string' || left.length !== right.length) return false;
-  return timingSafeEqual(Buffer.from(left), Buffer.from(right));
+  if (typeof left !== 'string' || typeof right !== 'string') return false;
+  // Compared as bytes: a non-Latin character is several bytes, so equal text lengths can still differ here.
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function secureCookieAttribute() {

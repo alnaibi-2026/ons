@@ -66,3 +66,23 @@ test('one account gets at most five codes a day, even spread across quarter hour
   time.now = new Date(time.now.getTime() + 24 * 60 * 60_000);
   assert.equal((await post('/api/auth/otp/request', { channel: 'email', identifier: email, purpose: 'reset' })).status, 200, 'the next day it works again');
 });
+
+test('a protection token in non-Latin letters is refused, not an internal error', async (t) => {
+  const { app } = await start(t);
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const response = await fetch(`${base}/api/auth/register`, {
+    method: 'POST',
+    headers: { origin: base, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'حساب اختبار', email: 'token@example.test', password: PASSWORD, role: 'customer' }),
+  });
+  assert.equal(response.status, 201);
+  const { csrf } = await response.json();
+  const cookie = response.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ');
+  const send = (token) => fetch(`${base}/api/auth/logout`, {
+    method: 'POST', headers: { origin: base, cookie, 'x-csrf-token': token, 'content-type': 'application/json' }, body: '{}',
+  });
+  // Same number of letters as the real token, but each accented letter is two bytes.
+  const forged = await send('é'.repeat(csrf.length));
+  assert.equal(forged.status, 403);
+  assert.equal((await forged.json()).code, 'csrf_error');
+});
