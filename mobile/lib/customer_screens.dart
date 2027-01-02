@@ -802,9 +802,9 @@ class _BookVenuePageState extends State<BookVenuePage> {
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(children: [
-                if (dated.percent != 0) ...[
+                if (dated.amount != 0) ...[
                   InfoRow('سعر الباقة', money(base, currency)),
-                  InfoRow('${tr(dated.label)} (${dated.percent > 0 ? '+' : ''}${dated.percent}%)', '${dated.percent > 0 ? '+' : '−'}${money((price - base).abs(), currency)}'),
+                  InfoRow(dated.label, '${price >= base ? '+' : '−'}${money((price - base).abs(), currency)}'),
                 ] else
                   InfoRow('الباقة', money(price, currency)),
                 if (discount > 0) InfoRow('${tr('خصم الكود')} ${_applied!.code}', '−${money(discount, currency)}'),
@@ -1327,7 +1327,7 @@ class VenueBookingCard extends StatelessWidget {
             children: [
               Row(children: [
                 Expanded(child: Text(text(booking['venue']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
-                StatusChip(text(booking['status'])),
+                StatusChip.booking(booking),
               ]),
               const SizedBox(height: 8),
               InfoRow('رقم الحجز', text(booking['id'])),

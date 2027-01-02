@@ -2,6 +2,9 @@
 
 (() => {
   const translations = new Map(Object.entries({
+    'اكتب المبلغ بالريال الذي يُضاف إلى سعر كل باقة أو يُخصم منه. صفر يعني السعر العادي. مثال: 20 يزيد السعر 20 ريالًا، و-15 يخفضه 15 ريالًا.': 'Enter the amount in rials added to or taken from each package price. Zero means the normal price. Example: 20 raises the price by 20 rials, -15 lowers it by 15 rials.',
+    'أيام الأسبوع (ر.ع)': 'Days of the week (OMR)',
+    'الإيصال قيد المراجعة': 'Receipt under review',
     'الرسائل': 'Messages',
     'أكواد الخصم': 'Discount codes',
     'راسل القاعة': 'Message the venue',

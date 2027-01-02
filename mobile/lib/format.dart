@@ -52,6 +52,9 @@ const bookingStatuses = {
   'cancelled': 'ملغي',
 };
 
+bool receiptUnderReview(Map<String, dynamic> booking) =>
+    booking['status'] == 'awaiting_payment' && booking['payment_review_status'] == 'pending_review';
+
 String statusLabel(dynamic status) => bookingStatuses[text(status)] ?? text(status);
 
 /// Service types; replaced by the names and order the admin sets (providerCategoryTypes).

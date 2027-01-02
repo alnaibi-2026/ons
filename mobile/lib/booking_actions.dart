@@ -329,8 +329,10 @@ List<Widget> customerVenueActions(BuildContext context, AppState state, Map<Stri
   final latitude = booking['venue_latitude'];
   final longitude = booking['venue_longitude'];
   return [
-    if (status == 'awaiting_payment')
+    if (status == 'awaiting_payment' && !receiptUnderReview(booking))
       FilledButton.icon(onPressed: () => payBooking(context, state, booking), icon: const Icon(Icons.payment), label: const Text('ادفع الآن')),
+    if (receiptUnderReview(booking))
+      const Text('أُرسل إيصال التحويل، وينتظر مراجعة صاحب القاعة. يتأكد الحجز بعد قبوله.', style: TextStyle(color: muted, fontSize: 12)),
     if (['pending', 'awaiting_payment', 'confirmed'].contains(status))
       OutlinedButton.icon(
         onPressed: () => Navigator.push(

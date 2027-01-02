@@ -197,7 +197,8 @@ These decisions are spread through the code and are easy to break by "fixing" th
 - **Discount codes** apply to venue bookings only, once per customer, and never together with a quote. A
   platform code is capped so the fall in the total fits inside the commission: the owner's net is unchanged
   (`venueOwnerNet` adds `platform_discount` back before commission). An owner code lowers the owner's price.
-- **Price rules** (day or season %) change only requests made from now on; a season wins over the weekday; the
+- **Price rules** are fixed amounts in rials added to or taken from the package price (day or season,
+  stored with `unit: 'amount'`; older percentage rules are ignored). They change only requests made from now on; a season wins over the weekday; the
   server refuses a request whose price differs from the one the customer saw (`price_changed`).
 - **Invite a friend** is off until the admin turns it on; both sides get a code after the invited customer's
   first paid booking whose date has passed.

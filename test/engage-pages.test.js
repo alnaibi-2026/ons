@@ -25,14 +25,14 @@ async function webApp() {
 
 const venue = `{ id: 'v1', owner_id: 'o1', name: 'قاعة الندى', city: 'مسقط', status: 'active', market_code: 'OM', price: 400, capacity: 300,
   rating: 4.8, reviews: 12, features: [], packages: [{ name: 'أساسية', price: 400 }], badges: ['verified', 'quick', 'top'], response_label: 'يرد عادة خلال ساعتين',
-  pricing_rules: { weekdays: [0, 0, 0, 0, 25, 0, 0], seasons: [{ name: 'العيد', from: '2099-03-01', to: '2099-03-05', percent: 40 }] } }`;
+  pricing_rules: { unit: 'amount', weekdays: [0, 0, 0, 0, 25, 0, 0], seasons: [{ name: 'العيد', from: '2099-03-01', to: '2099-03-05', amount: 40 }] } }`;
 
 test('the browser prices a date exactly as the server does', async () => {
   const context = await webApp();
-  const rules = { weekdays: [0, -10, 0, 0, 25, 15, 0], seasons: [{ name: 'العيد', from: '2099-03-01', to: '2099-03-05', percent: 40 }] };
+  const rules = { unit: 'amount', weekdays: [0, -10, 0, 0, 25, 15.5, 0], seasons: [{ name: 'العيد', from: '2099-03-01', to: '2099-03-05', amount: 40 }] };
   context.rules = rules;
   for (const date of ['2099-03-02', '2099-03-06', '2099-03-09', '2099-03-10', '2099-03-11', '', 'bad']) {
-    for (const base of [400, 333, 1]) {
+    for (const base of [400, 333.25, 1]) {
       assert.deepEqual(JSON.parse(vm.runInContext(`JSON.stringify(clientPriceForDate(${base}, rules, '${date}'))`, context)), priceForDate(base, rules, date), `${base} on ${date}`);
     }
   }
@@ -40,9 +40,10 @@ test('the browser prices a date exactly as the server does', async () => {
 
 test('the estimate shows the day rule and the discount, with tax on the discounted rental', async () => {
   const context = await webApp();
-  const html = vm.runInContext(`bookingEstimate({ deposit: 0 }, { tax: 5, currency_code: 'OMR' }, 500, { basePrice: 400, percent: 25, label: 'الخميس', discount: 50, code: 'EID25' })`, context);
+  const html = vm.runInContext(`bookingEstimate({ deposit: 0 }, { tax: 5, currency_code: 'OMR' }, 500, { basePrice: 400, amount: 100, label: 'الخميس', discount: 50, code: 'EID25' })`, context);
   assert.match(html, /سعر الباقة/);
-  assert.match(html, /الخميس \(\+25%\)|الخميس \(\+٢٥%\)/);
+  assert.match(html, /الخميس/);
+  assert.match(html, /\+100|\+١٠٠/);
   assert.match(html, /EID25/);
   // 500 − 50 = 450, tax 22.5, total 472.5
   assert.match(html, /472[.,٫]5|٤٧٢[٫.]٥/);
@@ -107,4 +108,26 @@ test('the event page shows the budget, and a referral link is kept for sign-up',
   assert.match(html, /تجاوزت بـ/);
   assert.equal((html.match(/data-ev="budget-delete"/g) || []).length, 1);
   assert.equal(vm.runInContext('referralCodeFromLink()', context), 'ABCD1234');
+});
+
+test('a booking whose transfer receipt waits for review says so, and offers no second payment', async () => {
+  const context = await webApp();
+  const label = vm.runInContext("bookingPill({ status: 'awaiting_payment', payment_review_status: 'pending_review' })", context);
+  assert.match(label, /الإيصال قيد المراجعة/);
+  assert.match(vm.runInContext("bookingPill({ status: 'awaiting_payment', payment_review_status: 'rejected' })", context), /بانتظار الدفع/);
+  assert.match(vm.runInContext("bookingPill({ status: 'awaiting_payment' })", context), /بانتظار الدفع/);
+  assert.equal(vm.runInContext("receiptUnderReview({ status: 'confirmed', payment_review_status: 'pending_review' })", context), false);
+});
+
+test('approving, rejecting or paying a service booking opens its own dialog, not the objection form', async () => {
+  const context = await webApp();
+  vm.runInContext(`state.user = { id: 'p1', role: 'provider', name: 'P' };
+    state.data = { venues: [], markets: [], bookings: [], serviceBookings: [{ id: 'SB-1', service_name: 'ضيافة', date: '2099-01-03', status: 'pending', price: 1 }] };
+    globalThis.opened = [];
+    openServiceAction = (booking, action) => opened.push(['action', action]);
+    openDispute = () => opened.push(['dispute']);`, context);
+  for (const action of ['approve', 'reject', 'pay', 'dispute']) {
+    await vm.runInContext(`handleVenueAction({ dataset: { action: 'service-${action}', id: 'SB-1' }, closest: () => null })`, context);
+  }
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(opened)', context)), [['action', 'approve'], ['action', 'reject'], ['action', 'pay'], ['dispute']]);
 });

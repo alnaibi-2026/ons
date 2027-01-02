@@ -48,33 +48,42 @@ String dualDateLabel(dynamic value) {
 const priceWeekdays = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 class DatedPrice {
-  const DatedPrice(this.price, this.percent, this.label);
+  const DatedPrice(this.price, this.amount, this.label);
   final double price;
-  final int percent;
+
+  /// Rials added to (or, when negative, taken from) the package price on this date.
+  final double amount;
   final String label;
 }
 
-List<int> _ruleWeekdays(dynamic rules) {
-  final list = rules is Map && rules['weekdays'] is List ? rules['weekdays'] as List : const [];
-  return list.length == 7 ? [for (final value in list) numberOf(value).toInt()] : List.filled(7, 0);
+double _round3(double value) => (value * 1000).round() / 1000;
+
+/// Rules in rials; anything else (older percentages, without `unit`) counts as no rule.
+bool _amountRules(dynamic rules) => rules is Map && rules['unit'] == 'amount';
+
+List<double> _ruleWeekdays(dynamic rules) {
+  final list = _amountRules(rules) && rules['weekdays'] is List ? rules['weekdays'] as List : const [];
+  return list.length == 7 ? [for (final value in list) numberOf(value)] : List.filled(7, 0.0);
 }
 
-List<Map<String, dynamic>> _ruleSeasons(dynamic rules) => rules is Map ? listOf(rules['seasons']) : [];
+List<Map<String, dynamic>> _ruleSeasons(dynamic rules) => _amountRules(rules) ? listOf(rules['seasons']) : [];
 
-/// A package price on a date: a season wins over the weekday; rounded to a whole unit.
+/// A package price on a date: the package price plus the season's amount, or else the weekday's; never below 1.
 DatedPrice priceForDate(dynamic basePrice, dynamic rules, String date) {
   final base = numberOf(basePrice);
   final parsed = DateTime.tryParse(date);
   if (parsed == null || date.length != 10) return DatedPrice(base, 0, '');
   final season = _ruleSeasons(rules).where((item) => text(item['from']).compareTo(date) <= 0 && date.compareTo(text(item['to'])) <= 0).firstOrNull;
   final day = DateTime.utc(parsed.year, parsed.month, parsed.day).weekday % 7;
-  final percent = season != null ? numberOf(season['percent']).toInt() : _ruleWeekdays(rules)[day];
-  if (percent == 0) return DatedPrice(base, 0, '');
-  final price = (base * (100 + percent) / 100).round().toDouble();
-  return DatedPrice(price < 1 ? 1 : price, percent, season != null ? text(season['name']) : priceWeekdays[day]);
+  final amount = season != null ? numberOf(season['amount']) : _ruleWeekdays(rules)[day];
+  if (amount == 0) return DatedPrice(base, 0, '');
+  final price = _round3(base + amount);
+  return DatedPrice(price < 1 ? 1 : price, amount, season != null ? text(season['name']) : priceWeekdays[day]);
 }
 
-bool hasPricingRules(dynamic rules) => _ruleWeekdays(rules).any((value) => value != 0) || _ruleSeasons(rules).any((season) => numberOf(season['percent']) != 0);
+bool hasPricingRules(dynamic rules) => _ruleWeekdays(rules).any((value) => value != 0) || _ruleSeasons(rules).any((season) => numberOf(season['amount']) != 0);
+
+String _amountText(double value) => value == value.roundToDouble() ? value.toStringAsFixed(0) : '$value';
 
 // ---------- Trust badges ----------
 
@@ -899,18 +908,18 @@ class PricingRulesPage extends StatefulWidget {
 class _SeasonFields {
   _SeasonFields([Map<String, dynamic>? season])
       : name = TextEditingController(text: text(season?['name'])),
-        percent = TextEditingController(text: season == null ? '' : text(season['percent'])),
+        amount = TextEditingController(text: season == null ? '' : _amountText(numberOf(season['amount']))),
         from = DateTime.tryParse(text(season?['from'])),
         to = DateTime.tryParse(text(season?['to']));
 
   final TextEditingController name;
-  final TextEditingController percent;
+  final TextEditingController amount;
   DateTime? from;
   DateTime? to;
 
   void dispose() {
     name.dispose();
-    percent.dispose();
+    amount.dispose();
   }
 }
 
@@ -924,7 +933,7 @@ class _PricingRulesPageState extends State<PricingRulesPage> {
     super.initState();
     final rules = widget.venue['pricing_rules'];
     final weekdays = _ruleWeekdays(rules);
-    _weekdays = [for (final value in weekdays) TextEditingController(text: '$value')];
+    _weekdays = [for (final value in weekdays) TextEditingController(text: _amountText(value))];
     final today = isoDate(DateTime.now());
     for (final season in _ruleSeasons(rules).where((item) => text(item['to']).compareTo(today) >= 0)) {
       _seasons.add(_SeasonFields(season));
@@ -946,7 +955,7 @@ class _PricingRulesPageState extends State<PricingRulesPage> {
     setState(() => _busy = true);
     try {
       final result = await widget.state.api.put('/api/venues/${Uri.encodeComponent(text(widget.venue['id']))}/pricing-rules', {
-        'weekdays': [for (final field in _weekdays) int.tryParse(field.text.trim()) ?? 0],
+        'weekdays': [for (final field in _weekdays) double.tryParse(field.text.trim()) ?? 0],
         'seasons': [
           for (final season in _seasons)
             if (season.name.text.trim().isNotEmpty || season.from != null || season.to != null)
@@ -954,7 +963,7 @@ class _PricingRulesPageState extends State<PricingRulesPage> {
                 'name': season.name.text.trim(),
                 'from': season.from == null ? '' : isoDate(season.from!),
                 'to': season.to == null ? '' : isoDate(season.to!),
-                'percent': int.tryParse(season.percent.text.trim()) ?? 0,
+                'amount': double.tryParse(season.amount.text.trim()) ?? 0,
               },
         ],
       });
@@ -981,7 +990,7 @@ class _PricingRulesPageState extends State<PricingRulesPage> {
         body: ListView(padding: const EdgeInsets.all(16), children: [
           Text(text(widget.venue['name']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
-          const Text('اكتب نسبة الزيادة أو الخصم على سعر كل باقة. صفر يعني السعر العادي. مثال: 20 يرفع السعر 20%، و-15 يخفضه 15%.', style: TextStyle(color: muted)),
+          const Text('اكتب المبلغ بالريال الذي يُضاف إلى سعر كل باقة أو يُخصم منه. صفر يعني السعر العادي. مثال: 20 يزيد السعر 20 ريالًا، و-15 يخفضه 15 ريالًا.', style: TextStyle(color: muted)),
           const SectionTitle('أيام الأسبوع'),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final day in const [6, 0, 1, 2, 3, 4, 5])
@@ -989,8 +998,8 @@ class _PricingRulesPageState extends State<PricingRulesPage> {
                 width: 100,
                 child: TextField(
                   controller: _weekdays[day],
-                  keyboardType: const TextInputType.numberWithOptions(signed: true),
-                  decoration: InputDecoration(labelText: tr(priceWeekdays[day]), suffixText: '%'),
+                  keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+                  decoration: InputDecoration(labelText: tr(priceWeekdays[day]), suffixText: tr('ر.ع')),
                 ),
               ),
           ]),
@@ -1009,7 +1018,9 @@ class _PricingRulesPageState extends State<PricingRulesPage> {
                     SizedBox(
                       width: 80,
                       child: TextField(
-                          controller: season.percent, keyboardType: const TextInputType.numberWithOptions(signed: true), decoration: const InputDecoration(suffixText: '%')),
+                          controller: season.amount,
+                          keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+                          decoration: InputDecoration(suffixText: tr('ر.ع'))),
                     ),
                     IconButton(
                         tooltip: tr('حذف الموسم'),

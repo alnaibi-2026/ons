@@ -86,15 +86,18 @@ test('the contact filter stops numbers, emails, links and handles, and leaves da
 
 test('price rules: weekdays and seasons, a season wins over its weekday', () => {
   const fail = (message) => { throw new Error(message); };
-  const rules = validatePricingRules({ weekdays: [0, 0, 0, 0, 15, 20, -10], seasons: [{ name: 'العيد', from: '2030-03-01', to: '2030-03-10', percent: 40 }] }, fail, '2030-01-01');
+  const rules = validatePricingRules({ weekdays: [0, 0, 0, 0, 15, 20, -10], seasons: [{ name: 'العيد', from: '2030-03-01', to: '2030-03-10', amount: 40 }] }, fail, '2030-01-01');
   assert.equal(priceForDate(100, rules, '2030-02-15').price, 120, 'Friday');
   assert.equal(priceForDate(100, rules, '2030-02-10').price, 100, 'Sunday');
   assert.equal(priceForDate(100, rules, '2030-03-08').price, 140, 'Friday in the season');
   assert.throws(() => validatePricingRules({ weekdays: [0, 0, 0, 0, 0, 0, 0], seasons: [
-    { name: 'أ', from: '2030-03-01', to: '2030-03-10', percent: 10 }] }, fail), /اسمًا/);
+    { name: 'أ', from: '2030-03-01', to: '2030-03-10', amount: 10 }] }, fail), /اسمًا/);
   assert.throws(() => validatePricingRules({ weekdays: [0, 0, 0, 0, 0, 0, 0], seasons: [
-    { name: 'الأول', from: '2030-03-01', to: '2030-03-10', percent: 10 }, { name: 'الثاني', from: '2030-03-05', to: '2030-03-12', percent: 10 }] }, fail), /متداخلان/);
-  assert.throws(() => validatePricingRules({ weekdays: [0, 0, 0, 0, 0, 0, 200] }, fail), /بين/);
+    { name: 'الأول', from: '2030-03-01', to: '2030-03-10', amount: 10 }, { name: 'الثاني', from: '2030-03-05', to: '2030-03-12', amount: 10 }] }, fail), /متداخلان/);
+  assert.throws(() => validatePricingRules({ weekdays: [0, 0, 0, 0, 0, 0, 20000] }, fail), /بين/);
+  assert.equal(priceForDate(15, rules, '2030-02-16').price, 5, 'Saturday takes 10 rials off');
+  assert.equal(priceForDate(5, rules, '2030-02-16').price, 1, 'never below 1');
+  assert.equal(priceForDate(100, { weekdays: [0, 0, 0, 0, 0, 20, 0], seasons: [] }, '2030-02-15').price, 100, 'old percentage rules are ignored');
 });
 
 test('a platform discount never exceeds the commission; an owner discount lowers the price', () => {

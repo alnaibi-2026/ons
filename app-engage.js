@@ -23,28 +23,31 @@ const hijriNote = (date) => (hijriLabel(date) ? ` <small class="hijri-date">(${h
 
 const PRICE_WEEKDAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
+const round3 = (value) => Math.round(value * 1000) / 1000;
+
+/** Rules in rials added to the package price; anything else (older percentages) counts as no rule. */
 function readPricingRules(rules) {
-  const source = rules && typeof rules === 'object' ? rules : {};
+  const source = rules && typeof rules === 'object' && rules.unit === 'amount' ? rules : {};
   const weekdays = Array.isArray(source.weekdays) && source.weekdays.length === 7 ? source.weekdays.map((value) => Number(value) || 0) : [0, 0, 0, 0, 0, 0, 0];
   const seasons = Array.isArray(source.seasons) ? source.seasons.filter((season) => season && season.from && season.to) : [];
   return { weekdays, seasons };
 }
 
-/** A package price on a date: a season wins over the weekday; rounded to a whole unit. */
+/** A package price on a date: the package price plus the season's amount, or else the weekday's; never below 1. */
 function clientPriceForDate(basePrice, rules, date) {
   const base = Number(basePrice);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return { price: base, percent: 0, label: '' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return { price: base, amount: 0, label: '' };
   const parsed = readPricingRules(rules);
   const season = parsed.seasons.find((item) => item.from <= date && date <= item.to);
   const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-  const percent = season ? Number(season.percent) || 0 : parsed.weekdays[day];
-  if (!percent) return { price: base, percent: 0, label: '' };
-  return { price: Math.max(1, Math.round(base * (100 + percent) / 100)), percent, label: season ? season.name : PRICE_WEEKDAYS[day] };
+  const amount = season ? Number(season.amount) || 0 : parsed.weekdays[day];
+  if (!amount) return { price: base, amount: 0, label: '' };
+  return { price: Math.max(1, round3(base + amount)), amount, label: season ? season.name : PRICE_WEEKDAYS[day] };
 }
 
 const venueHasPriceRules = (venue) => {
   const parsed = readPricingRules(venue?.pricing_rules);
-  return parsed.weekdays.some(Boolean) || parsed.seasons.some((season) => Number(season.percent));
+  return parsed.weekdays.some(Boolean) || parsed.seasons.some((season) => Number(season.amount));
 };
 
 // ---------- Booking form: date price and discount code ----------
@@ -70,7 +73,7 @@ function refreshBookingEstimate() {
   const key = `${current.venue.id}|${current.packageName}|${current.date}|${current.price}`;
   const discount = promo && promo.key === key ? promo.discount : 0;
   current.estimate.innerHTML = bookingEstimate(current.venue, current.market, current.price,
-    { basePrice: current.basePrice, percent: current.percent, label: current.label, discount, code: discount ? promo.code : '' });
+    { basePrice: current.basePrice, amount: current.amount, label: current.label, discount, code: discount ? promo.code : '' });
   const status = document.getElementById('booking-calendar-status');
   if (status && current.date && !status.querySelector('.hijri-date')) status.insertAdjacentHTML('beforeend', hijriNote(current.date));
   if (promo && promo.key !== key && promo.code) void applyBookingPromo(promo.code, { quiet: true });
@@ -546,7 +549,7 @@ function ownerVenueToolButtons(venue) {
 
 const seasonRow = (season = {}) => `<div class="season-row"><input name="season_name" maxlength="40" placeholder="اسم الموسم (مثال: عيد الفطر)" value="${h(season.name || '')}" aria-label="اسم الموسم" />
   <input name="season_from" type="date" value="${h(season.from || '')}" aria-label="من" /><input name="season_to" type="date" value="${h(season.to || '')}" aria-label="إلى" />
-  <input name="season_percent" type="number" min="-50" max="100" step="1" value="${h(season.percent ?? '')}" placeholder="%" aria-label="النسبة" /><button type="button" class="icon-button" data-ev="season-remove" aria-label="حذف الموسم">×</button></div>`;
+  <input name="season_amount" type="number" min="-10000" max="10000" step="0.5" value="${h(season.amount ?? '')}" placeholder="ر.ع" aria-label="المبلغ بالريال" /><button type="button" class="icon-button" data-ev="season-remove" aria-label="حذف الموسم">×</button></div>`;
 
 function openPricingRules(venue) {
   const rules = readPricingRules(venue.pricing_rules);
@@ -554,19 +557,19 @@ function openPricingRules(venue) {
   const today = localFutureDate(0);
   openDialog({
     title: 'أسعار الأيام والمواسم', eyebrow: h(venue.name), wide: true,
-    body: `<p class="help-text">اكتب نسبة الزيادة أو الخصم على سعر كل باقة. صفر يعني السعر العادي. مثال: 20 يرفع السعر 20%، و-15 يخفضه 15%. يُقرّب السعر لأقرب وحدة، ويطبق على الطلبات الجديدة فورًا.</p>
-      <fieldset class="weekday-prices"><legend>أيام الأسبوع</legend>${order.map((day) => `<label><span>${PRICE_WEEKDAYS[day]}</span><input name="w${day}" type="number" min="-50" max="100" step="1" value="${rules.weekdays[day]}" /></label>`).join('')}</fieldset>
+    body: `<p class="help-text">اكتب المبلغ بالريال الذي يُضاف إلى سعر كل باقة أو يُخصم منه. صفر يعني السعر العادي. مثال: 20 يزيد السعر 20 ريالًا، و-15 يخفضه 15 ريالًا. يطبق على الطلبات الجديدة فورًا.</p>
+      <fieldset class="weekday-prices"><legend>أيام الأسبوع (ر.ع)</legend>${order.map((day) => `<label><span>${PRICE_WEEKDAYS[day]}</span><input name="w${day}" type="number" min="-10000" max="10000" step="0.5" value="${rules.weekdays[day]}" /></label>`).join('')}</fieldset>
       <fieldset class="season-prices"><legend>المواسم (تتقدم على أيام الأسبوع)</legend><div id="season-rows">${rules.seasons.filter((season) => season.to >= today).map(seasonRow).join('')}</div>
       <button type="button" class="button button-soft button-small" data-ev="season-add">+ موسم</button></fieldset>
-      <p class="help-text">مثال سعر: باقة ${money(venue.price, 'OMR')} يوم الخميس بنسبة ${rules.weekdays[4] || 0}% = ${money(clientPriceForDate(venue.price, rules, nextWeekday(4)).price, 'OMR')}.</p>`,
+      <p class="help-text">مثال: باقة ${money(venue.price, 'OMR')} يوم الخميس ${rules.weekdays[4] ? `${rules.weekdays[4] > 0 ? '+' : '−'} ${money(Math.abs(rules.weekdays[4]), 'OMR')} ` : ''}= ${money(clientPriceForDate(venue.price, venue.pricing_rules, nextWeekday(4)).price, 'OMR')}.</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'حفظ', className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const weekdays = [0, 1, 2, 3, 4, 5, 6].map((day) => Number(form.get(`w${day}`) || 0));
       const names = form.getAll('season_name');
       const froms = form.getAll('season_from');
       const tos = form.getAll('season_to');
-      const percents = form.getAll('season_percent');
-      const seasons = names.map((name, index) => ({ name: String(name).trim(), from: String(froms[index]), to: String(tos[index]), percent: Number(percents[index] || 0) }))
+      const amounts = form.getAll('season_amount');
+      const seasons = names.map((name, index) => ({ name: String(name).trim(), from: String(froms[index]), to: String(tos[index]), amount: Number(amounts[index] || 0) }))
         .filter((season) => season.name || season.from || season.to);
       const result = await api(`/api/venues/${encodeURIComponent(venue.id)}/pricing-rules`, { method: 'PUT', body: { weekdays, seasons } });
       venue.pricing_rules = result.pricing_rules;

@@ -363,6 +363,13 @@ function pill(status) {
   return `<span class="status status-${h(status)}">${h(statusLabel(status))}</span>`;
 }
 
+const receiptUnderReview = (booking) => booking.status === 'awaiting_payment' && booking.payment_review_status === 'pending_review';
+
+/** A booking's status; a bank transfer whose receipt waits for the owner says so instead of «awaiting payment». */
+function bookingPill(booking) {
+  return receiptUnderReview(booking) ? `<span class="status status-review">${h('الإيصال قيد المراجعة')}</span>` : pill(booking.status);
+}
+
 async function api(url, { method = 'GET', body, binary = false } = {}) {
   if (location.protocol === 'file:') {
     throw new Error('لا يمكن تسجيل الدخول من فتح الملف مباشرة. شغّل التطبيق عبر npm start ثم افتح http://localhost:4173.');
@@ -1651,7 +1658,7 @@ function rowActions(booking) {
   const isCustomer = state.user.role === 'customer' && booking.customer_id === state.user.id;
   const ownerCanDecide = (isOwner || isAdmin) && booking.status === 'pending';
   const ownerCanReviewPayment = (isOwner || isAdmin) && booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review';
-  const customerCanPay = isCustomer && booking.status === 'awaiting_payment';
+  const customerCanPay = isCustomer && booking.status === 'awaiting_payment' && !receiptUnderReview(booking);
   let directionsAction = '';
   if (isCustomer && booking.status === 'confirmed' && booking.payment_status === 'paid') {
     const venue = state.data.venues.find((item) => item.id === booking.venue_id);
@@ -1681,7 +1688,7 @@ function bookingRows(bookings, showCustomer = true) {
     ${showCustomer ? `<td><div class="table-main"><strong>${h(booking.customer)}</strong><small>${h(booking.customer_email || '')}</small></div></td>` : ''}
     <td><div class="table-main"><strong>${h(booking.venue)}</strong><small>${dateLabel(booking.date)} · ${number(booking.guests)} ضيف</small>${!showCustomer && state.user.role === 'customer' && booking.customer_id === state.user.id ? `<button class="panel-link customer-event-link" data-action="customer-event" data-id="${h(booking.id)}">تفاصيل المناسبة</button>` : ''}</div></td>
     <td><strong>${money(booking.total, booking.currency)}</strong></td>
-    <td>${pill(booking.status)}</td><td>${rowActions(booking)}</td>
+    <td>${bookingPill(booking)}</td><td>${rowActions(booking)}</td>
   </tr>`).join('');
 }
 
@@ -2165,7 +2172,7 @@ function renderCustomerEvent() {
     </div></article>`).join('');
   return `${header}
     <p class="customer-event-notice">إلغاء حجز القاعة لا يلغي الخدمات المرتبطة تلقائيًا، والعكس صحيح. تُدار الموافقة والدفع لكل حجز بشكل منفصل.</p>
-    <section class="panel customer-event-venue"><div class="service-booking-heading"><div><h2>${h(booking.venue)}</h2><p><span>رقم الحجز</span>: <bdi>${h(booking.id)}</bdi></p></div>${pill(booking.status)}</div>
+    <section class="panel customer-event-venue"><div class="service-booking-heading"><div><h2>${h(booking.venue)}</h2><p><span>رقم الحجز</span>: <bdi>${h(booking.id)}</bdi></p></div>${bookingPill(booking)}</div>
     <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>الإجمالي</dt><dd>${money(booking.total, booking.currency)}</dd></div></dl></section>
     ${typeof eventPlannerMarkup === 'function' ? eventPlannerMarkup(event) : ''}
     <div class="section-heading customer-event-services"><div><h2>الخدمات المرتبطة</h2><p>تعرض هذه القائمة الخدمات المرتبطة بهذا الحجز فقط.</p></div>${canAdd ? `<button class="button button-primary button-small" data-action="venue-services" data-id="${h(booking.id)}">إضافة خدمة للمناسبة</button>` : ''}</div>
@@ -3061,7 +3068,7 @@ function rescheduleMarkup(booking) {
 function displayBooking(booking) {
   const buttons = [{ label: 'إغلاق', action: 'close' }];
   const canApprove = ['admin', 'owner'].includes(state.user.role) && booking.status === 'pending';
-  const canPay = state.user.role === 'customer' && booking.customer_id === state.user.id && booking.status === 'awaiting_payment';
+  const canPay = state.user.role === 'customer' && booking.customer_id === state.user.id && booking.status === 'awaiting_payment' && !receiptUnderReview(booking);
   const canReviewPayment = ['admin', 'owner'].includes(state.user.role) && booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review';
   if (state.user.role === 'admin' && booking.refund_status === 'due') {
     buttons.push({ label: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), className: 'button-primary', action: `record-refund:${booking.id}` });
@@ -3125,7 +3132,7 @@ function displayBooking(booking) {
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${pill(booking.status)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${rescheduleMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${bookingPill(booking)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${rescheduleMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
     buttons,
   });
 }
@@ -3226,15 +3233,15 @@ function initializeBookingCalendar(venue) {
 const CASH_DEPOSIT_NOTE = 'يُدفع التأمين نقدًا لصاحب القاعة، ولا يدخل في مبلغ الحجز.';
 
 function bookingEstimate(venue, market, price, extras = {}) {
-  // extras: the day or season rule behind the price (basePrice, percent, label) and a discount code (discount, code).
+  // extras: the day or season rule behind the price (basePrice, amount, label) and a discount code (discount, code).
   const discount = Number(extras.discount || 0);
   const rental = Number((price - discount).toFixed(2));
   const tax = Number((rental * Number(market?.tax || 0) / 100).toFixed(2));
   const deposit = Number(venue.deposit || 0);
   const currency = market?.currency_code;
-  const rule = extras.percent
+  const rule = extras.amount
     ? `<div class="calculated-line"><span>سعر الباقة</span><span>${money(extras.basePrice, currency)}</span></div>
-    <div class="calculated-line"><span>${h(extras.label)} (${extras.percent > 0 ? '+' : ''}${number(extras.percent)}%)</span><span dir="ltr">${extras.percent > 0 ? '+' : '−'}${money(Math.abs(price - extras.basePrice), currency)}</span></div>`
+    <div class="calculated-line"><span>${h(extras.label)}</span><span dir="ltr">${price >= extras.basePrice ? '+' : '−'}${money(Math.abs(price - extras.basePrice), currency)}</span></div>`
     : `<div class="calculated-line"><span>الباقة والخدمات</span><span>${money(price, currency)}</span></div>`;
   const off = discount ? `<div class="calculated-line discount"><span>خصم الكود <bdi dir="ltr">${h(extras.code || '')}</bdi></span><span dir="ltr">−${money(discount, currency)}</span></div>` : '';
   return `${rule}${off}
@@ -4556,14 +4563,15 @@ async function handleVenueAction(button) {
       state.serviceVenueBookingId = '';
       render();
       break;
-    case 'service-approve':
-    case 'service-reject':
-    case 'service-pay':
     case 'service-dispute': {
       const booking = state.data.serviceBookings?.find((item) => item.id === button.dataset.id);
       if (booking) openDispute(booking, 'service-bookings', booking.service_name);
       break;
     }
+    // Approve, reject and pay open their own confirmation, never the objection form.
+    case 'service-approve':
+    case 'service-reject':
+    case 'service-pay':
     case 'service-cancel':
     case 'service-review': {
       const booking = state.data.serviceBookings?.find((item) => item.id === button.dataset.id);

@@ -2,6 +2,10 @@
 // ignore_for_file: lines_longer_than_80_chars
 
 const Map<String, String> englishStrings = {
+  'اكتب المبلغ بالريال الذي يُضاف إلى سعر كل باقة أو يُخصم منه. صفر يعني السعر العادي. مثال: 20 يزيد السعر 20 ريالًا، و-15 يخفضه 15 ريالًا.': 'Enter the amount in rials added to or taken from each package price. Zero means the normal price. Example: 20 raises the price by 20 rials, -15 lowers it by 15 rials.',
+  'أيام الأسبوع (ر.ع)': 'Days of the week (OMR)',
+  'الإيصال قيد المراجعة': 'Receipt under review',
+  'أُرسل إيصال التحويل، وينتظر مراجعة صاحب القاعة. يتأكد الحجز بعد قبوله.': 'Your transfer receipt was sent and awaits the venue owner’s review. The booking is confirmed once it is accepted.',
   'الرسائل': 'Messages',
   'أكواد الخصم': 'Discount codes',
   'راسل القاعة': 'Message the venue',

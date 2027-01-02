@@ -99,7 +99,7 @@ class _CustomerEventPageState extends State<CustomerEventPage> {
                         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                           Row(children: [
                             Expanded(child: Text(text(booking['venue']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-                            StatusChip(text(booking['status'])),
+                            StatusChip.booking(booking),
                           ]),
                           const SizedBox(height: 4),
                           Text('${tr('رقم الحجز')}: ${text(booking['id'])}', style: const TextStyle(color: muted, fontSize: 12)),

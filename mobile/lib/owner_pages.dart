@@ -221,7 +221,7 @@ class _OwnerDashboardTabState extends State<OwnerDashboardTab> {
               child: ListTile(
                 title: Text('${booking['venue']} · ${booking['customer'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text('${dateLabel(booking['date'])} · ${money(booking['total'], booking['currency'])}'),
-                trailing: StatusChip(text(booking['status'])),
+                trailing: StatusChip.booking(booking),
               ),
             ),
           Align(
