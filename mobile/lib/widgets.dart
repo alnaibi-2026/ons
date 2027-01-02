@@ -69,7 +69,7 @@ void showMessage(BuildContext context, String message, {bool error = false}) {
 class StatusChip extends StatelessWidget {
   const StatusChip(this.status, {super.key, this.label});
 
-  /// A venue booking's status; a bank transfer whose receipt waits for the owner says so instead of «awaiting payment».
+  /// A booking's status; a bank transfer whose receipt is being reviewed says so instead of «awaiting payment».
   factory StatusChip.booking(Map<String, dynamic> booking) => StatusChip(text(booking['status']),
       label: receiptUnderReview(booking) ? 'الإيصال قيد المراجعة' : null);
 

@@ -614,7 +614,7 @@ class _BookVenuePageState extends State<BookVenuePage> {
       setState(() {
         _applied = result;
         _appliedKey = key;
-        _promoStatus = '${tr('طُبّق الكود')}${result.label.isEmpty ? '' : ' «${result.label}»'}: ${tr('خصم')} ${money(result.discount)}';
+        _promoStatus = '${tr('طُبّق الكود')}${result.label.isEmpty ? '' : ' «${result.label}»'}: ${tr('خصم')} ${money(result.discount)}${result.note.isEmpty ? '' : '. ${tr(result.note)}'}';
       });
     } on ApiError catch (failure) {
       if (mounted) {
@@ -1375,7 +1375,7 @@ class ServiceBookingCard extends StatelessWidget {
             children: [
               Row(children: [
                 Expanded(child: Text(text(booking['service_name']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
-                StatusChip(text(booking['status'])),
+                StatusChip.booking(booking),
               ]),
               const SizedBox(height: 8),
               InfoRow(showCustomer ? 'العميل' : 'مقدم الخدمة', text(showCustomer ? booking['customer_name'] : booking['provider_name'])),

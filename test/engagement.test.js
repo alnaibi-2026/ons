@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createRiwaqApp } from '../server.js';
 import { findContactDetails } from '../contact-filter.js';
 import { priceForDate, validatePricingRules } from '../pricing-rules.js';
-import { discountFor } from '../promo-codes.js';
+import { discountFor, PLATFORM_NOT_HERE } from '../promo-codes.js';
 import { busyDays, privateAddress } from '../venue-calendar.js';
 
 const PASSWORD = 'TsBirxOlrE2c#7q';
@@ -102,10 +102,10 @@ test('price rules: weekdays and seasons, a season wins over its weekday', () => 
 
 test('a platform discount never exceeds the commission; an owner discount lowers the price', () => {
   const platform = discountFor({ kind: 'percent', value: 50, max_discount: 0, funded_by: 'platform' }, { price: 100, taxRate: 5, commissionRate: 10 });
-  assert.deepEqual(platform, { discount: 10, platformDiscount: 10.5, total: 94.5 });
+  assert.deepEqual(platform, { discount: 10, platformDiscount: 10.5, total: 94.5, capped: true });
   const owner = discountFor({ kind: 'fixed', value: 20, max_discount: 0, funded_by: 'owner' }, { price: 100, taxRate: 5, commissionRate: 10 });
-  assert.deepEqual(owner, { discount: 20, platformDiscount: 0, total: 84 });
-  assert.ok(discountFor({ kind: 'fixed', value: 5, funded_by: 'platform' }, { price: 100, taxRate: 5, commissionRate: 0 }).error, 'no commission, no platform discount');
+  assert.deepEqual(owner, { discount: 20, platformDiscount: 0, total: 84, capped: false });
+  assert.equal(discountFor({ kind: 'fixed', value: 5, funded_by: 'platform' }, { price: 100, taxRate: 5, commissionRate: 0 }).error, PLATFORM_NOT_HERE, 'no commission, no platform discount');
 });
 
 test('the calendar import reads all-day and timed events and refuses private addresses', () => {
@@ -242,6 +242,7 @@ test('family votes on shared favourites, price drops are told, and the event bud
   const page = await relative(route);
   assert.equal(page.status, 200);
   assert.match(page.body, /ساعد/);
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin', 'browsers post the vote form with its real origin, not null');
   const voted = await relative(route, `venue=${encodeURIComponent(f.venue.id)}&vote=up&name=${encodeURIComponent('أم محمد')}&comment=${encodeURIComponent('جميلة')}`);
   assert.equal(voted.status, 303);
   assert.equal((await f.customer.request('/api/bootstrap')).body.familyShare.votes[f.venue.id].up, 1);

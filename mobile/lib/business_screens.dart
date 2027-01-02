@@ -169,7 +169,9 @@ class BlockedDates extends StatelessWidget {
 
 List<Widget> ownerBookingActions(BuildContext context, AppState state, Map<String, dynamic> booking) {
   final status = text(booking['status']);
-  final canReviewPayment = booking['payment_method'] == 'bank_transfer' && booking['payment_review_status'] == 'pending_review';
+  // The admin reviews transfers to the platform's account; an owner only those sent to their own account before 2027-01.
+  final canReviewPayment = booking['payment_method'] == 'bank_transfer' && booking['payment_review_status'] == 'pending_review'
+      && booking['transfer_to'] != 'platform';
   return [
     if (status == 'pending') ...[
       FilledButton(

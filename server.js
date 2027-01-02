@@ -1407,11 +1407,12 @@ function assertVenueAccess(user, venue) {
 
 /** Live mode owes nothing for a card payment that was simulated or made in a gateway's test environment. */
 const collectedOnly = (live) => (live ? `AND (EXISTS (SELECT 1 FROM thawani_sessions s WHERE s.booking_id=b.id AND s.live=1 AND s.status='paid')
-  OR EXISTS (SELECT 1 FROM ompay_transactions o WHERE o.booking_id=b.id AND o.live=1 AND o.status='paid'))` : '');
+  OR EXISTS (SELECT 1 FROM ompay_transactions o WHERE o.booking_id=b.id AND o.live=1 AND o.status='paid')
+  OR (b.payment_method='bank_transfer' AND b.transfer_to='platform'))` : '');
 /** The part of a booking's price OMPAY already paid into the owner's or provider's own account when it was made. */
 const gatewayShare = (kind) => `COALESCE((SELECT o.split_amount FROM ompay_transactions o WHERE o.booking_id=b.id AND o.kind='${kind}' AND o.status='paid' LIMIT 1),0)`;
 
-/** What the platform still owes venue owners. Bank transfers go straight to the venue's own account, so they are not owed again. */
+/** What the platform still owes venue owners. Transfers made to the venue's own account (before 2027-01) are not owed again. */
 /**
  * What the owner earns from a venue booking: the rental kept after refunds, less commission. A discount the
  * platform funds (platform_discount) is added back first, so the owner is paid as if there were no discount.
@@ -1436,7 +1437,7 @@ function loadVenuePayoutBalances(db, user, currentTime = new Date(), live = fals
     ${ownerFilter} ORDER BY v.name COLLATE NOCASE`).all(...ownerArgs).map((row) => {
     const bookings = db.prepare(`SELECT b.*,m.time_zone,${gatewayShare('venue')} AS gateway_share FROM bookings b
       JOIN venues v ON v.id=b.venue_id JOIN markets m ON m.code=v.market_code
-      WHERE b.venue_id=? AND b.payment_method<>'bank_transfer' AND b.payment_status IN ('paid','refunded') ${collectedOnly(live)}`).all(row.venue_id);
+      WHERE b.venue_id=? AND NOT (b.payment_method='bank_transfer' AND b.transfer_to<>'platform') AND b.payment_status IN ('paid','refunded') ${collectedOnly(live)}`).all(row.venue_id);
     let held = 0;
     const holdDays = loadPlatformSettings(db).payout_hold_days;
     const earned = Math.round(bookings.reduce((sum, booking) => {
@@ -1580,11 +1581,6 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
     ? new Set(db.prepare(`SELECT DISTINCT venue_id FROM bookings
         WHERE customer_id=? AND status='confirmed' AND payment_status='paid'`).all(user.id).map((row) => row.venue_id))
     : null;
-  // A venue's bank account is shown to a customer only while one of their bookings there waits for a transfer.
-  const payableVenueIds = user.role === 'customer' && user.id
-    ? new Set(db.prepare(`SELECT DISTINCT venue_id FROM bookings
-        WHERE customer_id=? AND status='awaiting_payment' AND payment_status='unpaid'`).all(user.id).map((row) => row.venue_id))
-    : new Set();
   const mediaRows = venueIds.length
     ? db.prepare(`SELECT id,venue_id,kind,name,path,mime_type,size,created_at FROM venue_media
         WHERE venue_id IN (${venueIds.map(() => '?').join(',')}) ORDER BY created_at`).all(...venueIds)
@@ -1623,12 +1619,10 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
         venue.area = '';
       }
     }
-    if (user.role === 'customer' && !payableVenueIds.has(row.id)) {
-      delete venue.bank_name;
-      delete venue.bank_account_name;
-      delete venue.bank_iban;
+    // Customers transfer to the platform's account (bootstrap's transferAccount), never to the venue's.
+    if (user.role === 'customer') {
+      for (const field of ['bank_name', 'bank_account_name', 'bank_iban', 'bank_account_number']) delete venue[field];
     }
-    if (user.role === 'customer') delete venue.bank_account_number;
     return {
       ...venue,
       // Attachments hold the municipal licence: only the venue's owner and the admin see them.
@@ -1875,6 +1869,8 @@ function loadBootstrap(db, user, currentTime = new Date(), live = false) {
           ${user.role === 'admin' ? '' : user.role === 'provider' ? 'WHERE b.provider_id=?' : 'WHERE b.customer_id=?'}
           ORDER BY b.created_at DESC LIMIT 300`).all(...(user.role === 'admin' ? [] : [user.id]))
         .map((booking) => {
+          // A provider sees that a receipt is under review, not the customer's receipt.
+          if (user.role === 'provider') return { ...booking, payment_receipt: '' };
           if (user.role !== 'customer') return booking;
           const { commission_rate: _commission, ...visible } = booking;
           return visible;
@@ -2465,6 +2461,32 @@ export async function createRiwaqApp({
   const verifiedPhoneOwner = (phone, exceptId = '') => db.prepare('SELECT id FROM users WHERE phone=? AND phone_verified=1 AND active=1 AND id<>?').get(phone, exceptId);
   const publicOrigin = (host) => (process.env.RIWAQ_PUBLIC_URL || `http://${host}`).replace(/\/$/, '');
 
+  /** The platform's bank account that every transfer goes to, as the admin entered it under packages; null until then. */
+  const platformTransferAccount = () => {
+    const saved = packages.loadSettings();
+    return saved.bank_name && saved.bank_account_name && saved.bank_iban
+      ? { bank_name: saved.bank_name, bank_account_name: saved.bank_account_name, bank_iban: saved.bank_iban } : null;
+  };
+
+  /** Checks a transfer receipt sent as a data URL and keeps it privately; returns its /media path. */
+  async function saveTransferReceipt(dataUrl) {
+    const parsed = typeof dataUrl === 'string' ? dataUrl.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/) : null;
+    httpErrorIf(!parsed, 400, 'يجب إرفاق صورة إيصال التحويل بصيغة JPEG أو PNG أو WebP.', 'receipt_required');
+    const content = Buffer.from(parsed[2], 'base64');
+    httpErrorIf(!content.length || content.length > MAX_RECEIPT_BYTES, 400, 'صورة الإيصال غير صالحة أو تتجاوز ١٠ ميغابايت.', 'invalid_receipt');
+    const signatures = {
+      jpeg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
+      png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+      webp: content.toString('ascii', 0, 4) === 'RIFF' && content.toString('ascii', 8, 12) === 'WEBP',
+    };
+    httpErrorIf(!signatures[parsed[1]], 400, 'محتوى صورة الإيصال لا يطابق نوع الملف.', 'invalid_receipt');
+    const receiptPath = `/media/${randomBytes(20).toString('hex')}.${{ jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]]}`;
+    await mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(uploadsDirectory, receiptPath.slice('/media/'.length)), content, { flag: 'wx', mode: 0o600 });
+    return receiptPath;
+  }
+  const noTransferAccount = 'لم تضف الإدارة حساب التحويل بعد. ادفع بالبطاقة أو تواصل معنا.';
+
   /** Marks an awaiting booking as paid and tells everyone involved. Call inside a transaction. */
   function confirmVenuePayment(bookingId, { reference, paymentMethod, providerName, actorId = null }) {
     const timestamp = getNow().toISOString();
@@ -2541,7 +2563,7 @@ export async function createRiwaqApp({
     requireRole(user, ['customer']);
     httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
     const currentTime = getNow();
-    httpErrorIf(booking.status !== 'confirmed' || booking.payment_status !== 'paid' || booking.payment_method === 'bank_transfer',
+    httpErrorIf(booking.status !== 'confirmed' || booking.payment_status !== 'paid' || (booking.payment_method === 'bank_transfer' && booking.transfer_to !== 'platform'),
       409, 'الاعتراض متاح للحجوزات المؤكدة والمدفوعة عبر المنصة.', 'dispute_not_allowed');
     httpErrorIf(booking.dispute_status, 409, 'سبق تسجيل اعتراض على هذا الحجز.', 'duplicate_dispute');
     httpErrorIf(localDateTime(timeZone, currentTime) < `${booking.date}T${booking.start}:00`, 409, 'يمكن الاعتراض بعد بدء المناسبة.', 'dispute_too_early');
@@ -3333,7 +3355,7 @@ export async function createRiwaqApp({
           (SELECT COUNT(*) FROM bookings b WHERE b.payment_status='paid' AND b.payment_method<>'bank_transfer'
             AND NOT EXISTS (SELECT 1 FROM thawani_sessions s WHERE s.booking_id=b.id AND s.live=1 AND s.status='paid')
             AND NOT EXISTS (SELECT 1 FROM ompay_transactions t WHERE t.booking_id=b.id AND t.live=1 AND t.status='paid'))
-          + (SELECT COUNT(*) FROM service_bookings b WHERE b.payment_status='paid'
+          + (SELECT COUNT(*) FROM service_bookings b WHERE b.payment_status='paid' AND b.payment_method<>'bank_transfer'
             AND NOT EXISTS (SELECT 1 FROM thawani_sessions s WHERE s.booking_id=b.id AND s.live=1 AND s.status='paid')
             AND NOT EXISTS (SELECT 1 FROM ompay_transactions t WHERE t.booking_id=b.id AND t.live=1 AND t.status='paid')) AS n`).get().n,
       });
@@ -3691,6 +3713,7 @@ export async function createRiwaqApp({
         waitlist: user.role === 'customer' && !user.is_guest ? waitlist.listFor(user.id) : undefined,
         chat: user.is_guest ? undefined : conversations.summaryFor(user),
         familyShare: user.role === 'customer' && !user.is_guest ? family.forCustomer(user.id, publicOrigin(req.headers.host)) : undefined,
+        transferAccount: user.role === 'customer' ? platformTransferAccount() : undefined,
         pendingVideos: user.role === 'admin' ? videos.pending() : undefined,
         whatsapp: user.role === 'admin' ? whatsapp.status() : undefined,
         testData: user.role === 'admin' ? testData.status() : undefined,
@@ -3734,11 +3757,11 @@ export async function createRiwaqApp({
     const customerEventMatch = pathname.match(/^\/api\/customer\/events\/([A-Za-z0-9_-]+)$/);
     if (method === 'GET' && customerEventMatch) {
       requireRole(user, ['customer']);
-      const booking = db.prepare(`SELECT b.id,b.customer_id,b.venue_id,b.date,b.start,b.end,b.status,b.payment_status,
+      const booking = db.prepare(`SELECT b.id,b.customer_id,b.venue_id,b.date,b.start,b.end,b.status,b.payment_status,b.payment_review_status,
         b.total,b.currency,b.created_at,b.guests,v.name AS venue FROM bookings b JOIN venues v ON v.id=b.venue_id
         WHERE b.id=? AND b.customer_id=?`).get(customerEventMatch[1], user.id);
       httpErrorIf(!booking, 404, 'حجز القاعة غير موجود.', 'not_found');
-      const services = db.prepare(`SELECT b.id,b.service_name,b.date,b.start,b.end,b.price,b.status,b.payment_status,
+      const services = db.prepare(`SELECT b.id,b.service_name,b.date,b.start,b.end,b.price,b.status,b.payment_status,b.payment_review_status,
         b.cancellation_policy,b.cancellation_days,p.name AS provider_name FROM service_bookings b JOIN users p ON p.id=b.provider_id
         WHERE b.venue_booking_id=? AND b.customer_id=? ORDER BY b.created_at DESC,b.id DESC`)
         .all(booking.id, user.id);
@@ -4335,6 +4358,24 @@ export async function createRiwaqApp({
         const granted = booking.status === 'confirmed' && booking.refund_status === 'due';
         const paid = cards.paidSession(id);
         if (paid) return jsonResponse(res, 200, await cards.refund(paid.session_id, { ...(granted ? { amount: booking.refund_amount } : {}), reason, actorId: user.id, reference: body.reference }));
+        if (booking.transfer_to === 'platform') {
+          // Paid into the platform's account: the admin sends it back by transfer and records its reference.
+          const reference = validateText(body.reference, 'مرجع التحويل', { min: 2, max: 100 });
+          const amount = booking.refund_status === 'due' ? Number(booking.refund_amount) : Number(booking.price);
+          dbTransaction(db, () => {
+            if (granted || booking.status === 'cancelled') {
+              db.prepare("UPDATE service_bookings SET refund_status='recorded',refund_reference=?,updated_at=? WHERE id=?").run(reference, getNow().toISOString(), id);
+            } else {
+              db.prepare(`UPDATE service_bookings SET status='cancelled',payment_status='refunded',refund_amount=price,refund_status='recorded',refund_reference=?,
+                dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,cancellation_reason=?,updated_at=? WHERE id=?`)
+                .run(reference, reason, getNow().toISOString(), id);
+              createNotification(db, booking.provider_id, 'ألغت الإدارة حجز خدمة', `${booking.service_name} · ${booking.date} · ${reason}`, '', { email: true, whatsapp: true });
+            }
+            createNotification(db, booking.customer_id, 'حوّلنا المبلغ المسترد إلى حسابك البنكي', `${booking.service_name} · ${amount} OMR · المرجع ${reference}`, 'notify_customer_status', { email: true, whatsapp: true });
+            saveAudit(db, user.id, `استرداد حجز الخدمة ${id} بتحويل بنكي: ${amount} OMR · ${reference}`);
+          });
+          return jsonResponse(res, 200, { status: 'recorded' });
+        }
         if (granted) {
           db.prepare("UPDATE service_bookings SET refund_status='recorded',updated_at=? WHERE id=?").run(getNow().toISOString(), id);
           createNotification(db, booking.customer_id, 'سُجل إرجاع تجريبي', `${booking.service_name} · ${booking.refund_amount} OMR · لا تحويل حقيقي`, 'notify_customer_status');
@@ -4353,15 +4394,38 @@ export async function createRiwaqApp({
       httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
       if (action === 'thawani-verify') return jsonResponse(res, 200, { paid: await cards.verify('service', id) });
       httpErrorIf(!settings[thawaniSetting], 409, 'الدفع بالبطاقة غير مفعّل.', 'thawani_disabled');
-      httpErrorIf(booking.status !== 'awaiting_payment' || `${booking.date}T${booking.start}:00` <= localDateTime('Asia/Muscat', getNow()),
-        409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
+      httpErrorIf(booking.status !== 'awaiting_payment' || booking.payment_review_status === 'pending_review'
+        || `${booking.date}T${booking.start}:00` <= localDateTime('Asia/Muscat', getNow()),
+      409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
       return jsonResponse(res, 200, await cards.start({ kind: 'service', id, total: booking.price, currency: 'OMR', customer: customerContact(user.id) }, publicOrigin(req.headers.host)));
     }
 
-    const serviceBookingMatch = pathname.match(/^\/api\/service-bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|cancel|review|dispute|resolve-dispute)$/);
+    const serviceBookingMatch = pathname.match(/^\/api\/service-bookings\/([A-Za-z0-9_-]+)\/(approve|reject|pay|cancel|review|dispute|resolve-dispute|verify-payment|reject-payment)$/);
     if (method === 'POST' && serviceBookingMatch) {
       const [, id, action] = serviceBookingMatch;
-      const body = await readJson(req);
+      // A bank transfer carries its receipt picture in the body, as base64 (a third larger than the file).
+      const body = await readJson(req, action === 'pay' ? Math.ceil(MAX_RECEIPT_BYTES * 1.4) + 32 * 1024 : MAX_JSON_BYTES);
+      if (action === 'pay' && body.payment_method === 'bank_transfer') {
+        requireRole(user, ['customer']);
+        const before = db.prepare('SELECT * FROM service_bookings WHERE id=?').get(id);
+        httpErrorIf(!before, 404, 'حجز الخدمة غير موجود.', 'not_found');
+        httpErrorIf(before.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
+        const payable = (row) => row.status === 'awaiting_payment' && row.payment_status === 'unpaid' && row.payment_review_status !== 'pending_review'
+          && `${row.date}T${row.start}:00` > localDateTime('Asia/Muscat', getNow());
+        httpErrorIf(!payable(before), 409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
+        httpErrorIf(!platformTransferAccount(), 409, noTransferAccount, 'bank_details_missing');
+        const receiptPath = await saveTransferReceipt(body.receipt_data_url);
+        dbTransaction(db, () => {
+          const current = db.prepare('SELECT * FROM service_bookings WHERE id=?').get(id);
+          httpErrorIf(!payable(current), 409, 'لا يمكن دفع هذا الحجز الآن.', 'invalid_booking_state');
+          db.prepare(`UPDATE service_bookings SET payment_method='bank_transfer',payment_receipt=?,payment_review_status='pending_review',payment_review_reason='',
+            transfer_to='platform',updated_at=? WHERE id=?`).run(receiptPath, getNow().toISOString(), id);
+          db.prepare('INSERT OR IGNORE INTO booking_receipts(path,booking_id,created_at) VALUES(?,?,?)').run(receiptPath, id, getNow().toISOString());
+          notifyAdmins(db, 'إيصال تحويل ينتظر المراجعة', `${current.service_name} · ${id} · ${current.price} OMR`, '', { email: true });
+          saveAudit(db, user.id, `رفع إيصال تحويل لحجز الخدمة ${id}`);
+        });
+        return jsonResponse(res, 200, { ok: true });
+      }
       dbTransaction(db, () => {
         const booking = db.prepare('SELECT * FROM service_bookings WHERE id=?').get(id);
         httpErrorIf(!booking, 404, 'حجز الخدمة غير موجود.', 'not_found');
@@ -4375,9 +4439,23 @@ export async function createRiwaqApp({
             .run(action === 'approve' ? 'awaiting_payment' : 'rejected', action === 'approve' ? lifecycle.paymentDeadline() : '', getNow().toISOString(), id);
           createNotification(db, booking.customer_id, action === 'approve' ? 'قُبل طلب الخدمة' : 'رُفض طلب الخدمة',
             action === 'approve' ? `${booking.service_name} · أتمم الدفع خلال ${settings.payment_hours} ساعة` : booking.service_name, 'notify_customer_status', { email: true, whatsapp: true });
+        } else if (action === 'verify-payment' || action === 'reject-payment') {
+          requireRole(user, ['admin']);
+          httpErrorIf(booking.payment_method !== 'bank_transfer' || booking.payment_review_status !== 'pending_review' || booking.status !== 'awaiting_payment',
+            409, 'لا يوجد إيصال تحويل ينتظر المراجعة.', 'receipt_not_pending');
+          if (action === 'verify-payment') {
+            confirmServicePayment(id, `${livePayments ? 'BT' : 'TST'}-${randomBytes(6).toString('hex').toUpperCase()}`, user.id);
+            db.prepare("UPDATE service_bookings SET payment_review_status='approved',payment_review_reason='' WHERE id=?").run(id);
+          } else {
+            const reason = validateText(body.reason, 'سبب رفض الإيصال', { min: 5, max: 500 });
+            db.prepare(`UPDATE service_bookings SET payment_review_status='rejected',payment_review_reason=?,deadline=?,updated_at=? WHERE id=?`)
+              .run(reason, lifecycle.paymentDeadline(), getNow().toISOString(), id);
+            createNotification(db, booking.customer_id, 'يرجى إعادة رفع إيصال التحويل', `${booking.service_name} · ${reason} · المهلة ${settings.payment_hours} ساعة`, 'notify_customer_status', { email: true, whatsapp: true });
+          }
         } else if (action === 'pay') {
           requireRole(user, ['customer']);
           httpErrorIf(booking.customer_id !== user.id, 403, 'هذا الحجز لا يخصك.', 'forbidden');
+          httpErrorIf(booking.payment_review_status === 'pending_review', 409, 'إيصال التحويل قيد مراجعة الإدارة.', 'receipt_pending');
           httpErrorIf(livePayments || settings[thawaniSetting], 409, 'الدفع بالبطاقة يتم عبر صفحة الدفع الآمنة. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
           httpErrorIf(!(payment instanceof TestPaymentProvider), 409, 'الدفع التجريبي غير متاح.', 'simulation_only');
           httpErrorIf(booking.status !== 'awaiting_payment' || `${booking.date}T${booking.start}:00` <= localNow,
@@ -4393,11 +4471,12 @@ export async function createRiwaqApp({
             || `${booking.date}T${booking.start}:00` <= localNow,
           409, 'لا يمكن إلغاء هذا الحجز الآن.', 'invalid_booking_state');
           httpErrorIf(cards.refundInProgress(id), 409, 'يجري إرجاع مبلغ هذا الحجز عبر بوابة الدفع.', 'refund_in_progress');
+          httpErrorIf(booking.payment_review_status === 'pending_review', 409, 'إيصال تحويلك قيد مراجعة الإدارة؛ يمكنك الإلغاء بعد قرارها.', 'receipt_pending');
           const days = (Date.parse(`${booking.date}T00:00:00Z`) - Date.parse(`${localNow.slice(0, 10)}T00:00:00Z`)) / 86400000;
           const refund = booking.payment_status === 'paid' && booking.cancellation_policy === 'deadline' && days >= booking.cancellation_days
             ? booking.price : 0;
           // Money collected by Thawani stays "paid" until an administrator returns it.
-          const due = Boolean(refund && cards.paidSession(id));
+          const due = Boolean(refund && (cards.paidSession(id) || booking.transfer_to === 'platform'));
           db.prepare("UPDATE service_bookings SET status='cancelled',payment_status=?,refund_amount=?,refund_status=?,updated_at=? WHERE id=?")
             .run(refund && !due ? 'refunded' : booking.payment_status, refund, due ? 'due' : '', getNow().toISOString(), id);
           if (due) {
@@ -4963,7 +5042,7 @@ export async function createRiwaqApp({
       httpErrorIf(!['all', 'action_required', 'pending', 'awaiting_payment', 'confirmed', 'rejected', 'cancelled'].includes(status),
         400, 'حالة الحجز غير صالحة.', 'invalid_status');
       httpErrorIf(!/^[1-9]\d{0,5}$/.test(pageText), 400, 'رقم الصفحة غير صالح.', 'invalid_page');
-      const actionRequired = "(b.status='pending' OR (b.payment_method='bank_transfer' AND b.payment_review_status='pending_review') OR (b.status='confirmed' AND b.reschedule_status='pending'))";
+      const actionRequired = "(b.status='pending' OR (b.payment_method='bank_transfer' AND b.payment_review_status='pending_review' AND b.transfer_to<>'platform') OR (b.status='confirmed' AND b.reschedule_status='pending'))";
       const where = ['v.owner_id=?'];
       const args = [user.id];
       if (status === 'action_required') where.push(actionRequired);
@@ -6013,6 +6092,8 @@ export async function createRiwaqApp({
         const paidOnline = cards.paidSession(booking.id);
         // A gateway refunds a payment once; anything granted after that is returned by hand and recorded with its reference.
         const returnedBefore = Boolean(paidOnline) && cards.refundOf(paidOnline.session_id) === 'done';
+        // A transfer to the platform's account is returned by a real transfer too.
+        const byHand = returnedBefore || booking.transfer_to === 'platform';
         if (paidOnline && !returnedBefore) {
           const current = db.prepare('SELECT refund_status,refund_due FROM bookings WHERE id=?').get(booking.id);
           httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر الإرجاع.', 'invalid_refund_state');
@@ -6025,10 +6106,10 @@ export async function createRiwaqApp({
           httpErrorIf(current.refund_status !== 'due' || current.refund_due <= 0, 409, 'لا يوجد مبلغ ينتظر تسجيل الإرجاع.', 'invalid_refund_state');
           const reference = validateText(body.reference, 'مرجع التسجيل', { min: 2, max: 100 });
           db.prepare("UPDATE bookings SET refund_status='recorded',refund_reference=?,updated_at=? WHERE id=?").run(reference, getNow().toISOString(), current.id);
-          createNotification(db, current.customer_id, returnedBefore ? 'أُعيد لك مبلغ إضافي' : 'سُجل إرجاع تجريبي',
-            `${current.id} · ${current.refund_due} ${current.currency} · ${returnedBefore ? `المرجع ${reference}` : 'لا تحويل حقيقي'}`, 'notify_customer_status',
-          returnedBefore ? { email: true, whatsapp: true } : {});
-          saveAudit(db, user.id, `${returnedBefore ? 'تسجيل إرجاع يدوي' : 'تسجيل إرجاع تجريبي'} ${current.id}: ${current.refund_due} ${current.currency} · ${reference}`);
+          createNotification(db, current.customer_id, returnedBefore ? 'أُعيد لك مبلغ إضافي' : byHand ? 'حوّلنا المبلغ المسترد إلى حسابك البنكي' : 'سُجل إرجاع تجريبي',
+            `${current.id} · ${current.refund_due} ${current.currency} · ${byHand ? `المرجع ${reference}` : 'لا تحويل حقيقي'}`, 'notify_customer_status',
+          byHand ? { email: true, whatsapp: true } : {});
+          saveAudit(db, user.id, `${byHand ? 'تسجيل إرجاع يدوي' : 'تسجيل إرجاع تجريبي'} ${current.id}: ${current.refund_due} ${current.currency} · ${reference}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
         });
         return jsonResponse(res, 200, { booking: formatBooking(result, true) });
@@ -6060,6 +6141,7 @@ export async function createRiwaqApp({
       if (action === 'verify-payment') {
         requireRole(user, ['admin', 'owner']);
         assertVenueAccess(user, { id: booking.venue_id, owner_id: booking.owner_id });
+        httpErrorIf(user.role === 'owner' && booking.transfer_to === 'platform', 403, 'تراجع الإدارة إيصالات التحويل إلى حساب المنصة.', 'forbidden');
         httpErrorIf(booking.payment_method !== 'bank_transfer' || booking.payment_review_status !== 'pending_review' || !booking.payment_receipt,
           409, 'لا يوجد إيصال تحويل ينتظر المراجعة.', 'receipt_not_pending');
         const verified = dbTransaction(db, () => {
@@ -6069,6 +6151,9 @@ export async function createRiwaqApp({
           db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), booking.id, 'bank_transfer', 'paid', Number(booking.total), booking.currency, reference, getNow().toISOString(), getNow().toISOString());
           createNotification(db, booking.customer_id, 'تم قبول إيصال التحويل', `${booking.venue} · ${booking.date} · تأكد الحجز`, 'notify_customer_status', { email: true });
+          if (booking.transfer_to === 'platform' && booking.owner_id) {
+            createNotification(db, booking.owner_id, 'تأكد حجز مدفوع بتحويل', `${booking.id} · ${booking.venue} · ${booking.date} · يُضاف صافيه إلى مستحقاتك`, 'notify_owner_booking', { email: true, whatsapp: true });
+          }
           saveAudit(db, user.id, `قبول إيصال تحويل للحجز ${booking.id}`);
           return db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
         });
@@ -6077,6 +6162,7 @@ export async function createRiwaqApp({
       if (action === 'reject-payment') {
         requireRole(user, ['admin', 'owner']);
         assertVenueAccess(user, { id: booking.venue_id, owner_id: booking.owner_id });
+        httpErrorIf(user.role === 'owner' && booking.transfer_to === 'platform', 403, 'تراجع الإدارة إيصالات التحويل إلى حساب المنصة.', 'forbidden');
         httpErrorIf(booking.payment_method !== 'bank_transfer' || booking.payment_review_status !== 'pending_review',
           409, 'لا يوجد إيصال تحويل ينتظر المراجعة.', 'receipt_not_pending');
         const body = await readJson(req);
@@ -6099,6 +6185,22 @@ export async function createRiwaqApp({
         httpErrorIf(current.refund_status, 409, 'لهذا الحجز مبلغ إرجاع مقرر أو مسجل مسبقًا.', 'refund_not_allowed');
         const reason = validateText(body.reason, 'سبب الاسترداد', { min: 5, max: 500 });
         if (paidOnline) return jsonResponse(res, 200, await cards.refund(paidOnline.session_id, { reason, actorId: user.id, reference: body.reference }));
+        if (booking.transfer_to === 'platform') {
+          // Paid into the platform's account: the admin sends it back by transfer and records its reference.
+          const reference = validateText(body.reference, 'مرجع التحويل', { min: 2, max: 100 });
+          const refunded = dbTransaction(db, () => {
+            const changed = db.prepare(`UPDATE bookings SET payment_status='refunded',status='cancelled',refund_status='recorded',refund_reference=?,
+              dispute_status=CASE WHEN dispute_status='open' THEN 'resolved' ELSE dispute_status END,cancellation_reason=?,updated_at=?
+              WHERE id=? AND payment_status='paid' AND refund_status=''`).run(reference, reason, getNow().toISOString(), booking.id);
+            httpErrorIf(!changed.changes, 409, 'تغيرت حالة الحجز؛ حدّث الصفحة.', 'invalid_booking_state');
+            db.prepare(`UPDATE payment_attempts SET status='refunded',updated_at=? WHERE booking_id=?`).run(getNow().toISOString(), booking.id);
+            createNotification(db, booking.customer_id, 'حوّلنا المبلغ المسترد إلى حسابك البنكي', `${booking.id} · ${booking.total} ${booking.currency} · المرجع ${reference}`, 'notify_customer_status', { email: true, whatsapp: true });
+            if (booking.owner_id) createNotification(db, booking.owner_id, 'ألغت الإدارة حجزًا', `${booking.id} · ${booking.venue} · ${booking.date} · ${reason}`, 'notify_owner_booking', { email: true, whatsapp: true });
+            saveAudit(db, user.id, `استرداد الحجز ${booking.id} بتحويل بنكي: ${reason} · ${reference}`);
+            return db.prepare('SELECT * FROM bookings WHERE id=?').get(booking.id);
+          });
+          return jsonResponse(res, 200, { booking: formatBooking(refunded) });
+        }
         if (typeof payment.refund === 'function') {
           await payment.refund({
             bookingId: booking.id,
@@ -6138,25 +6240,11 @@ export async function createRiwaqApp({
         httpErrorIf((livePayments || settings[thawaniSetting]) && paymentMethod !== 'bank_transfer', 409, 'الدفع بالبطاقة يتم عبر صفحة الدفع الآمنة. حدّث الصفحة وحاول مجددًا.', 'use_thawani');
         const currentBeforePayment = db.prepare(`SELECT * FROM bookings WHERE id=?`).get(booking.id);
         httpErrorIf(currentBeforePayment.status !== 'awaiting_payment' || currentBeforePayment.payment_status !== 'unpaid', 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
+        httpErrorIf(currentBeforePayment.payment_review_status === 'pending_review', 409, 'إيصال التحويل قيد مراجعة الإدارة.', 'receipt_pending');
         let receiptPath = '';
         if (paymentMethod === 'bank_transfer') {
-          httpErrorIf(!booking.bank_name || !booking.bank_account_name || !booking.bank_iban, 409, 'لم تضيف القاعة بيانات حساب بنكي للتحويل.', 'bank_details_missing');
-          const parsed = typeof body.receipt_data_url === 'string'
-            ? body.receipt_data_url.match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
-            : null;
-          httpErrorIf(!parsed, 400, 'يجب إرفاق صورة إيصال التحويل بصيغة JPEG أو PNG أو WebP.', 'receipt_required');
-          const content = Buffer.from(parsed[2], 'base64');
-          httpErrorIf(!content.length || content.length > MAX_RECEIPT_BYTES, 400, 'صورة الإيصال غير صالحة أو تتجاوز ١٠ ميغابايت.', 'invalid_receipt');
-          const signatures = {
-            jpeg: content[0] === 0xff && content[1] === 0xd8 && content[2] === 0xff,
-            png: content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
-            webp: content.toString('ascii', 0, 4) === 'RIFF' && content.toString('ascii', 8, 12) === 'WEBP',
-          };
-          httpErrorIf(!signatures[parsed[1]], 400, 'محتوى صورة الإيصال لا يطابق نوع الملف.', 'invalid_receipt');
-          const extension = { jpeg: 'jpg', png: 'png', webp: 'webp' }[parsed[1]];
-          receiptPath = `/media/${randomBytes(20).toString('hex')}.${extension}`;
-          await mkdir(uploadsDirectory, { recursive: true, mode: 0o700 });
-          await writeFile(path.join(uploadsDirectory, receiptPath.slice('/media/'.length)), content, { flag: 'wx', mode: 0o600 });
+          httpErrorIf(!platformTransferAccount(), 409, noTransferAccount, 'bank_details_missing');
+          receiptPath = await saveTransferReceipt(body.receipt_data_url);
         }
         let result = null;
         if (paymentMethod !== 'bank_transfer') {
@@ -6175,14 +6263,12 @@ export async function createRiwaqApp({
           const current = db.prepare(`SELECT * FROM bookings WHERE id=?`).get(booking.id);
           httpErrorIf(current.status !== 'awaiting_payment' || current.payment_status !== 'unpaid', 409, 'الحجز لم يصل إلى مرحلة الدفع أو سبق دفعه.', 'invalid_booking_state');
           if (paymentMethod === 'bank_transfer') {
-            db.prepare(`UPDATE bookings SET payment_method=?,payment_receipt=?,payment_review_status='pending_review',payment_review_reason='',provider_reference='',updated_at=? WHERE id=?`)
-              .run(paymentMethod, receiptPath, getNow().toISOString(), current.id);
+            db.prepare(`UPDATE bookings SET payment_method=?,payment_receipt=?,payment_review_status='pending_review',payment_review_reason='',provider_reference='',
+              transfer_to='platform',updated_at=? WHERE id=?`).run(paymentMethod, receiptPath, getNow().toISOString(), current.id);
             db.prepare('INSERT OR IGNORE INTO booking_receipts(path,booking_id,created_at) VALUES(?,?,?)').run(receiptPath, current.id, getNow().toISOString());
             db.prepare(`INSERT INTO payment_attempts(id,booking_id,provider,status,amount,currency,provider_reference,created_at,updated_at)
               VALUES(?,?,?,?,?,?,?,?,?)`).run(slugId('PAY'), current.id, 'bank_transfer', 'pending', Number(current.total), current.currency, '', getNow().toISOString(), getNow().toISOString());
-            const owner = db.prepare('SELECT owner_id FROM venues WHERE id=?').get(current.venue_id);
-            if (owner?.owner_id) createNotification(db, owner.owner_id, 'وصل إيصال تحويل وينتظر المراجعة', `${booking.venue} · ${current.id}`, 'notify_owner_booking', { email: true, whatsapp: true });
-            notifyAdmins(db, 'إيصال تحويل ينتظر المراجعة', `${booking.venue} · ${current.id}`, '', { email: !owner?.owner_id });
+            notifyAdmins(db, 'إيصال تحويل ينتظر المراجعة', `${booking.venue} · ${current.id} · ${current.total} ${current.currency}`, '', { email: true });
             saveAudit(db, user.id, `رفع إيصال تحويل للحجز ${current.id}`);
             return db.prepare('SELECT * FROM bookings WHERE id=?').get(current.id);
           }
@@ -6226,6 +6312,7 @@ export async function createRiwaqApp({
           return jsonResponse(res, 200, { ok: true, refund_due: refundDue });
         }
         httpErrorIf(!['pending', 'awaiting_payment'].includes(booking.status) || booking.payment_status === 'paid', 409, 'يتطلب إلغاء هذا الحجز مراجعة الإدارة وسياسة الاسترداد.', 'cancellation_review_required');
+        httpErrorIf(booking.payment_review_status === 'pending_review', 409, 'إيصال تحويلك قيد مراجعة الإدارة؛ يمكنك الإلغاء بعد قرارها.', 'receipt_pending');
         db.prepare(`UPDATE bookings SET status='cancelled',cancellation_reason='إلغاء بطلب العميل',updated_at=? WHERE id=?`).run(getNow().toISOString(), booking.id);
         if (booking.owner_id) createNotification(db, booking.owner_id, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue} · ${booking.date}`, 'notify_owner_booking', { email: true, whatsapp: true });
         notifyAdmins(db, 'طلب العميل إلغاء حجز', `${booking.id} · ${booking.venue}`);
@@ -6461,8 +6548,9 @@ export async function createRiwaqApp({
           : db.prepare("SELECT venue_id FROM venue_media WHERE path=? AND kind='attachment' LIMIT 1").get(url.pathname);
         const receiptOwner = draftUpload || licence ? null : packages.receiptOwner(url.pathname);
         const bookingReceipt = draftUpload || licence || receiptOwner ? null
-          : db.prepare(`SELECT b.customer_id,v.owner_id FROM booking_receipts r JOIN bookings b ON b.id=r.booking_id
-            JOIN venues v ON v.id=b.venue_id WHERE r.path=?`).get(url.pathname);
+          : db.prepare(`SELECT b.customer_id,CASE WHEN b.transfer_to='platform' THEN NULL ELSE v.owner_id END AS owner_id FROM booking_receipts r
+            JOIN bookings b ON b.id=r.booking_id JOIN venues v ON v.id=b.venue_id WHERE r.path=?`).get(url.pathname)
+            || db.prepare(`SELECT b.customer_id,NULL AS owner_id FROM booking_receipts r JOIN service_bookings b ON b.id=r.booking_id WHERE r.path=?`).get(url.pathname);
         const privateFile = Boolean(draftUpload || licence || receiptOwner || bookingReceipt);
         if (privateFile) {
           let authorized = false;
@@ -6473,7 +6561,7 @@ export async function createRiwaqApp({
               const current = receiptOwner || bookingReceipt ? null : findVenue(db, (draftUpload || licence).venue_id);
               const owner = viewer.role === 'owner' && current?.owner_id === viewer.id;
               const receiptViewer = bookingReceipt && (viewer.id === bookingReceipt.customer_id
-                || (viewer.role === 'owner' && viewer.id === bookingReceipt.owner_id));
+                || (viewer.role === 'owner' && bookingReceipt.owner_id && viewer.id === bookingReceipt.owner_id));
               if (viewer.role === 'admin' || (receiptOwner && viewer.id === receiptOwner) || receiptViewer
                 || (owner && (!draftUpload || viewer.id === draftUpload.owner_id))) {
                 authorized = true;

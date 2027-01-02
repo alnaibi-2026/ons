@@ -193,6 +193,7 @@ test('invitations: guests answer from a link, show a code, and are checked in at
   const html = await page.text();
   assert.equal(page.status, 200);
   assert.match(html, /حفل زفاف &lt;أحمد&gt;/);
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin', 'browsers post the answer form with its real origin, not null');
   assert.match(html, /دعوة خاصة إلى سالم/);
   assert.doesNotMatch(html, /<img src="data:image\/png/, 'no code before the guest answers');
   const answer = await fetch(`${f.baseUrl}/invite/${guest.token}`, {

@@ -71,7 +71,8 @@ export function createBookingLifecycle({
         .filter((row) => passed(row) && !paymentsInProgress.has(row.id) && !isHeld(row.id)),
       services: db.prepare(`SELECT id,status,date,start,deadline,customer_id,provider_id,service_name AS name,
         'Asia/Muscat' AS time_zone FROM service_bookings
-        WHERE status IN ('pending','awaiting_payment') AND deadline<>'' AND payment_status='unpaid'`).all()
+        WHERE status IN ('pending','awaiting_payment') AND deadline<>'' AND payment_status='unpaid'
+          AND payment_review_status<>'pending_review'`).all()
         .filter((row) => passed(row) && !isHeld(row.id)),
     };
   }

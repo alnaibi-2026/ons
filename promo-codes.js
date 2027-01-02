@@ -62,22 +62,28 @@ export function ensurePromoSchema(db) {
  * The discount a code gives on a rental price before tax. taxRate and commissionRate are percentages.
  * Returns { discount, platformDiscount, total } or { error }.
  */
+// Platform codes are paid from the platform's commission, so they cannot give more than the commission on a booking.
+export const PLATFORM_NOT_HERE = 'هذا الكود من عروض منصة أنس، ولا يشمل هذه القاعة: خصومات المنصة تُدفع من عمولتها، ولا عمولة لها على حجوزات هذه القاعة.';
+export const PLATFORM_CAPPED = 'خُفّض الخصم إلى الحد المتاح: خصومات منصة أنس تُدفع من عمولتها على الحجز، ولا تتجاوزها.';
+
 export function discountFor(promo, { price, taxRate, commissionRate }) {
   const rental = Number(price);
   const fullTotal = round2(rental + round2(rental * taxRate / 100));
   let discount = promo.kind === 'percent' ? rental * promo.value / 100 : Number(promo.value);
   if (promo.kind === 'percent' && promo.max_discount > 0) discount = Math.min(discount, promo.max_discount);
   discount = Math.min(discount, rental - 1);
+  if (!(floor2(discount) > 0)) return { error: 'سعر هذا الحجز لا يسمح بخصم.' };
+  const wanted = floor2(discount);
   if (promo.funded_by === 'platform') {
     // The total falls by the discount plus its tax; that fall must fit in the commission on the full total.
     const room = (fullTotal * commissionRate / 100) / (1 + taxRate / 100);
     discount = Math.min(discount, room);
   }
   discount = floor2(discount);
-  if (!(discount > 0)) return { error: 'لا يمكن تطبيق هذا الكود على هذا الحجز.' };
+  if (!(discount > 0)) return { error: PLATFORM_NOT_HERE };
   const discounted = round2(rental - discount);
   const total = round2(discounted + round2(discounted * taxRate / 100));
-  return { discount, platformDiscount: promo.funded_by === 'platform' ? round2(fullTotal - total) : 0, total };
+  return { discount, platformDiscount: promo.funded_by === 'platform' ? round2(fullTotal - total) : 0, total, capped: discount < wanted };
 }
 
 export function createPromoCodes({ db, getNow, transaction, notify, audit, HttpError, todayFor }) {
@@ -229,7 +235,7 @@ export function createPromoCodes({ db, getNow, transaction, notify, audit, HttpE
       const price = Number(body.price);
       failIf(!(price > 0), 400, 'اختر الباقة والتاريخ أولًا.', 'invalid_price');
       const result = apply({ code: body.code, user, venue, price, taxRate: Number(market?.tax || 0), date: body.date });
-      return { status: 200, body: { code: result.promo.code, discount: result.discount, total: result.total, funded_by: result.promo.funded_by, label: result.promo.label } };
+      return { status: 200, body: { code: result.promo.code, discount: result.discount, total: result.total, funded_by: result.promo.funded_by, label: result.promo.label, note: result.capped ? PLATFORM_CAPPED : '' } };
     }
 
     if (pathname === '/api/account/referral' && method === 'GET') {

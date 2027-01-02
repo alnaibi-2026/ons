@@ -3382,7 +3382,13 @@ test('booking availability, approval, and payment are enforced transactionally b
   assert.equal(approved.status, 200);
   assert.equal(approved.body.booking.status, 'awaiting_payment');
   const awaitingPaymentVenue = (await customer.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
-  assert.equal(awaitingPaymentVenue.bank_iban, 'OM12TEST000000000000000002');
+  // Transfers go to the platform's account, so customers never see the venue's.
+  assert.equal(Object.hasOwn(awaitingPaymentVenue, 'bank_iban'), false);
+  assert.equal((await customer.request('/api/bootstrap')).body.transferAccount, null);
+  assert.equal((await admin.request('/api/admin/package-settings', { method: 'PUT', body: {
+    registration_fee: 0, bank_name: 'بنك مسقط', bank_account_name: 'منصة أنس', bank_iban: 'OM020000000000000000009',
+  } })).status, 200);
+  assert.equal((await customer.request('/api/bootstrap')).body.transferAccount.bank_iban, 'OM020000000000000000009');
   const strangerVenue = (await stranger.request('/api/bootstrap')).body.venues.find((venue) => venue.id === venueId);
   assert.ok(strangerVenue);
   for (const field of ['bank_name', 'bank_account_name', 'bank_iban']) assert.equal(Object.hasOwn(strangerVenue, field), false);
@@ -3412,17 +3418,20 @@ test('booking availability, approval, and payment are enforced transactionally b
   assert.equal(paid.body.booking.payment_review_status, 'pending_review');
   assert.equal(paid.body.booking.payment_method, 'bank_transfer');
   assert.match(paid.body.booking.payment_receipt, /^\/media\/[a-f0-9]{40}\.png$/);
-  // Transfer receipts open only for the customer, the venue's owner and the administrator.
+  // Transfers go to the platform's account: the receipt opens only for the customer and the administrator.
   const firstReceipt = paid.body.booking.payment_receipt;
   const receiptStatus = async (client) => (await client.download(firstReceipt)).status;
   assert.equal((await fetch(`${fixture.baseUrl}${firstReceipt}`)).status, 404);
   assert.equal(await receiptStatus(stranger), 404);
   assert.equal(await receiptStatus(customer), 200);
-  assert.equal(await receiptStatus(owner), 200);
+  assert.equal(await receiptStatus(owner), 404);
   assert.equal(await receiptStatus(admin), 200);
+  assert.equal((await owner.request('/api/bootstrap')).body.bookings[0].payment_review_status, 'pending_review');
   const receiptResponse = await customer.download(firstReceipt);
   assert.equal(receiptResponse.headers.get('cache-control'), 'private, no-store');
-  const wrongReceipt = await owner.request(`/api/bookings/${bookingId}/reject-payment`, {
+  assert.equal((await owner.request(`/api/bookings/${bookingId}/verify-payment`, { method: 'POST' })).status, 403, 'only the admin reviews receipts');
+  assert.equal((await customer.request(`/api/bookings/${bookingId}/cancel`, { method: 'POST' })).status, 409, 'no cancelling while the money is checked');
+  const wrongReceipt = await admin.request(`/api/bookings/${bookingId}/reject-payment`, {
     method: 'POST',
     body: { reason: 'المبلغ الظاهر في الإيصال لا يطابق إجمالي الحجز.' },
   });
@@ -3437,7 +3446,7 @@ test('booking availability, approval, and payment are enforced transactionally b
   });
   assert.equal(correctedReceipt.status, 200);
   assert.equal(correctedReceipt.body.booking.payment_review_status, 'pending_review');
-  const verifiedReceipt = await owner.request(`/api/bookings/${bookingId}/verify-payment`, { method: 'POST' });
+  const verifiedReceipt = await admin.request(`/api/bookings/${bookingId}/verify-payment`, { method: 'POST' });
   assert.equal(verifiedReceipt.status, 200);
   assert.equal(verifiedReceipt.body.booking.status, 'confirmed');
   assert.equal(verifiedReceipt.body.booking.payment_status, 'paid');

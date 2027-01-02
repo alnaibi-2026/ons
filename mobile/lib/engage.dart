@@ -131,15 +131,18 @@ class VenueBadges extends StatelessWidget {
 // ---------- Discount code at booking ----------
 
 class PromoResult {
-  const PromoResult(this.code, this.discount, this.label);
+  const PromoResult(this.code, this.discount, this.label, [this.note = '']);
   final String code;
   final double discount;
   final String label;
+
+  /// Why the discount is smaller than the code promises, when it is.
+  final String note;
 }
 
 Future<PromoResult> checkPromo(AppState state, String venueId, double price, String date, String code) async {
   final result = await state.api.post('/api/promo/check', {'venue_id': venueId, 'price': price, 'date': date, 'code': code.trim().toUpperCase()});
-  return PromoResult(text(result['code']), numberOf(result['discount']), text(result['label']));
+  return PromoResult(text(result['code']), numberOf(result['discount']), text(result['label']), text(result['note']));
 }
 
 // ---------- Messages ----------

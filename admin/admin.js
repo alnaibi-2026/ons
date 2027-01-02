@@ -218,7 +218,7 @@ const ENGLISH = {
   'قاعات بانتظار المراجعة': 'Venues awaiting review', 'إيصالات تحويل للمراجعة': 'Transfer receipts to review',
   'طلبات حجز بانتظار الموافقة': 'Bookings awaiting approval', 'المدينة': 'City',
   'الإجراء': 'Action', 'اعتماد': 'Approve', 'تعديل': 'Edit', 'لا توجد قاعات بانتظار المراجعة.': 'No venues awaiting review.',
-  'الحجز': 'Booking', 'العميل': 'Customer', 'فتح': 'Open', 'لا توجد إيصالات بانتظار المراجعة.': 'No transfer receipts awaiting review.',
+  'الحجز': 'Booking', 'العميل': 'Customer', 'فتح': 'Open', 'لا توجد إيصالات بانتظار المراجعة.': 'No transfer receipts awaiting review.', 'مراجعة الإيصال': 'Review receipt', 'المبلغ المطلوب': 'Amount due', 'تم قبول الإيصال وتأكد حجز الخدمة.': 'Receipt accepted; the service booking is confirmed.',
   'التاريخ': 'Date', 'لا توجد طلبات معلّقة.': 'No pending requests.',
   'مميزة': 'Featured', 'المالك': 'Owner', 'السعة': 'Capacity',
   'السعر': 'Price', 'العمولة': 'Commission', 'الحالة': 'Status', 'إيقاف': 'Deactivate',
@@ -1241,7 +1241,8 @@ function overview() {
     ['تعديلات قاعات للمراجعة', d.venues.filter((item) => item.pending_edit).length, 'venues', 'nav', 'venues', 'gold'],
     ['خدمات للمراجعة', waitingServices().length, 'providers', 'nav', 'providers', 'purple'],
     ['حجوزات مطلوبة', d.bookings.filter((item) => item.status === 'pending').length, 'bookings', 'nav', 'bookings', 'blue'],
-    ['إيصالات الدفع', d.bookings.filter((item) => item.payment_review_status === 'pending_review').length, 'payments', 'nav', 'payments', 'green'],
+    ['إيصالات الدفع', d.bookings.filter((item) => item.payment_review_status === 'pending_review').length
+      + (d.serviceBookings || []).filter((item) => item.payment_review_status === 'pending_review' && item.status === 'awaiting_payment').length, 'payments', 'nav', 'payments', 'green'],
   ].filter(([, count]) => count > 0);
   const actionCenterMarkup = actionCenter.length
     ? `<section class="panel action-center"><div class="action-center-head"><div><span class="eyebrow">مطلوب قرارك</span><h2>مركز الإجراءات اليوم</h2></div><span class="action-count">${actionCenter.reduce((sum, [, count]) => sum + count, 0)} مهمة</span></div><div class="action-card-grid">${actionCenter.map(([label, count, iconName, action, page, tone]) => `
@@ -1254,7 +1255,11 @@ function overview() {
   const reviewing = d.venues.filter((v) => v.status === 'review');
   const pendingVenueEdits = d.venues.filter((v) => v.pending_edit);
   const pendingBookings = d.bookings.filter((b) => b.status === 'pending');
-  const receipts = d.bookings.filter((b) => b.payment_review_status === 'pending_review');
+  const receipts = [
+    ...d.bookings.filter((b) => b.payment_review_status === 'pending_review').map((b) => ({ id: b.id, name: b.venue, customer: b.customer, action: 'booking' })),
+    ...(d.serviceBookings || []).filter((b) => b.payment_review_status === 'pending_review' && b.status === 'awaiting_payment')
+      .map((b) => ({ id: b.id, name: b.service_name, customer: b.customer_name, action: 'service-receipt' })),
+  ];
   const reports = state.reports || {};
   const monthly = reports.monthly || [];
   const currentMonth = monthly.at(-1) || { bookings: 0, paid: 0 };
@@ -1280,7 +1285,7 @@ function overview() {
     ${pendingVenueEdits.length ? panel('تعديلات قاعات للمراجعة', table(['القاعة', 'المدينة', 'الإجراء'], pendingVenueEdits.map((v) =>
       `<tr><td>${h(v.name)}</td><td>${h(v.city)}</td><td>${btn('مراجعة التعديلات', 'review-venue-edit', { id: v.id }, 'primary')}</td></tr>`))) : ''}
     ${receipts.length ? panel(`إيصالات تحويل للمراجعة (${receipts.length})`, table(['الحجز', 'القاعة', 'العميل', ''], receipts.map((b) =>
-      `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.customer)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`))) : ''}
+      `<tr><td>${h(b.id)}</td><td>${h(b.name)}</td><td>${h(b.customer)}</td><td>${btn('فتح', b.action, { id: b.id })}</td></tr>`))) : ''}
     ${pendingBookings.length ? panel(`طلبات حجز بانتظار الموافقة (${pendingBookings.length})`, table(['الحجز', 'القاعة', 'التاريخ', ''], pendingBookings.slice(0, 8).map((b) =>
       `<tr><td>${h(b.id)}</td><td>${h(b.venue)}</td><td>${h(b.date)}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`))) : ''}`;
 }
@@ -1411,6 +1416,22 @@ const exportStamp = (count) => `تاريخ التصدير: ${new Date().toLocale
 
 const disputeNote = (b) => (b.dispute_status === 'open' ? '<small>اعتراض عميل ينتظر قرارك</small>' : '');
 
+const serviceReceiptPending = (b) => b.payment_review_status === 'pending_review' && b.status === 'awaiting_payment';
+
+/** A service paid by transfer to the platform's account: the admin checks the receipt against the price. */
+function serviceReceiptDialog(id) {
+  const b = (state.data.serviceBookings || []).find((item) => item.id === id);
+  if (!b) return;
+  const kv = [['الخدمة', b.service_name], ['المقدم', b.provider_name], ['العميل', b.customer_name], ['التاريخ', `${b.date} (${b.start} - ${b.end})`], ['المبلغ المطلوب', money(b.price, 'OMR')]];
+  openDialog({
+    title: `إيصال حجز الخدمة ${b.id}`,
+    body: `<dl class="kv">${kv.map(([k, v]) => `<dt>${h(k)}</dt><dd>${h(v)}</dd>`).join('')}</dl>
+      ${b.payment_receipt ? `<p>إيصال التحويل:</p><img class="receipt" src="${h(b.payment_receipt)}" alt="إيصال التحويل" />` : ''}
+      <div class="actions" style="margin-top:12px">${serviceReceiptPending(b)
+    ? btn('قبول الإيصال', 'sb-verify', { id }, 'primary') + btn('رفض الإيصال', 'sb-reject-payment', { id }) : '<span class="empty">لا توجد إجراءات متاحة.</span>'}</div>`,
+  });
+}
+
 function serviceRefundAction(b) {
   if (thawaniPayment(b.id)?.refund_status === 'processing') return pill('الاسترداد قيد المعالجة', 'warn');
   const refundable = b.payment_status === 'paid' && (b.refund_status === 'due' || (b.status === 'confirmed' && !b.refund_status));
@@ -1430,8 +1451,8 @@ function bookings() {
     `<tr><td>${h(b.id)}</td><td>${h(b.venue)}<small>${h(b.customer)}${codeTag(b.customer_id, 'customer')}</small></td><td>${h(b.date)}</td><td>${money(b.total, b.currency)}</td>
      <td>${statusPill(BOOKING_STATUS, b.status)}${b.payment_review_status === 'pending_review' ? '<small>إيصال للمراجعة</small>' : ''}${disputeNote(b)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : ''}</td><td>${btn('فتح', 'booking', { id: b.id })}</td></tr>`);
   const serviceRows = serviceList.items.map((b) =>
-    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}${codeTag(b.provider_id, 'provider')}<small>${h(b.customer_name)}${codeTag(b.customer_id, 'customer')}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}${disputeNote(b)}</td>
-     <td class="actions">${serviceRefundAction(b)}</td></tr>`);
+    `<tr><td>${h(b.service_name)}</td><td>${h(b.provider_name)}${codeTag(b.provider_id, 'provider')}<small>${h(b.customer_name)}${codeTag(b.customer_id, 'customer')}</small></td><td>${h(b.date)}</td><td>${money(b.price, 'OMR')}</td><td>${statusPill(BOOKING_STATUS, b.status)}${serviceReceiptPending(b) ? '<small>إيصال للمراجعة</small>' : ''}${b.refund_status === 'due' ? '<small>بانتظار إرجاع المبلغ</small>' : b.payment_status === 'refunded' ? '<small>مُسترد</small>' : ''}${disputeNote(b)}</td>
+     <td class="actions">${serviceReceiptPending(b) ? btn('مراجعة الإيصال', 'service-receipt', { id: b.id }, 'primary') : ''}${serviceRefundAction(b)}</td></tr>`);
   return `${head('الحجوزات')}${chips([['', `الكل (${d.bookings.length})`], ...Object.entries(BOOKING_STATUS).map(([k, [label]]) => [k, `${label} (${d.bookings.filter((b) => b.status === k).length})`])], filter, 'filter-bookings')}
     ${searchBox('bookingSearch', 'البحث في الحجوزات', 'رقم الحجز أو القاعة أو العميل أو التاريخ')}
     ${total > d.bookings.length ? `<p class="list-note"><span>تعرض القائمة ويشمل البحث أحدث الحجوزات فقط:</span> <b dir="ltr">${d.bookings.length} / ${total}</b></p>` : ''}
@@ -4445,7 +4466,8 @@ const handlers = {
   'b-reject-payment': ({ id }) => askReason('رفض الإيصال', 'سبب رفض الإيصال', `/api/bookings/${id}/reject-payment`),
   'b-refund': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer', customer: b });
+    const platform = b.transfer_to === 'platform';
+    refundDialog({ title: 'استرداد الحجز', amount: b.total, currency: b.currency, path: `/api/bookings/${id}/refund`, online: thawaniPayment(id), bank: b.payment_method === 'bank_transfer' && !platform, transfer: platform, customer: b });
   },
   'b-return-due': ({ id }) => {
     const b = state.data.bookings.find((item) => item.id === id);
@@ -4454,8 +4476,11 @@ const handlers = {
   },
   'service-refund': ({ id }) => {
     const b = state.data.serviceBookings.find((item) => item.id === id);
-    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.status === 'confirmed' && b.refund_status === 'due' ? b.refund_amount : b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id), customer: b });
+    refundDialog({ title: 'استرداد حجز الخدمة', amount: b.refund_status === 'due' ? b.refund_amount : b.price, path: `/api/service-bookings/${id}/refund`, online: thawaniPayment(id), transfer: b.transfer_to === 'platform', customer: b });
   },
+  'service-receipt': ({ id }) => serviceReceiptDialog(id),
+  'sb-verify': ({ id }) => { $('#dialog').close(); act(() => post(`/api/service-bookings/${id}/verify-payment`), 'تم قبول الإيصال وتأكد حجز الخدمة.'); },
+  'sb-reject-payment': ({ id }) => askReason('رفض الإيصال', 'سبب رفض الإيصال', `/api/service-bookings/${id}/reject-payment`),
   'refund-unapplied': ({ id }) => {
     const item = state.data.thawaniPayments.find((payment) => payment.session_id === id);
     const paidFor = [...state.data.bookings, ...(state.data.serviceBookings || [])].find((booking) => booking.id === item.booking_id);

@@ -758,6 +758,13 @@ export function createSchema(db) {
       (SELECT commission_rate FROM venues WHERE venues.id=bookings.venue_id),10
     )`);
   }
+  // Transfers used to go to the venue's own account; from 2027-01 they go to the platform's, which reviews the receipt
+  // and pays the owner or provider with their other dues. transfer_to='platform' marks those.
+  if (!bookingColumnNames.has('transfer_to')) db.exec("ALTER TABLE bookings ADD COLUMN transfer_to TEXT NOT NULL DEFAULT ''");
+  const serviceTransferColumns = new Set(db.prepare('PRAGMA table_info(service_bookings)').all().map((column) => column.name));
+  for (const name of ['payment_method', 'payment_receipt', 'payment_review_status', 'payment_review_reason', 'transfer_to']) {
+    if (!serviceTransferColumns.has(name)) db.exec(`ALTER TABLE service_bookings ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+  }
   const venueColumnNames = new Set(db.prepare('PRAGMA table_info(venues)').all().map((column) => column.name));
   for (const [name, definition] of [
     ['venue_number', "TEXT NOT NULL DEFAULT ''"],

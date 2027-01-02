@@ -179,6 +179,7 @@ These decisions are spread through the code and are easy to break by "fixing" th
 - **Deposit (insurance) is cash to the owner.** The platform only displays `cash_deposit`; it never charges
   or refunds it.
 - **Card refunds are not automatic.** A refund is a bank transfer done by hand and recorded with a reference.
+- **Bank transfers go to the platform.** Customers transfer to the account the admin enters under packages (`transferAccount` in bootstrap) and attach a receipt; only the admin accepts or rejects it, for venues and services alike. An accepted transfer is paid out to the owner or provider with their other dues. Rows marked `transfer_to='platform'`; older venue transfers went to the owner's own account and stay out of payouts.
   OMPAY payments are split at payment time to the owner's `sba_` account, so a refund after a split comes out
   of the owner's later dues.
 - **Cancelling a paid booking** follows the venue's own policy, decided when the booking was made; later

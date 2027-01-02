@@ -71,7 +71,10 @@ export function createFamilyFavorites({ db, getNow, notify, HttpError, venueList
   // ---------- The family page ----------
 
   const send = (res, status, html, headers = {}) => {
-    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store', ...headers });
+    // The site sends no referrer, so a browser would post this page's forms with "Origin: null" and the origin check
+    // would refuse them. same-origin keeps the address (and its token) from other sites.
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store',
+      'Referrer-Policy': 'same-origin', ...headers });
     res.end(html);
     return true;
   };

@@ -364,6 +364,31 @@ function pill(status) {
 }
 
 const receiptUnderReview = (booking) => booking.status === 'awaiting_payment' && booking.payment_review_status === 'pending_review';
+/** Only the admin reviews a transfer to the platform's account; an owner still reviews one sent to their own account before 2027-01. */
+const canReviewReceipt = (booking) => booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review'
+  && (state.user?.role === 'admin' || (state.user?.role === 'owner' && booking.transfer_to !== 'platform'));
+
+/** The platform's account to transfer to, and the receipt field. Shown only when the admin has entered the account. */
+function transferAccountMarkup(amount, currency) {
+  const account = state.data.transferAccount;
+  if (!account) return '';
+  return `<div class="bank-account-card"><strong>حساب منصة أنس للتحويل</strong><dl><div><dt>المبلغ</dt><dd>${money(amount, currency)}</dd></div><div><dt>البنك</dt><dd>${h(account.bank_name)}</dd></div><div><dt>اسم صاحب الحساب</dt><dd>${h(account.bank_account_name)}</dd></div><div><dt>IBAN</dt><dd dir="ltr">${h(account.bank_iban)}</dd></div></dl></div>
+    <label class="form-field"><span>صورة إيصال التحويل <b>*</b></span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp"></label>
+    <small class="help-text">JPEG أو PNG أو WebP · حتى ١٠ ميغابايت. تراجع الإدارة الإيصال ثم يتأكد الحجز.</small>`;
+}
+
+/** The receipt picked in a payment form as a data URL, or null after telling the customer what is wrong. */
+async function readReceipt(form) {
+  const receipt = form.get('receipt');
+  const problem = !(receipt instanceof File) || !receipt.size ? 'أرفق صورة إيصال التحويل.'
+    : !['image/jpeg', 'image/png', 'image/webp'].includes(receipt.type) ? 'صيغة الإيصال يجب أن تكون JPEG أو PNG أو WebP.'
+      : receipt.size > 10 * 1024 * 1024 ? 'يجب ألا يتجاوز حجم الإيصال ١٠ ميغابايت.' : '';
+  if (problem) {
+    toast(problem, true);
+    return null;
+  }
+  return fileToDataUrl(receipt);
+}
 
 /** A booking's status; a bank transfer whose receipt waits for the owner says so instead of «awaiting payment». */
 function bookingPill(booking) {
@@ -1308,7 +1333,7 @@ function heldHelp() {
 function canDispute(booking) {
   const at = (time, hours = 0) => Date.parse(`${booking.date}T${time}:00+04:00`) + hours * 3_600_000;
   return state.user.role === 'customer' && booking.customer_id === state.user.id && booking.status === 'confirmed'
-    && booking.payment_status === 'paid' && booking.payment_method !== 'bank_transfer' && !booking.dispute_status
+    && booking.payment_status === 'paid' && (booking.payment_method !== 'bank_transfer' || booking.transfer_to === 'platform') && !booking.dispute_status
     && Date.now() >= at(booking.start) && Date.now() < at(booking.end, 48);
 }
 
@@ -1339,9 +1364,11 @@ function renderServiceBookings() {
     ? `<article class="panel service-balances"><div class="panel-header"><div class="panel-heading"><h2>${paymentText('المستحقات التجريبية للخدمات', 'مستحقات الخدمات')}</h2><p>${paymentText('بعد انتهاء الخدمة أو الإلغاء غير المسترد؛ لا توجد تحويلات فعلية.', 'بعد انتهاء الخدمة أو الإلغاء غير المسترد.')}</p></div></div><div class="activity-list">${(state.data.serviceBalances || []).map((balance) => `<div class="activity-item"><span class="activity-text"><strong>${h(balance.provider_name)}</strong><small>الإجمالي ${money(balance.gross, 'OMR')} · العمولة ${money(balance.commission, 'OMR')} · الصافي ${money(balance.net, 'OMR')}</small>${balance.held > 0 ? `<small>${HELD_LABEL}: ${money(balance.held, 'OMR')}</small>` : ''}</span></div>`).join('') || '<p class="help-text">لا توجد مستحقات حتى الآن.</p>'}</div></article>` : '';
   return `${customerBookingTabs()}${heading('المناسبات', 'حجوزات الخدمات', paymentText('المدفوعات والاستردادات محاكاة ولا تتضمن تحويلًا فعليًا.', 'تابع طلبات الخدمات ودفعها واستردادها.')) }
     <section class="service-bookings-list">${state.data.serviceBookings.map((booking) => `<article class="panel service-booking-card"><div class="service-booking-content">
-      <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div><span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span></div>
+      <div class="service-booking-heading"><div><h2>${h(booking.service_name)}</h2><p>${h(state.user.role === 'provider' ? booking.customer_name : booking.provider_name)}</p></div>${receiptUnderReview(booking) ? '<span class="status status-review">الإيصال قيد المراجعة</span>' : `<span class="status status-${h(booking.status)}">${h(statuses[booking.status])}</span>`}</div>
       <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(booking.date)}" dir="ltr">${h(booking.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(booking.start)}–${h(booking.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(booking.price, 'OMR')}</dd></div></dl>
-      ${bookingDeadlineMarkup(booking)}
+      ${receiptUnderReview(booking) ? '' : bookingDeadlineMarkup(booking)}
+      ${booking.status === 'awaiting_payment' && booking.payment_review_status === 'rejected' ? `<p class="service-booking-note">رُفض إيصال التحويل: ${h(booking.payment_review_reason)}. أعد الدفع أو أرفق إيصالًا صحيحًا.</p>` : ''}
+      ${receiptUnderReview(booking) && state.user.role === 'customer' ? '<p class="service-booking-note">وصل إيصال التحويل، وتراجعه الإدارة ثم يتأكد الحجز.</p>' : ''}
       ${serviceOptionDetails(booking) ? `<p class="service-booking-note">${h(serviceOptionDetails(booking))}</p>` : ''}
       ${booking.service_description ? `<p class="service-booking-note">${h(booking.service_description)}</p>` : ''}
       ${booking.venue_booking_id
@@ -1349,8 +1376,8 @@ function renderServiceBookings() {
         : '<p class="service-booking-link">حجز خدمة مستقل</p>'}
       ${booking.refund_amount ? `<p class="service-booking-note">${booking.refund_status === 'due' ? 'استرداد بانتظار الإدارة' : paymentText('استرداد تجريبي', 'مبلغ مسترد')}: ${money(booking.refund_amount, 'OMR')}</p>` : ''}${disputeMarkup(booking)}${booking.rating ? `<p class="service-booking-note">التقييم ${number(booking.rating)}/5 ${h(booking.review || '')}</p>` : ''}</div><div class="row-actions service-booking-actions">
       ${state.user.role === 'provider' && booking.status === 'pending' ? `<button class="button button-soft button-small" data-action="service-approve" data-id="${h(booking.id)}">موافقة</button><button class="button button-danger button-small" data-action="service-reject" data-id="${h(booking.id)}">رفض</button>` : ''}
-      ${state.user.role === 'customer' && booking.status === 'awaiting_payment' ? `<button class="button button-primary button-small" data-action="service-pay" data-id="${h(booking.id)}">${paymentText('دفع تجريبي', 'ادفع الآن')}</button>` : ''}
-      ${state.user.role === 'customer' && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && ['pending','awaiting_payment','confirmed'].includes(booking.status) ? `<button class="button button-soft button-small" data-action="service-cancel" data-id="${h(booking.id)}">إلغاء</button>` : ''}
+      ${state.user.role === 'customer' && booking.status === 'awaiting_payment' && !receiptUnderReview(booking) ? `<button class="button button-primary button-small" data-action="service-pay" data-id="${h(booking.id)}">${paymentText('دفع تجريبي', 'ادفع الآن')}</button>` : ''}
+      ${state.user.role === 'customer' && booking.cancellation_allowed !== 0 && booking.cancellation_allowed !== false && ['pending','awaiting_payment','confirmed'].includes(booking.status) && !receiptUnderReview(booking) ? `<button class="button button-soft button-small" data-action="service-cancel" data-id="${h(booking.id)}">إلغاء</button>` : ''}
       ${state.user.role === 'customer' && booking.status === 'confirmed' && !booking.rating ? `<button class="button button-soft button-small" data-action="service-review" data-id="${h(booking.id)}">تقييم</button>` : ''}
       ${canDispute(booking) ? `<button class="button button-soft button-small" data-action="service-dispute" data-id="${h(booking.id)}">اعتراض</button>` : ''}
       </div></article>`).join('') || '<article class="panel service-booking-empty">لا توجد حجوزات خدمات.</article>'}</section>${balances}`;
@@ -1482,7 +1509,41 @@ function openServiceBooking(service) {
   }
 }
 
-function openServiceAction(booking, action) {
+/** Pays a service by card (or the test payment) or by transfer to the platform's account with a receipt. */
+function payServiceBooking(booking) {
+  const transfer = Boolean(state.data.transferAccount);
+  const card = cardThroughThawani() ? Boolean(state.data.thawaniCheckout) : true;
+  if (!transfer) return openServiceAction(booking, 'pay', true);
+  openDialog({
+    title: 'اختر طريقة الدفع',
+    eyebrow: booking.service_name,
+    body: `<div class="payment-summary"><span>سعر الخدمة</span><strong>${money(booking.price, 'OMR')}</strong></div><div class="payment-methods">
+      <label class="payment-method"><input type="radio" name="payment_method" value="card" ${card ? 'checked' : 'disabled'}><span class="payment-method-icon">▰</span><span><strong>بطاقة بنكية</strong><small>${card ? paymentText('دفع تجريبي دون خصم حقيقي', 'تنتقل إلى صفحة الدفع الآمنة') : 'الدفع بالبطاقة غير متاح حاليًا'}</small></span></label>
+      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${card ? '' : 'checked'}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>حوّل المبلغ إلى حساب منصة أنس وأرفق الإيصال</small></span></label>
+      </div><div id="service-transfer-details" class="bank-transfer-details" ${card ? 'hidden' : ''}>${transferAccountMarkup(booking.price, 'OMR')}</div>`,
+    buttons: [{ label: 'إلغاء', action: 'close' }, { label: 'متابعة الدفع', className: 'button-primary', submit: true, action: 'submit' }],
+    onSubmit: async (form) => {
+      if (form.get('payment_method') !== 'bank_transfer') {
+        if (cardThroughThawani()) return startThawaniPayment(booking.id, 'service-bookings');
+        await api(`/api/service-bookings/${encodeURIComponent(booking.id)}/pay`, { method: 'POST', body: {} });
+        closeDialog();
+        return refresh({ keepPage: true, message: 'تم تحديث الحجز.' });
+      }
+      const receipt = await readReceipt(form);
+      if (!receipt) return;
+      await api(`/api/service-bookings/${encodeURIComponent(booking.id)}/pay`, { method: 'POST', body: { payment_method: 'bank_transfer', receipt_data_url: receipt } });
+      closeDialog();
+      await refresh({ keepPage: true, message: 'أُرسل الإيصال وينتظر مراجعة الإدارة.' });
+    },
+  });
+  document.querySelectorAll('input[name="payment_method"]').forEach((input) => input.addEventListener('change', () => {
+    const details = document.getElementById('service-transfer-details');
+    if (details) details.hidden = input.value !== 'bank_transfer';
+  }));
+}
+
+function openServiceAction(booking, action, direct = false) {
+  if (action === 'pay' && !direct) return payServiceBooking(booking);
   const serviceAspects = action === 'review' ? reviewAspects('service') : [];
   const labels = { approve: 'الموافقة على الطلب', reject: 'رفض الطلب', pay: cardThroughThawani() ? 'الدفع بالبطاقة' : 'الدفع التجريبي', cancel: 'إلغاء الحجز', review: 'تقييم الخدمة' };
   const policy = booking.cancellation_policy === 'deadline' ? `${paymentText('الاسترداد التجريبي الكامل', 'الاسترداد الكامل')} مشروط بالإلغاء قبل الموعد بـ${number(booking.cancellation_days)} أيام تقويمية على الأقل.` : paymentText('المبلغ المدفوع تجريبيًا غير قابل للاسترداد.', 'المبلغ المدفوع غير قابل للاسترداد.');
@@ -1657,7 +1718,7 @@ function rowActions(booking) {
   const isAdmin = state.user.role === 'admin';
   const isCustomer = state.user.role === 'customer' && booking.customer_id === state.user.id;
   const ownerCanDecide = (isOwner || isAdmin) && booking.status === 'pending';
-  const ownerCanReviewPayment = (isOwner || isAdmin) && booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review';
+  const ownerCanReviewPayment = (isOwner || isAdmin) && canReviewReceipt(booking);
   const customerCanPay = isCustomer && booking.status === 'awaiting_payment' && !receiptUnderReview(booking);
   let directionsAction = '';
   if (isCustomer && booking.status === 'confirmed' && booking.payment_status === 'paid') {
@@ -2167,7 +2228,7 @@ function renderCustomerEvent() {
   const booking = event.booking;
   const canAdd = ['pending', 'awaiting_payment', 'confirmed'].includes(booking.status);
   const services = event.services.map((service) => `<article class="panel service-booking-card"><div class="service-booking-content">
-    <div class="service-booking-heading"><div><h3>${h(service.service_name)}</h3><p>${h(service.provider_name)}</p></div><span class="status status-${h(service.status)}">${h(SERVICE_BOOKING_STATUSES[service.status])}</span></div>
+    <div class="service-booking-heading"><div><h3>${h(service.service_name)}</h3><p>${h(service.provider_name)}</p></div>${receiptUnderReview(service) ? '<span class="status status-review">الإيصال قيد المراجعة</span>' : `<span class="status status-${h(service.status)}">${h(SERVICE_BOOKING_STATUSES[service.status])}</span>`}</div>
     <dl class="service-booking-details"><div><dt>التاريخ</dt><dd><time datetime="${h(service.date)}" dir="ltr">${h(service.date)}</time></dd></div><div><dt>الوقت</dt><dd><span dir="ltr">${h(service.start)}–${h(service.end)}</span></dd></div><div><dt>السعر</dt><dd>${money(service.price, 'OMR')}</dd></div></dl>
     </div></article>`).join('');
   return `${header}
@@ -3069,7 +3130,7 @@ function displayBooking(booking) {
   const buttons = [{ label: 'إغلاق', action: 'close' }];
   const canApprove = ['admin', 'owner'].includes(state.user.role) && booking.status === 'pending';
   const canPay = state.user.role === 'customer' && booking.customer_id === state.user.id && booking.status === 'awaiting_payment' && !receiptUnderReview(booking);
-  const canReviewPayment = ['admin', 'owner'].includes(state.user.role) && booking.payment_method === 'bank_transfer' && booking.payment_review_status === 'pending_review';
+  const canReviewPayment = canReviewReceipt(booking);
   if (state.user.role === 'admin' && booking.refund_status === 'due') {
     buttons.push({ label: paymentText('تسجيل الإرجاع التجريبي', 'إرجاع المبلغ'), className: 'button-primary', action: `record-refund:${booking.id}` });
   }
@@ -3132,7 +3193,7 @@ function displayBooking(booking) {
   openDialog({
     title: `تفاصيل الطلب ${booking.id}`,
     eyebrow: 'دورة حجز محمية من الخادم',
-    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${bookingPill(booking)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${rescheduleMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
+    body: `<div class="detail-grid"><div class="detail-item"><span>الحالة</span><strong>${bookingPill(booking)}</strong></div><div class="detail-item"><span>القاعة</span><strong>${h(booking.venue)}</strong></div><div class="detail-item"><span>المناسبة</span><strong>${dateLabel(booking.date)} · ${h(booking.start)}–${h(booking.end)}</strong></div><div class="detail-item"><span>الضيوف</span><strong>${number(booking.guests)}</strong></div><div class="detail-item"><span>الباقة</span><strong>${h(booking.package)}</strong></div><div class="detail-item"><span>الدفعة</span><strong>${pill(booking.payment_status)}</strong></div></div>${bookingDeadlineMarkup(booking)}${rescheduleMarkup(booking)}${venueLocationDetails}<div class="calculated-summary" style="margin-top:12px"><div class="calculated-line"><span>الباقة والخدمات</span><span>${money(booking.price + booking.extra, booking.currency)}</span></div><div class="calculated-line"><span>الضريبة</span><span>${money(booking.tax, booking.currency)}</span></div>${depositDetails}<div class="calculated-line total"><span>الإجمالي</span><span>${money(booking.total, booking.currency)}</span></div>${refundDetails}</div>${disputeMarkup(booking)}${settlementSummary}${booking.payment_review_status ? `<div class="receipt-review"><strong>مراجعة إيصال التحويل</strong><span>${booking.payment_review_status === 'pending_review' ? booking.transfer_to === 'platform' ? 'بانتظار مراجعة الإدارة' : 'بانتظار مراجعة مالك القاعة' : booking.payment_review_status === 'approved' ? 'تم قبول الإيصال' : 'تم رفض الإيصال'}</span>${booking.payment_review_reason ? `<small>سبب الرفض: ${h(booking.payment_review_reason)}</small>` : ''}${booking.payment_receipt ? `<a href="${h(booking.payment_receipt)}" target="_blank" rel="noopener noreferrer">عرض صورة الإيصال ↗</a>` : ''}</div>` : ''}${reviewCriteria}${booking.note ? `<p class="help-text" style="margin-top:12px">${h(booking.note)}</p>` : ''}${booking.rejection_reason ? `<p class="help-text" style="margin-top:12px">سبب الرفض: ${h(booking.rejection_reason)}</p>` : ''}${booking.provider_reference ? `<p class="help-text" style="margin-top:8px">مرجع الدفع: ${h(booking.provider_reference)}</p>` : ''}${paymentText('<p class="help-text" style="margin-top:8px">لا تُحصَّل أموال حقيقية في وضع الاختبار.</p>', '')}`,
     buttons,
   });
 }
@@ -3524,7 +3585,7 @@ function rejectPayment(id) {
 
 function payBooking(id) {
   const booking = state.data.bookings.find((item) => item.id === id);
-  const venue = state.data.venues.find((item) => item.id === booking?.venue_id);
+  const transfer = Boolean(state.data.transferAccount);
   const preferredMethod = localStorage.getItem(`${customerPreferenceKey()}paymentMethod`) || 'bank_card';
   const savedMethod = preferredMethod;
   const thawani = cardThroughThawani();
@@ -3539,8 +3600,8 @@ function payBooking(id) {
       <label class="payment-method"><input type="radio" name="payment_method" value="digital_wallet" ${savedMethod === 'digital_wallet' ? 'checked' : ''}><span class="payment-method-icon">◉</span><span><strong>محفظة رقمية</strong><small>محفظة تجريبية عامة</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="apple_pay" ${savedMethod === 'apple_pay' ? 'checked' : ''}><span class="payment-method-icon">●</span><span><strong>Apple Pay</strong><small>دفع تجريبي عبر آيفون أو متصفح آبل</small></span></label>
       <label class="payment-method"><input type="radio" name="payment_method" value="samsung_pay" ${savedMethod === 'samsung_pay' ? 'checked' : ''}><span class="payment-method-icon">S</span><span><strong>Samsung Pay</strong><small>دفع تجريبي عبر أجهزة سامسونج</small></span></label>`}
-      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${savedMethod === 'bank_transfer' ? 'checked' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${booking?.deposit > 0 ? 'غير متاح لحجوزات التأمين حتى إعداد حساب الإدارة' : paymentText('إيداع تجريبي دون بيانات حساب حقيقي', 'حوّل المبلغ إلى حساب القاعة وأرفق الإيصال')}</small></span></label>
-    </div><div id="bank-transfer-details" class="bank-transfer-details" ${savedMethod === 'bank_transfer' ? '' : 'hidden'}><div class="bank-account-card"><strong>بيانات حساب القاعة للتحويل</strong><dl><div><dt>البنك</dt><dd>${h(venue?.bank_name || 'غير متوفر')}</dd></div><div><dt>اسم صاحب الحساب</dt><dd>${h(venue?.bank_account_name || 'غير متوفر')}</dd></div><div><dt>IBAN</dt><dd dir="ltr">${h(venue?.bank_iban || 'غير متوفر')}</dd></div></dl></div><label class="form-field"><span>صورة إيصال التحويل <b>*</b></span><input type="file" name="receipt" accept="image/jpeg,image/png,image/webp" ${savedMethod === 'bank_transfer' ? 'required' : ''}></label><small class="help-text">JPEG أو PNG أو WebP · حتى ١٠ ميغابايت</small></div><p class="help-text payment-note">${paymentText('لا تُجمع تفاصيل البطاقة ولا تُخصم أموال حقيقية في وضع التجربة.', 'تُدخل بيانات البطاقة في صفحة بوابة الدفع فقط، ولا يراها أنس ولا يحفظها.')}</p>`,
+      <label class="payment-method"><input type="radio" name="payment_method" value="bank_transfer" ${!transfer ? 'disabled' : savedMethod === 'bank_transfer' ? 'checked' : ''}><span class="payment-method-icon">⇄</span><span><strong>تحويل بنكي</strong><small>${transfer ? 'حوّل المبلغ إلى حساب منصة أنس وأرفق الإيصال' : 'التحويل غير متاح حاليًا'}</small></span></label>
+    </div><div id="bank-transfer-details" class="bank-transfer-details" ${transfer && savedMethod === 'bank_transfer' ? '' : 'hidden'}>${booking ? transferAccountMarkup(booking.total, booking.currency) : ''}</div><p class="help-text payment-note">${paymentText('لا تُجمع تفاصيل البطاقة ولا تُخصم أموال حقيقية في وضع التجربة.', 'تُدخل بيانات البطاقة في صفحة بوابة الدفع فقط، ولا يراها أنس ولا يحفظها.')}</p>`,
     buttons: [{ label: 'إلغاء', action: 'close' }, { label: paymentText('تأكيد الدفع التجريبي', 'متابعة الدفع'), className: 'button-primary', submit: true, action: 'submit' }],
     onSubmit: async (form) => {
       const paymentMethod = String(form.get('payment_method') || '');
@@ -3549,32 +3610,18 @@ function payBooking(id) {
       saveCustomerPreference('paymentMethod', paymentMethod);
       const body = { payment_method: paymentMethod };
       if (paymentMethod === 'bank_transfer') {
-        const receipt = form.get('receipt');
-        if (!(receipt instanceof File) || !receipt.size) {
-          toast('أرفق صورة إيصال التحويل.', true);
-          return;
-        }
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(receipt.type)) {
-          toast('صيغة الإيصال يجب أن تكون JPEG أو PNG أو WebP.', true);
-          return;
-        }
-        if (receipt.size > 10 * 1024 * 1024) {
-          toast('يجب ألا يتجاوز حجم الإيصال ١٠ ميغابايت.', true);
-          return;
-        }
-        body.receipt_data_url = await fileToDataUrl(receipt);
+        body.receipt_data_url = await readReceipt(form);
+        if (!body.receipt_data_url) return;
       }
       await api(`/api/bookings/${encodeURIComponent(id)}/pay`, { method: 'POST', body });
       closeDialog();
-      await refresh({ message: paymentMethod === 'bank_transfer' ? 'أُرسل الإيصال وينتظر مراجعة صاحب القاعة.' : 'اكتمل الدفع وتأكد الحجز.' });
+      await refresh({ message: paymentMethod === 'bank_transfer' ? 'أُرسل الإيصال وينتظر مراجعة الإدارة.' : 'اكتمل الدفع وتأكد الحجز.' });
     },
   });
   document.querySelectorAll('input[name="payment_method"]').forEach((input) => {
     input.addEventListener('change', () => {
       const details = document.getElementById('bank-transfer-details');
       if (details) details.hidden = input.value !== 'bank_transfer';
-      const receipt = document.querySelector('#bank-transfer-details input[name="receipt"]');
-      if (receipt) receipt.required = input.value === 'bank_transfer';
     });
   });
 }

@@ -102,7 +102,7 @@ async function applyBookingPromo(code, { quiet = false } = {}) {
     const result = await api('/api/promo/check', { method: 'POST', body: { venue_id: current.venue.id, price: current.price, date: current.date, code: typed } });
     if (state.bookingPromo?.key !== key) return;
     state.bookingPromo = { code: result.code, key, discount: Number(result.discount) };
-    status.textContent = `طُبّق الكود${result.label ? ` «${result.label}»` : ''}: خصم ${money(result.discount, current.market?.currency_code)}.`;
+    status.textContent = `طُبّق الكود${result.label ? ` «${result.label}»` : ''}: خصم ${money(result.discount, current.market?.currency_code)}.${result.note ? ` ${result.note}` : ''}`;
   } catch (error) {
     if (state.bookingPromo?.key !== key) return;
     state.bookingPromo = { code: '', key, discount: 0 };

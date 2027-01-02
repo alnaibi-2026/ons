@@ -134,7 +134,7 @@ class _CustomerEventPageState extends State<CustomerEventPage> {
                           subtitle: Text('${text(service['provider_name'])}\n${text(service['date'])} · ${text(service['start'])} – ${text(service['end'])}'),
                           isThreeLine: true,
                           trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                            StatusChip(text(service['status'])),
+                            StatusChip.booking(Map<String, dynamic>.from(service)),
                             const SizedBox(height: 4),
                             Text(money(service['price']), style: const TextStyle(color: brand, fontWeight: FontWeight.w700)),
                           ]),
